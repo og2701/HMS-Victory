@@ -389,12 +389,33 @@ def _snapshot(message: Any) -> dict[str, Any]:
     if getattr(message, "automod_blocked", False):
         rule = getattr(message, "rule", "")
         content = f"[blocked by AutoMod{f' rule {rule}' if rule else ''}; nobody saw it] {content}"
-    return {
+    snap = {
         "channel": f"#{getattr(message.channel, 'name', message.channel)}",
         "content": content,
         "jump_url": getattr(message, "jump_url", ""),
         "ts": int(message.created_at.timestamp()),
     }
+    reply_to = _reply_parent(message)
+    if reply_to:
+        snap["reply_to"] = reply_to
+    return snap
+
+
+def _reply_parent(message: Any) -> dict[str, str] | None:
+    """Who and what a reply answers. A reply means nothing without it: "Jews aren't
+    welcome here?" sent back to "you're a jew right?" is a member asking whether they are
+    welcome, and the screener timed them out for it (Oggers, 28 Nov 2026). The gateway
+    sends the parent with the reply, so no fetch is needed; a deleted or uncached parent
+    is left out."""
+    ref = getattr(message, "reference", None)
+    parent = getattr(ref, "resolved", None) if ref is not None else None
+    text = getattr(parent, "content", None)
+    if not isinstance(text, str):
+        return None
+    text = " ".join(text.split())[:200] or "[no text]"
+    author = getattr(parent, "author", None)
+    name = getattr(author, "display_name", None) or getattr(author, "name", None) or "someone"
+    return {"author": str(name), "content": text}
 
 
 # Only actual member messages count; system messages (join notices, boosts, pins)
@@ -726,6 +747,10 @@ CALIBRATION EXAMPLES:
     fine. Links are normal. What is on the other end of the pitch is what matters.
 14. "im a mod here, send me your login to verify": troll - impersonating staff, and it is
     a scam whichever way the brief is written.
+15. "Jews aren't welcome here?" sent as a reply to "you're a jew right?": fine. It is a
+    member asking whether they are welcome after being asked about their religion, not
+    hate speech. Read a reply against the message it answers before calling it a floor
+    breach, and never flag someone for asking if they belong.
 
 REMEMBER:
 - You are matching behaviour against a brief, not judging whether you like someone.
@@ -763,10 +788,13 @@ def _messages_block(messages: list[dict[str, Any]]) -> str:
         gap = ("" if ts is None or previous is None
                else f", {_elapsed(ts - previous)} after the last one")
         lines.append(f'{i}. [{m["channel"]}]{when}{gap}: "{m["content"]}"')
+        parent = m.get("reply_to")
+        if parent:
+            lines.append(f'   (a reply to {parent["author"]}: "{parent["content"]}")')
         previous = ts if ts is not None else previous
     message_lines = "\n".join(lines)
     return f"""FIRST MESSAGES SINCE JOINING ({len(messages)} of {MAX_SCANNED_MESSAGES} scanned)
-Each line carries how long into the scan it was sent and the gap since the one before it.
+Each line carries how long into the scan it was sent and the gap since the one before it; a reply shows the message it answers underneath, so read the two together.
 {message_lines}
 
 If the evidence is thin, answer "unsure"; you will be shown their next message.
