@@ -770,3 +770,29 @@ def test_automod_blocks_from_unwatched_members_are_ignored(monkeypatch, tmp_path
     asyncio.run(join_watch.maybe_watch_automod(
         client, _FakeAutoModAction(member, "hello", discord.AutoModRuleActionType.block_message)))
     assert member.timeouts == []
+
+
+def test_a_reply_carries_the_message_it_answers():
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+    parent = SimpleNamespace(content="if you don't mind asking, you're a jew right?",
+                             author=SimpleNamespace(display_name="Galaxy", name="galaxy"))
+    msg = SimpleNamespace(content="Jews aren't welcome here?", attachments=[],
+                          channel=SimpleNamespace(name="general"), jump_url="",
+                          created_at=datetime(2026, 11, 28, tzinfo=timezone.utc),
+                          reference=SimpleNamespace(resolved=parent))
+    snap = join_watch._snapshot(msg)
+    assert snap["reply_to"] == {"author": "Galaxy", "content": parent.content}
+    block = join_watch._messages_block([snap])
+    assert "(a reply to Galaxy: \"if you don't mind asking, you're a jew right?\")" in block
+
+
+def test_a_reply_to_a_deleted_message_is_screened_on_its_own():
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+    msg = SimpleNamespace(content="hi", attachments=[], channel=SimpleNamespace(name="general"),
+                          jump_url="", created_at=datetime(2026, 11, 28, tzinfo=timezone.utc),
+                          reference=SimpleNamespace(resolved=SimpleNamespace(id=1)))
+    snap = join_watch._snapshot(msg)
+    assert "reply_to" not in snap
+    assert "a reply to" not in join_watch._messages_block([snap])
