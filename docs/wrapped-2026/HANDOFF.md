@@ -91,4 +91,7 @@ shown. If shuto comes back before the final pull, he's back in the running.
   a reply bubble in the iceberg. Prefix new ones.
 - The Mac's ffmpeg has no `drawtext`. Draw text with PIL and overlay it.
 - The Shipwright award counts this repo's commits from the local history, so render on a full clone.
+- The repo ignores `*.json`, so after editing `hof_picks.json` stage it with `git add -f`.
+- Pushing member content (picks, notes) to this public branch can be blocked by Claude Code's safety
+  check. If it is, give the owner the exact push command to run themselves.
 - Commits: no Co-Authored-By lines. New branches start with `og/`. Commit finished work without asking.
