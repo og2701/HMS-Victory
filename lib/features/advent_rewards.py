@@ -1,6 +1,6 @@
 """What's behind an advent door besides UKPence (config.ADVENT_DOOR_REWARDS maps day -> kind).
 
-  ukp        the usual 1-500 prize (paid in advent.open_door)
+  ukp        the usual 50-100 prize (paid in advent.open_door)
   holly_ivy  the Holly and Ivy role for ADVENT_HOLLY_IVY_DAYS. The expiry is kept in the state file and
              the scheduler's sweep (advent.expiry_tick) takes the role off again, so a restart never
              strands it. It always comes off before 18 Dec, when the holiday role colours start.
