@@ -1836,6 +1836,10 @@ async def on_bot_message_delete(client, message):
     nobody anything.
     """
     try:
+        # The news forum has its own full delete log, which covers Vic's posts there too.
+        from lib.features.news_delete_log import is_news_message
+        if is_news_message(message):
+            return
         deleter = await find_message_deleter(message)
         if deleter is None or deleter.id == message.author.id:
             return
