@@ -593,6 +593,8 @@ ACTIVITIES_LAUNCH_COMMANDS = {
     # /heist is registered while it's being tried out too, but only HEIST_TESTERS get in (launcher.py); the /games hub
     # only shows its tile once HEIST_LIVE is on.
     "heist": ("heist", "Bank Job - get a crew together and rob the bank" + ("" if HEIST_LIVE else " (testers only)")),
+    # /advent: the advent calendar (lib/activities/advent_web.py); only ADVENT_ALLOWED_USERS get in for now
+    "advent": ("advent", "Open today's window on the UK Place advent calendar"),
 } if PUZZLES_AS_ACTIVITY else {
     "test-wordle": ("wordle", "Play HMS Wordle as an activity (testing)"),
     "test-crossword": ("crossword", "Play HMS Crossword as an activity (testing)"),
@@ -908,12 +910,12 @@ SECRET_SANTA_OPERATOR_IDS = {USERS.OGGERS, USERS.CHIN, USERS.KAIZO}  # the coord
 SECRET_SANTA_FILE = os.path.join(JSON_DATA_DIR, "secret_santa.json")  # gitignored: the live pairings live here
 
 # ---------------------------------------------------------------------------
-# Advent calendar (lib/features/advent.py) - 25 windows, 1 to 25 December. Each UK day one
-# window opens; a member opens it once for that day's picture (made the night before from
-# #general) and a random 1-500 UKPence prize. Missed days stay shut. Opening every window
-# from ADVENT_FIRST_DAY to the 25th earns the Christmas badge.
-# Test mode posts in the test thread, lets operators move the calendar's day with a panel,
-# and pays nothing and awards no badge. Live mode needs Oggers' go (it pays real UKPence).
+# Advent calendar (lib/features/advent.py) - 25 windows, 1 to 25 December, opened in the UK Place
+# Activities app with /advent (lib/activities/advent_web.py). Each UK day one window opens; a member
+# opens it once for what's behind it (ADVENT_DOOR_REWARDS). Missed days stay shut. Opening every
+# window from ADVENT_FIRST_DAY to the 25th earns the Christmas badge.
+# Test mode lets operators move the calendar's day (hidden controls in the activity), and pays
+# nothing, gives no role and awards no badge. Live mode needs Oggers' go (it pays real UKPence).
 # ---------------------------------------------------------------------------
 ADVENT_ENABLED = True
 ADVENT_MODE = "test"                                  # "test" or "live"
@@ -921,7 +923,7 @@ ADVENT_YEAR = 2026
 ADVENT_TEST_CHANNEL = 1577364305127407626             # the 🎄 Advent calendar thread in #community-management
 ADVENT_LIVE_CHANNEL = 0                               # where the live calendar goes; set before switching to live
 ADVENT_OPERATOR_IDS = {USERS.OGGERS, USERS.HADIDAS, USERS.KAIZO, USERS.CHIN}  # may press the test panel
-ADVENT_FIRST_DAY = 1                                  # first window anyone could open (a late launch moves it)
+ADVENT_FIRST_DAY = 2                                  # the badge counts from here: launched late on 1 Dec, so day 1 is a bonus
 ADVENT_BADGE_ID = "advent_2026"
 ADVENT_BADGE_RULE = "all"                             # "all": opened every window from ADVENT_FIRST_DAY to 25
                                                       # "christmas": anyone who opens the 25th
@@ -929,6 +931,20 @@ ADVENT_SOURCE_CHANNEL = CHANNELS.GENERAL               # the chat each day's pic
 ADVENT_PICTURE_HOUR = 23                              # the next day's picture is made at 23:20 UK the night before
 ADVENT_IMAGE_QUALITY = "medium"
 ADVENT_DIR = os.path.join(JSON_DATA_DIR, "advent")    # gitignored: pictures, captions and who opened what
+
+# What's behind each door (lib/features/advent_rewards.py): ukp (a 1-500 prize), holly_ivy (the Holly and Ivy role
+# colour for ADVENT_HOLLY_IVY_DAYS) or gift (the rolled prize goes to a member the opener picks). Days 5 to 25 are
+# still to be decided; a day missing from the table is ukp.
+ADVENT_DOOR_REWARDS = {1: "ukp", 2: "holly_ivy", 3: "ukp", 4: "gift"}
+ADVENT_HOLLY_IVY_ROLE = 1577398677842960444           # the bot's role must sit above it (it's at position 79)
+ADVENT_HOLLY_IVY_DAYS = 2
+ADVENT_HOLLY_IVY_END = (12, 18)                       # always off before 18 Dec, when the holiday colours start
+ADVENT_GIFT_ANNOUNCE_CHANNEL = ADVENT_TEST_CHANNEL     # gifts are announced here (no pings); 0 = nowhere
+# Who can open /advent in the activity (and press the grid): [] opens it to everyone.
+ADVENT_ALLOWED_USERS = [USERS.OGGERS, USERS.HADIDAS, USERS.KAIZO]
+# The calendar lives in the UK Place Activities app (/advent). True brings back PR #54's Components V2 button grid
+# in ADVENT_TEST/LIVE_CHANNEL, and with it the nightly AI picture for each window.
+ADVENT_POST_GRID = False
 
 # ---------------------------------------------------------------------------
 # Anti-alt / anti-farm / anti-laundering detection (lib/core/detection.py)
