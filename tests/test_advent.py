@@ -582,3 +582,133 @@ def test_api_test_controls(adv, monkeypatch):
     monkeypatch.setattr(config, "ADVENT_OPERATOR_IDS", {42})
     status, body = _call(advent_web.test, _Req(app, 42, {"act": "day", "day": 5}))
     assert status == 200 and body["today"] == 5 and body["operator"]
+
+
+# --- nightly stats card -------------------------------------------------------
+
+def _stats_state():
+    # day 1: three UKP openers; day 2: two Holly and Ivy (one fell back to UKP); day 4: a gift given, one not yet
+    return {"opens": {"1": {"1": 60, "2": 0}, "2": {"1": 70, "2": 80, "4": 90}, "3": {"1": 100},
+                      "4": {"4": 55}, "5": {"3": 75}},
+            "rewards": {"1": {"2": {"kind": "holly_ivy", "until": 1}},
+                        "2": {"2": {"kind": "holly_ivy", "fallback": 80}, "4": {"kind": "gift", "to": 9}},
+                        "4": {"4": {"kind": "gift"}}}}
+
+
+def _stats_mod(adv, monkeypatch, live=True):
+    import config
+    from lib.features import advent_stats
+    monkeypatch.setattr(config, "ADVENT_MODE", "live" if live else "test")
+    monkeypatch.setattr(config, "ADVENT_STATS_ENABLED", True)
+    monkeypatch.setattr(config, "ADVENT_STATS_CHANNEL", 777)
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {1: "ukp", 2: "holly_ivy", 3: "ukp", 4: "gift"})
+    return advent_stats
+
+
+def test_stats_counts_each_kind_of_door(adv, monkeypatch):
+    st = _stats_mod(adv, monkeypatch)
+    s = st.day_stats(_stats_state(), 1)
+    assert s["count"] == 3 and s["paid"] == 230 and s["kind"] == "ukp" and s["unique"] == 3
+    s = st.day_stats(_stats_state(), 2)
+    assert s["kind"] == "holly_ivy" and s["holly"] == 1 and s["fallbacks"] == 1 and s["paid"] == 80
+    s = st.day_stats(_stats_state(), 4)
+    assert s["kind"] == "gift" and s["gifts_given"] == 1 and s["gifts_open"] == 1 and s["paid"] == 90
+    assert s["unique"] == 5
+    s = st.day_stats(_stats_state(), 6)
+    assert s["count"] == 0 and s["paid"] == 0 and s["unique"] == 5
+
+
+def test_stats_text_names_no_pings_and_caps(adv, monkeypatch):
+    st = _stats_mod(adv, monkeypatch)
+    s = st.day_stats(_stats_state(), 1)
+    text = st.stats_text(s, {1: "Zed", 2: "@everyone", 3: "al_ice*"})
+    assert "Advent day 1" in text and "**3 people** opened today's door" in text and "230 UKPence" in text
+    assert "@​everyone" in text and "al\\_ice\\*" in text
+    assert text.index("al\\_ice") < text.index("Zed")
+    s = {**s, "openers": list(range(100, 150)), "count": 50}
+    text = st.stats_text(s, {u: f"user{u}" for u in range(100, 150)})
+    assert "+10 more" in text and text.count("user1") == 40
+    assert "<@149>" in st.stats_text({**s, "openers": [149], "count": 1}, {})
+
+
+def test_stats_date_window(adv, monkeypatch):
+    st = _stats_mod(adv, monkeypatch)
+    assert st.stats_day(UK.localize(dt.datetime(2026, 11, 30, 23, 55))) is None
+    assert st.stats_day(UK.localize(dt.datetime(2026, 12, 1, 23, 55))) == 1
+    assert st.stats_day(UK.localize(dt.datetime(2026, 12, 25, 23, 55))) == 25
+    assert st.stats_day(UK.localize(dt.datetime(2026, 12, 26, 23, 55))) is None
+    assert st.days_to_post({}, 1) == [1]
+    assert st.days_to_post({"stats_posted": [1]}, 2) == [2]
+    assert st.days_to_post({"stats_posted": [1, 2]}, 4) == [3, 4]
+    assert st.days_to_post({"stats_posted": [4, 5]}, 5) == []
+
+
+class _StatsChannel:
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, **kw):
+        self.sent.append(kw)
+
+
+def _stats_client(ch):
+    guild = _Guild(1)
+    guild.members = {i: _Member(i) for i in range(1, 6)}
+    return SimpleNamespace(get_guild=lambda gid: guild, get_channel=lambda c: ch if c == 777 else None,
+                           get_user=lambda u: None)
+
+
+def _card_text(kw):
+    return kw["view"].children[0].children[0].content
+
+
+def test_stats_tick_posts_once_and_only_live(adv, monkeypatch):
+    st = _stats_mod(adv, monkeypatch)
+    adv.save_state(_stats_state(), "live")
+    adv.save_state({"opens": {"99": {"1": 50}}}, "test")
+    ch = _StatsChannel()
+    night = UK.localize(dt.datetime(2026, 12, 1, 23, 55))
+    assert _run(st.stats_tick(_stats_client(ch), night)) == [1]
+    assert len(ch.sent) == 1 and ch.sent[0]["allowed_mentions"] == adv.NO_PINGS
+    text = _card_text(ch.sent[0])
+    assert "**3 people**" in text and "m1, m2, m3" in text and "m99" not in text
+    # a restart re-runs the job: nothing new is posted
+    assert _run(st.stats_tick(_stats_client(ch), night)) == []
+    assert len(ch.sent) == 1 and adv.load_state("live")["stats_posted"] == [1]
+    # opens survive the stats save
+    assert adv.load_state("live")["opens"]["1"]["1"] == 60
+
+
+def test_stats_tick_catches_up_yesterday_and_stops_after_25th(adv, monkeypatch):
+    st = _stats_mod(adv, monkeypatch)
+    adv.save_state({**_stats_state(), "stats_posted": [1]}, "live")
+    ch = _StatsChannel()
+    assert _run(st.stats_tick(_stats_client(ch), UK.localize(dt.datetime(2026, 12, 3, 23, 55)))) == [2, 3]
+    assert "posted late" in _card_text(ch.sent[0]) and "Holly and Ivy given to **1**" in _card_text(ch.sent[0])
+    assert _run(st.stats_tick(_stats_client(ch), UK.localize(dt.datetime(2026, 12, 26, 23, 55)))) == []
+    assert len(ch.sent) == 2
+
+
+def test_stats_tick_off_switches(adv, monkeypatch):
+    import config
+    st = _stats_mod(adv, monkeypatch)
+    adv.save_state(_stats_state(), "live")
+    ch = _StatsChannel()
+    night = UK.localize(dt.datetime(2026, 12, 1, 23, 55))
+    monkeypatch.setattr(config, "ADVENT_STATS_CHANNEL", 0)
+    assert _run(st.stats_tick(_stats_client(ch), night)) == []
+    monkeypatch.setattr(config, "ADVENT_STATS_CHANNEL", 777)
+    monkeypatch.setattr(config, "ADVENT_STATS_ENABLED", False)
+    assert _run(st.stats_tick(_stats_client(ch), night)) == []
+    monkeypatch.setattr(config, "ADVENT_STATS_ENABLED", True)
+    monkeypatch.setattr(config, "ADVENT_MODE", "test")
+    assert _run(st.stats_tick(_stats_client(ch), night)) == []
+    assert ch.sent == []
+
+
+def test_stats_job_is_scheduled_for_advent_nights():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "lib", "bot", "scheduled_tasks.py")) as f:
+        src = f.read()
+    assert 'CronTrigger(month=12, day="1-25", hour=23, minute=55, timezone="Europe/London")' in src
+    assert 'id="advent_stats"' in src

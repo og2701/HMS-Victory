@@ -730,6 +730,14 @@ def _register_client_jobs(client, scheduler):
                      id="advent_expiry", name="Advent calendar: take expired roles off",
                      coalesce=True, max_instances=1)
 
+    # Advent stats for staff at 23:55 UK, 1 to 25 Dec only (ADVENT_STATS_ENABLED / ADVENT_STATS_CHANNEL read at run
+    # time). Posted days are kept in the state file, so a restart never doubles one up.
+    from lib.features.advent_stats import stats_tick as advent_stats
+    _add_process_job(scheduler, advent_stats,
+                     CronTrigger(month=12, day="1-25", hour=23, minute=55, timezone="Europe/London"),
+                     args=[client], id="advent_stats", name="Advent calendar: post the day's stats",
+                     coalesce=True, max_instances=1, misfire_grace_time=1800)
+
     _register_pending_scheduled_predictions(client, scheduler)
 
 
