@@ -18,7 +18,7 @@ const MIN_TTL = 60; // KV minimum
 const NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const MAX_FILES = 200;
 // KV caches reads (hits and misses) at each edge; 30s is the shortest it allows, so a republished or deleted page
-// shows the change everywhere within about half a minute.
+// shows the change everywhere within about a minute (deletes measured at ~50s).
 const READ = { cacheTtl: 30 };
 
 const TYPES = {
