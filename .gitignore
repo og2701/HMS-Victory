@@ -18,6 +18,8 @@ data/json/*.jsonl
 # UKGuessr's daily photos (lib/activities/guessr.py keeps today's and tomorrow's)
 data/json/guessr/
 data/json/guessr-map/
+# The advent calendar's daily pictures (lib/features/advent.py)
+data/json/advent/
 database.db*
 remote_database.db*
 *.db
