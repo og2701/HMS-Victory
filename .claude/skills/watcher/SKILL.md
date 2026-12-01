@@ -393,6 +393,40 @@ python3 <scripts>/bot_action.py pred_schedule '{"channel_id": 123, "title": "Eng
 - New actions are a code change to `lib/bot/bot_actions.py` (an entry in `ACTIONS` with typed args, calling the
   same function the slash command uses), plus the list in `bot_action.py`.
 
+## Throwaway test pages (ogme.dev)
+
+When something is easier to show as a web page than in Discord (a mock-up, a roast page, a game prototype, an
+interactive chart), publish it to `https://<name>.t.ogme.dev/` and post the link. Pages delete themselves when
+their time is up (default 24h, max 7d), so nothing piles up and there's nothing to clean:
+
+```bash
+python3 <scripts>/testpage.py publish <name> <file_or_folder> [ttl] | R -   # prints the URL; same name replaces it
+python3 <scripts>/testpage.py list | R -                                   # live pages and time left
+python3 <scripts>/testpage.py delete <name> | R -                          # take one down now
+```
+
+- `<name>`: a-z, 0-9 and `-`, up to 40 chars. `ttl` like `30m`, `6h`, `2d`. A single `.html` file becomes the
+  page; a folder is served whole with `index.html` at `/` (max 200 files, ~20 MB). Self-contained pages are best.
+- **Mobile and desktop, always.** Most of the server opens links on a phone. Every page needs
+  `<meta name="viewport" content="width=device-width, initial-scale=1">`, a fluid layout (max-width plus %/flex/grid,
+  no fixed widths over ~360px, images `max-width: 100%`), tap-sized buttons, and text that reads without zooming.
+  Check it at 390px wide and at desktop width before publishing: `render.py page.html out.png 390` and look. The
+  publish adds a missing viewport tag and warns if the page scrolls sideways at 390px; fix that and publish again.
+- **Preview cards, always.** Links should unfurl in Discord as a proper card. The publish adds whatever the page
+  lacks: og/twitter title (from `<title>` or the first `<h1>`), description (meta description or first `<p>`),
+  theme colour (navy `#0b1d3a`) and a 1200x630 screenshot of the page as the image (`_og.png`). So give every page a
+  good `<title>` and a first paragraph or `<meta name="description">` that sells it; set your own `og:image`,
+  `og:description` or `theme-color` to override. The top of the page is what the card image shows, so make it
+  look good at 1200x630.
+- A republished or deleted page can take up to a minute to change everywhere. Use a new name rather than reusing one
+  someone just opened.
+- Pages are public to anyone with the link (marked noindex), so no secrets, tokens or private DMs on them. Chronicle
+  quotes and stats that were already said in public channels are fine.
+- Publishing a page is a normal answer, not a change: no card needed. Workers may publish too.
+- How it works: a Cloudflare Worker (`cloudflare/test-pages/worker.js`, script `test-pages` on Oggers' account)
+  serves pages from Workers KV, with every entry written with an expiry. Its admin key is in
+  `~/cabinet_watch/testpages.env` on the VM, outside the repo; never print it. Nothing is served from the VM.
+
 ## Running from a cloud session
 
 The watcher itself runs on the VM, so a cloud session works the same once it can reach the box. `run.sh` notices
