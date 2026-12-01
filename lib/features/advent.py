@@ -1,7 +1,7 @@
 """Advent calendar: 25 windows, 1 to 25 December, one opening each UK day.
 
 A member opens today's window once, in the UK Place Activities app (/advent, lib/activities/
-advent_web.py, a 3D calendar), and gets what's behind it: a random 1 to 500 UKPence prize, small
+advent_web.py, a 3D calendar), and gets what's behind it: a random 50 to 100 UKPence prize, small
 amounts far likelier than big ones, or the day's reward from config.ADVENT_DOOR_REWARDS (the Holly
 and Ivy role colour for a couple of days, or a gift to give another member; lib/features/
 advent_rewards.py). Everything is decided here, on the server; the page only draws it. A window can
@@ -50,16 +50,10 @@ NO_PINGS = discord.AllowedMentions.none()
 MODE_TEST, MODE_LIVE = "test", "live"
 
 # The prize table: (low, high, weight). A tier is picked by weight, then an amount uniformly
-# inside it. About 55% of prizes are under 30, 1 in 50 is 300 or more, 1 in 1,000 is the
-# full 500, and the mean is about 54.
+# inside it. Oggers, 1 Dec 2026: "put it between 50-100" (the bank is skint), so one flat tier,
+# mean 75.
 PRIZE_TIERS = (
-    (1, 29, 55.0),
-    (30, 74, 27.0),
-    (75, 149, 11.0),
-    (150, 299, 5.0),
-    (300, 399, 1.3),
-    (400, 499, 0.6),
-    (500, 500, 0.1),
+    (50, 100, 1.0),
 )
 
 # The grid's order: real advent calendars scatter their numbers, so this one does too.
