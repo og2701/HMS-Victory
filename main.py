@@ -256,6 +256,15 @@ class AClient(discord.Client):
             except Exception as e:
                 logger.warning(f"Could not register Secret Santa buttons: {e}")
 
+        # Advent calendar: the 25 window buttons and the test panel. The custom_id carries the window.
+        if getattr(config, "ADVENT_ENABLED", False):
+            try:
+                from lib.features.advent import BUTTONS as ADVENT_BUTTONS
+                self.add_dynamic_items(*ADVENT_BUTTONS)
+                logger.info("Registered advent calendar buttons.")
+            except Exception as e:
+                logger.warning(f"Could not register advent calendar buttons: {e}")
+
         logger.info("Persistent prediction views registered in setup_hook.")
 
         # The ukplace activities API (Wordle as a Discord Activity). Inside this process on
@@ -326,6 +335,13 @@ class AClient(discord.Client):
                 asyncio.create_task(ensure_panels(self))
             except Exception:
                 logger.exception("could not ensure Big Brother control panel")
+
+        if getattr(config, "ADVENT_ENABLED", False):
+            try:
+                from lib.features.advent import ensure_calendar
+                asyncio.create_task(ensure_calendar(self))
+            except Exception:
+                logger.exception("could not ensure the advent calendar")
 
         if getattr(config, "SECRET_SANTA_ENABLED", False):
             try:

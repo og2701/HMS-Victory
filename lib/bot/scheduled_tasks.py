@@ -714,6 +714,16 @@ def _register_client_jobs(client, scheduler):
                      id="ball_spay_sweep", name="Spay BallsDex farmers",
                      next_run_time=discord.utils.utcnow() + timedelta(minutes=3))
 
+    # Advent calendar: redraw the grid just after midnight so today's window is the open one, and make
+    # tomorrow's picture from today's chat the night before. ADVENT_ENABLED is read at run time.
+    from lib.features.advent import midnight_tick as advent_midnight, picture_tick as advent_picture
+    _add_process_job(scheduler, advent_midnight, CronTrigger(hour=0, minute=0, second=20, timezone="Europe/London"),
+                     args=[client], id="advent_midnight", name="Advent calendar: open today's window")
+    _add_process_job(scheduler, advent_picture,
+                     CronTrigger(hour=getattr(config, "ADVENT_PICTURE_HOUR", 23), minute=20, timezone="Europe/London"),
+                     args=[client], id="advent_picture", name="Advent calendar: make tomorrow's picture",
+                     coalesce=True, max_instances=1)
+
     _register_pending_scheduled_predictions(client, scheduler)
 
 

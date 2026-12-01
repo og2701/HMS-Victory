@@ -1492,6 +1492,8 @@ def init_db():
             ('wordle_phew', 'Phew', 'Solve HMS Wordle on your sixth guess', '😮‍💨', 'Bronze'),
             ('crossword_no_peeking', 'No Peeking', 'Finish the HMS Crossword without revealing a letter', '🙈', 'Bronze'),
             ('all_rounder', 'All-Rounder', 'Play every daily game in one day: Wordle, the crossword, Climb, Spitfire and Paperboy', '🗓️', 'Silver'),
+            # Advent calendar (lib/features/advent.py)
+            ('advent_2026', 'Advent 2026', 'Open every window of the 2026 advent calendar', '🎄', 'Silver'),
             # (The cross-game secret badge is seeded from the encrypted blob below, not here.)
         ]
         for b_id, b_name, b_desc, b_icon, b_rarity in badges:
