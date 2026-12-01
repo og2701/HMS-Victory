@@ -61,6 +61,9 @@ def _refusal() -> str:
 
 def _not_open_to(uid: int, game: str) -> str | None:
     """Why this person can't open this game yet, for one that's still with its testers."""
+    if game == "advent":
+        from lib.activities import advent_web
+        return advent_web.refusal(uid)
     if game == "heist" or game.startswith("heist:"):
         from lib.activities import heist
         if not heist.allowed(uid):

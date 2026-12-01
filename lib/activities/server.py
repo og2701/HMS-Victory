@@ -162,7 +162,7 @@ def _game_for(uid: int, body: dict) -> str:
     button, else the one the page names (an activity link's custom_id), else Home."""
     from lib.activities import launcher
     asked = launcher.take_requested(uid) or str(body.get("game") or "")
-    if asked in _STATE or asked in ("home", "duel", "countdown", "skyrim", "kart", "heist") or asked.startswith(("duel:", "countdown:", "kart:", "heist:")):
+    if asked in _STATE or asked in ("home", "duel", "countdown", "skyrim", "kart", "heist", "advent") or asked.startswith(("duel:", "countdown:", "kart:", "heist:")):
         return asked
     if asked.startswith("casino:") and casino.adapter(asked[7:]) is not None:
         return asked
@@ -250,6 +250,12 @@ def _opening(client, uid: int, game: str, channel=None) -> dict:
                                                    "test": heist_test.picker(uid)}}
         # opened from a crew's Join button: pick that crew out
         return {"game": "heist", "heist": {**_heist_lobby(client, uid), "focus": game[6:] or None}}
+    if game == "advent":
+        # /advent: the calendar, for the people it's open to (advent_web.refusal); anyone else lands on home
+        from lib.activities import advent_web
+        if advent_web.refusal(uid) is not None:
+            return {"game": "home", "home": _home(client, uid, channel)}
+        return {"game": "advent", "advent": advent_web.opening(uid)}
     if game == "skyrim":
         # the town (or the class pick), like GET /skyrim; it's the bot's own engine, so no gate beyond the usual
         from lib.activities.skyrim_web import common as sk_common, core as sk_core
@@ -1127,6 +1133,8 @@ def build_app(client) -> web.Application:
         app.router.add_get(f"{prefix}/heist/room/{{id}}", heist_room)
         app.router.add_post(f"{prefix}/heist/room/{{id}}/{{action}}", heist_room)
         app.router.add_post(f"{prefix}/heist/{{action}}", heist_action)
+        from lib.activities import advent_web
+        advent_web.add_routes(app, prefix)
         app.router.add_get(f"{prefix}/kart", kart_lobby)
         app.router.add_get(f"{prefix}/kart/ws", kart_ws)
         app.router.add_get(f"{prefix}/kart/room/{{id}}", kart_room)

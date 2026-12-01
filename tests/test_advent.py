@@ -1,5 +1,6 @@
 """Advent calendar: the prize distribution, the one-window-a-day rules, the badge rule,
-test mode paying nothing, and the grid's 25 buttons."""
+test mode paying nothing, the grid's 25 buttons, the door rewards (Holly and Ivy, gifts),
+who's let in, and the activity's API."""
 
 import asyncio
 import datetime as dt
@@ -27,6 +28,10 @@ def adv(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "ADVENT_DIR", str(tmp_path / "advent"))
     monkeypatch.setattr(config, "ADVENT_FIRST_DAY", 1)
     monkeypatch.setattr(config, "ADVENT_BADGE_RULE", "all")
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {})       # plain UKP doors unless a test says otherwise
+    monkeypatch.setattr(config, "ADVENT_ALLOWED_USERS", [])
+    monkeypatch.setattr(config, "ADVENT_POST_GRID", False)
+    monkeypatch.setattr(config, "ADVENT_GIFT_ANNOUNCE_CHANNEL", 0)
     return advent
 
 
@@ -293,3 +298,313 @@ def test_writer_output_parsing(adv):
         ("a snowman", "hi @​everyone")
     assert adv._parse_writer("nope") is None
     assert adv._parse_writer('{"scene": ""}') is None
+
+
+# --- door rewards -----------------------------------------------------------
+
+def test_reward_table_in_config_is_valid():
+    import config
+    from lib.features import advent
+    table = config.ADVENT_DOOR_REWARDS
+    assert table[1] == "ukp" and table[2] == "holly_ivy" and table[3] == "ukp" and table[4] == "gift"
+    assert all(1 <= d <= 25 for d in table) and all(k in advent.DOOR_KINDS for k in table.values())
+    # Holly and Ivy has to be off before the holiday colours on 18 Dec
+    for d, k in table.items():
+        if k == "holly_ivy":
+            assert d + config.ADVENT_HOLLY_IVY_DAYS < 18
+
+
+def test_door_kind_defaults_to_ukp(adv, monkeypatch):
+    import config
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {2: "holly_ivy", 4: "gift", 6: "nonsense"})
+    assert adv.door_kind(2) == "holly_ivy" and adv.door_kind(4) == "gift"
+    assert adv.door_kind(6) == "ukp" and adv.door_kind(9) == "ukp"
+
+
+def test_gift_rolls_a_prize_and_holly_rolls_none(adv):
+    state, rng = {}, random.Random(12)
+    _, gift = adv.try_open(state, 1, 4, 4, rng, "gift")
+    _, holly = adv.try_open(state, 2, 4, 4, rng, "holly_ivy")
+    assert 1 <= gift <= 500 and holly == 0
+    assert adv.reward_of(state, 1, 4)["kind"] == "gift" and adv.reward_of(state, 2, 4)["kind"] == "holly_ivy"
+    assert adv.reward_of(state, 3, 4) == {"kind": "ukp"}
+    adv.undo_open(state, 1, 4)
+    assert adv.reward_of(state, 1, 4) == {"kind": "ukp"}
+
+
+def test_holly_expiry_two_days_and_before_the_18th(adv):
+    now = UK.localize(dt.datetime(2026, 12, 2, 12, 0))
+    assert adv.holly_expiry(now, 2026) == now + dt.timedelta(days=2)
+    late = UK.localize(dt.datetime(2026, 12, 17, 9, 0))
+    end = adv.holly_expiry(late, 2026)
+    assert end < UK.localize(dt.datetime(2026, 12, 18)) and end > late
+
+
+def test_due_expiries(adv):
+    state = {}
+    adv.add_expiry(state, "role", 100, user_id=1)
+    adv.add_expiry(state, "role", 200, user_id=2)
+    assert [e["user_id"] for e in adv.due_expiries(state, 150)] == [1]
+    assert len(adv.due_expiries(state, 250)) == 2
+
+
+def test_gift_validation(adv):
+    member = SimpleNamespace(id=7, bot=False, guild=object())
+    assert adv.gift_error(1, member) is None
+    assert "someone else" in adv.gift_error(7, member)
+    assert "Bots" in adv.gift_error(1, SimpleNamespace(id=8, bot=True, guild=object()))
+    assert adv.gift_error(1, None) == "Pick someone first."
+    assert "in the server" in adv.gift_error(1, SimpleNamespace(id=9, bot=False))
+
+
+# fakes for the live side: a guild with one role and members
+
+class _Member:
+    def __init__(self, uid, bot=False):
+        self.id, self.bot, self.roles, self.display_name = uid, bot, [], f"m{uid}"
+        self.guild = object()
+
+    async def add_roles(self, role, reason=None):
+        self.roles.append(role)
+
+    async def remove_roles(self, role, reason=None):
+        self.roles.remove(role)
+
+
+class _Guild:
+    def __init__(self, role_id):
+        self.id = 1
+        self.role = SimpleNamespace(id=role_id)
+        self.members = {}
+
+    def get_role(self, rid):
+        return self.role if rid == self.role.id else None
+
+    def get_member(self, uid):
+        return self.members.get(int(uid))
+
+
+def _client(guild):
+    return SimpleNamespace(get_guild=lambda gid: guild, get_channel=lambda c: None)
+
+
+def _holly_setup(adv, monkeypatch, live):
+    import config
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {2: "holly_ivy"})
+    monkeypatch.setattr(config, "ADVENT_HOLLY_IVY_ROLE", 555)
+    monkeypatch.setattr(config, "ADVENT_MODE", "live" if live else "test")
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 2)
+    guild = _Guild(555)
+    guild.members[42] = _Member(42)
+    return guild
+
+
+def test_holly_test_mode_gives_no_role(adv, monkeypatch):
+    guild = _holly_setup(adv, monkeypatch, live=False)
+    r = _run(adv.open_door(_client(guild), 42, 2))
+    assert r["outcome"] == "opened" and r["kind"] == "holly_ivy" and r["amount"] == 0
+    assert "Test mode" in r["text"]
+    assert guild.members[42].roles == [] and adv.load_state().get("expiries") == []
+
+
+def test_holly_live_adds_role_persists_expiry_and_sweep_removes_it(adv, monkeypatch):
+    from lib.features import advent_rewards
+    paid = []
+    monkeypatch.setattr(adv, "_pay", lambda *a: paid.append(a) or True)
+    guild = _holly_setup(adv, monkeypatch, live=True)
+    r = _run(adv.open_door(_client(guild), 42, 2))
+    assert r["outcome"] == "opened" and paid == []
+    assert guild.members[42].roles == [guild.role]
+    # the expiry is in the state file, so a restart (a fresh load) still has it
+    expiries = adv.load_state("live")["expiries"]
+    assert len(expiries) == 1 and expiries[0]["user_id"] == 42 and expiries[0]["role_id"] == 555
+    assert r["data"]["until"] == int(expiries[0]["at"])
+    # not due yet: nothing happens
+    assert _run(advent_rewards.sweep_expiries(_client(guild), now=expiries[0]["at"] - 60)) == 0
+    assert guild.members[42].roles == [guild.role]
+    # due: the role comes off and the expiry is gone
+    assert _run(advent_rewards.sweep_expiries(_client(guild), now=expiries[0]["at"] + 1)) == 1
+    assert guild.members[42].roles == [] and adv.load_state("live")["expiries"] == []
+
+
+def test_holly_live_failure_falls_back_to_ukp(adv, monkeypatch):
+    paid = []
+    monkeypatch.setattr(adv, "_pay", lambda uid, amount, day: paid.append((uid, amount, day)) or True)
+    guild = _holly_setup(adv, monkeypatch, live=True)
+    guild.role = SimpleNamespace(id=999)           # the role's gone missing
+    r = _run(adv.open_door(_client(guild), 42, 2))
+    assert len(paid) == 1 and paid[0][0] == 42 and "instead" in r["text"]
+    assert adv.opened(adv.load_state("live"), 42)[2] == paid[0][1]
+
+
+def _gift_setup(adv, monkeypatch, live):
+    import config
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {4: "gift"})
+    monkeypatch.setattr(config, "ADVENT_MODE", "live" if live else "test")
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 4)
+    guild = _Guild(555)
+    guild.members[42], guild.members[7] = _Member(42), _Member(7)
+    return guild
+
+
+def test_gift_test_mode_pays_nobody(adv, monkeypatch):
+    from lib.economy import economy_manager
+    from lib.features import advent_rewards
+    paid = []
+    monkeypatch.setattr(economy_manager, "add_bb", lambda *a, **k: paid.append(a) or True)
+    monkeypatch.setattr(adv, "_pay", lambda *a: paid.append(a) or True)
+    guild = _gift_setup(adv, monkeypatch, live=False)
+    r = _run(adv.open_door(_client(guild), 42, 4))
+    assert r["kind"] == "gift" and r["amount"] >= 1 and r["data"]["to"] is None
+    g = _run(advent_rewards.send_gift(_client(guild), 42, guild.members[7], 4))
+    assert g["test"] and g["to"] == "7" and paid == []
+
+
+def test_gift_live_pays_the_recipient_once_not_the_opener(adv, monkeypatch):
+    from lib.economy import economy_manager
+    from lib.features import advent_rewards
+    opener_paid, gifts = [], []
+    monkeypatch.setattr(adv, "_pay", lambda *a: opener_paid.append(a) or True)
+    monkeypatch.setattr(economy_manager, "add_bb", lambda uid, amount, **k: gifts.append((uid, amount)) or True)
+    guild = _gift_setup(adv, monkeypatch, live=True)
+    r = _run(adv.open_door(_client(guild), 42, 4))
+    assert opener_paid == []
+    with pytest.raises(advent_rewards.GiftError):
+        _run(advent_rewards.send_gift(_client(guild), 42, guild.members[42], 4))     # not yourself
+    _run(advent_rewards.send_gift(_client(guild), 42, guild.members[7], 4))
+    assert gifts == [(7, r["amount"])]
+    with pytest.raises(advent_rewards.GiftError):
+        _run(advent_rewards.send_gift(_client(guild), 42, guild.members[7], 4))      # only once
+    assert gifts == [(7, r["amount"])]
+    again = _run(adv.open_door(_client(guild), 42, 4))
+    assert again["outcome"] == "already" and again["data"]["to"] == "7"
+
+
+def test_gift_needs_a_gift_door(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild = _gift_setup(adv, monkeypatch, live=False)
+    with pytest.raises(advent_rewards.GiftError):
+        _run(advent_rewards.send_gift(_client(guild), 42, guild.members[7], 4))      # not opened yet
+
+
+# --- who's let in -----------------------------------------------------------
+
+def test_only_allowed_users(adv, monkeypatch):
+    import config
+    from lib.activities import advent_web, launcher
+    monkeypatch.setattr(config, "ADVENT_ALLOWED_USERS", [1, 2])
+    assert adv.allowed(1) and not adv.allowed(3)
+    assert advent_web.refusal(1) is None and advent_web.refusal(3) == adv.NOT_OPEN
+    assert launcher._not_open_to(3, "advent") == adv.NOT_OPEN and launcher._not_open_to(1, "advent") is None
+    monkeypatch.setattr(config, "ADVENT_ALLOWED_USERS", [])
+    assert adv.allowed(3)
+
+
+def test_grid_button_refuses_outsiders(adv, monkeypatch):
+    import config
+    monkeypatch.setattr(config, "ADVENT_ALLOWED_USERS", [1])
+    it = _interaction(42)
+    _run(adv.open_window(it, 1))
+    assert it.response.sent and adv.NOT_OPEN in it.response.sent[0][0][0]
+
+
+def test_grid_stays_off(adv, monkeypatch):
+    posted = []
+    monkeypatch.setattr(adv, "_upsert", AsyncMock(side_effect=lambda *a: posted.append(a)))
+    _run(adv.refresh(SimpleNamespace()))
+    assert posted == []
+
+
+def test_view_hides_unopened_doors(adv, monkeypatch):
+    import config
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {2: "holly_ivy", 4: "gift"})
+    s = adv.load_state(); s["test_day"] = 4; s["opens"] = {"42": {"4": 30}}
+    s["rewards"] = {"42": {"4": {"kind": "gift"}}}; adv.save_state(s)
+    v = adv.view_for(42)
+    w = {x["day"]: x for x in v["windows"]}
+    assert v["today"] == 4 and v["test"]
+    assert w[4] == {"day": 4, "status": "opened", "kind": "gift", "amount": 30, "giftTo": None, "giftToName": None}
+    assert w[2] == {"day": 2, "status": "missed"} and w[5] == {"day": 5, "status": "future"}
+    assert "kind" not in w[2] and "amount" not in w[5]
+
+
+def test_test_controls_are_operator_only(adv, monkeypatch):
+    import config
+    monkeypatch.setattr(config, "ADVENT_OPERATOR_IDS", {1})
+    _run(adv.test_action(1, "day", 9))
+    assert adv.load_state()["test_day"] == 9
+    with pytest.raises(PermissionError):
+        _run(adv.test_action(2, "day", 3))
+    monkeypatch.setattr(config, "ADVENT_MODE", "live")
+    with pytest.raises(PermissionError):
+        _run(adv.test_action(1, "day", 3))
+
+
+# --- the activity's API -----------------------------------------------------
+
+class _Req:
+    def __init__(self, app, uid, body=None, query=None):
+        self.app, self.uid, self._body = app, uid, body or {}
+        self.headers, self.query = {}, query or {}
+
+    async def json(self):
+        return self._body
+
+
+def _api(adv, monkeypatch, guild, allowed=(42,)):
+    import config
+    from lib.activities import server
+    monkeypatch.setattr(config, "ADVENT_ALLOWED_USERS", list(allowed))
+    monkeypatch.setattr(server, "_player", lambda req: {"uid": req.uid, "ch": None})
+    monkeypatch.setattr(server, "_gate", lambda client, uid, game: None)
+    return {server.CLIENT: _client(guild)}
+
+
+def _call(handler, req):
+    import json
+    resp = _run(handler(req))
+    return resp.status, json.loads(resp.body)
+
+
+def test_api_turns_outsiders_away(adv, monkeypatch):
+    from lib.activities import advent_web
+    app = _api(adv, monkeypatch, _Guild(1))
+    status, body = _call(advent_web.state, _Req(app, 99))
+    assert status == 403 and body["error"] == adv.NOT_OPEN
+    status, _ = _call(advent_web.open_window, _Req(app, 99, {"day": 1}))
+    assert status == 403
+
+
+def test_api_open_and_gift(adv, monkeypatch):
+    from lib.activities import advent_web
+    guild = _gift_setup(adv, monkeypatch, live=False)
+    app = _api(adv, monkeypatch, guild)
+    status, body = _call(advent_web.open_window, _Req(app, 42, {"day": 4}))
+    assert status == 200 and body["result"]["kind"] == "gift" and body["result"]["outcome"] == "opened"
+    amount = body["result"]["amount"]
+    status, body = _call(advent_web.gift, _Req(app, 42, {"day": 4, "to": "42"}))
+    assert status == 422
+    status, body = _call(advent_web.gift, _Req(app, 42, {"day": 4, "to": "7"}))
+    assert status == 200 and body["gift"]["amount"] == amount
+    w = {x["day"]: x for x in body["advent"]["windows"]}
+    assert w[4]["giftTo"] == "7"
+
+
+def test_api_rejects_bad_days_and_closed_windows(adv, monkeypatch):
+    from lib.activities import advent_web
+    guild = _gift_setup(adv, monkeypatch, live=False)
+    app = _api(adv, monkeypatch, guild)
+    assert _call(advent_web.open_window, _Req(app, 42, {"day": 40}))[0] == 400
+    status, body = _call(advent_web.open_window, _Req(app, 42, {"day": 9}))
+    assert status == 200 and body["result"]["outcome"] == "locked" and body["result"]["amount"] == 0
+
+
+def test_api_test_controls(adv, monkeypatch):
+    import config
+    from lib.activities import advent_web
+    app = _api(adv, monkeypatch, _Guild(1))
+    monkeypatch.setattr(config, "ADVENT_OPERATOR_IDS", set())
+    assert _call(advent_web.test, _Req(app, 42, {"act": "day", "day": 5}))[0] == 403
+    monkeypatch.setattr(config, "ADVENT_OPERATOR_IDS", {42})
+    status, body = _call(advent_web.test, _Req(app, 42, {"act": "day", "day": 5}))
+    assert status == 200 and body["today"] == 5 and body["operator"]

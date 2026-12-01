@@ -723,6 +723,12 @@ def _register_client_jobs(client, scheduler):
                      CronTrigger(hour=getattr(config, "ADVENT_PICTURE_HOUR", 23), minute=20, timezone="Europe/London"),
                      args=[client], id="advent_picture", name="Advent calendar: make tomorrow's picture",
                      coalesce=True, max_instances=1)
+    # Takes the advent Holly and Ivy role off again once its days are up (the expiries live in the state file,
+    # so a restart only delays it to the next run; ensure_calendar runs one on boot too).
+    from lib.features.advent import expiry_tick as advent_expiry
+    _add_process_job(scheduler, advent_expiry, IntervalTrigger(minutes=5), args=[client],
+                     id="advent_expiry", name="Advent calendar: take expired roles off",
+                     coalesce=True, max_instances=1)
 
     _register_pending_scheduled_predictions(client, scheduler)
 

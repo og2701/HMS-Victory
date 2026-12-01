@@ -1,19 +1,25 @@
 """Advent calendar: 25 windows, 1 to 25 December, one opening each UK day.
 
-A member presses today's window once and gets that day's picture (made the night before
-from the last day of #general, or from server lore when chat gives nothing to draw) and a
-random prize of 1 to 500 UKPence, small amounts far likelier than big ones. A window can
-only be opened on its own day: earlier days stay shut and later ones stay locked. Opening
-every window from config.ADVENT_FIRST_DAY to the 25th earns the Christmas badge (or, with
-ADVENT_BADGE_RULE = "christmas", just opening the 25th does).
+A member opens today's window once, in the UK Place Activities app (/advent, lib/activities/
+advent_web.py, a 3D calendar), and gets what's behind it: a random 1 to 500 UKPence prize, small
+amounts far likelier than big ones, or the day's reward from config.ADVENT_DOOR_REWARDS (the Holly
+and Ivy role colour for a couple of days, or a gift to give another member; lib/features/
+advent_rewards.py). Everything is decided here, on the server; the page only draws it. A window can
+only be opened on its own day: earlier days stay shut and later ones stay locked. Opening every
+window from config.ADVENT_FIRST_DAY to the 25th earns the Christmas badge (or, with
+ADVENT_BADGE_RULE = "christmas", just opening the 25th does). Only ADVENT_ALLOWED_USERS get in
+while it's being tried out.
 
-Test mode (config.ADVENT_MODE = "test") posts the calendar in ADVENT_TEST_CHANNEL with an
-operator panel that moves the calendar's day back and forward, so all 25 windows and the
-badge can be tried on 1 December. It pays nothing and awards no badge; the reveal says what
-would have happened. Its opens are kept in a separate file, so they never count live.
+Test mode (config.ADVENT_MODE = "test") pays nothing, gives no role and awards no badge; the reveal
+says what would have happened. Operators can move the calendar's day (hidden controls in the
+activity), so all 25 windows can be tried on 1 December. Its opens are kept in a separate file, so
+they never count live.
 
-State lives in config.ADVENT_DIR on the VM: state_<mode>.json (message ids, the test day,
-who opened which window for how much) and days/day_NN.png + day_NN.json (the pictures).
+PR #54's Components V2 button grid (with a nightly AI picture per window) is still here behind
+config.ADVENT_POST_GRID, off by default.
+
+State lives in config.ADVENT_DIR on the VM: state_<mode>.json (message ids, the test day, who
+opened which window for how much, rewards, role expiries) and days/day_NN.png + day_NN.json.
 """
 
 from __future__ import annotations
@@ -125,6 +131,25 @@ def is_operator(user_id: int) -> bool:
     return int(user_id) in {int(x) for x in getattr(config, "ADVENT_OPERATOR_IDS", set())}
 
 
+NOT_OPEN = "The advent calendar isn't open yet. It's being wrapped; it'll open to everyone soon."
+
+
+def allowed(user_id: int) -> bool:
+    """Who can see and open the calendar: everyone once ADVENT_ALLOWED_USERS is empty, else only those."""
+    people = {int(x) for x in (getattr(config, "ADVENT_ALLOWED_USERS", None) or [])}
+    return not people or int(user_id) in people
+
+
+def grid_on() -> bool:
+    """The Components V2 button grid (and its test panel) in ADVENT_TEST/LIVE_CHANNEL. Off while the
+    calendar lives in the activity; the daily pictures are only made for the grid."""
+    return enabled() and bool(getattr(config, "ADVENT_POST_GRID", False))
+
+
+def pictures_on() -> bool:
+    return grid_on()
+
+
 def _dir() -> str:
     return getattr(config, "ADVENT_DIR", os.path.join(config.JSON_DATA_DIR, "advent"))
 
@@ -159,6 +184,63 @@ def expected_prize() -> float:
     return sum(w * (lo + hi) / 2 for lo, hi, w in PRIZE_TIERS) / total
 
 
+# What can be behind a door (config.ADVENT_DOOR_REWARDS maps day -> kind; lib/features/advent_rewards.py).
+DOOR_KINDS = ("ukp", "holly_ivy", "gift")
+PAYS_OPENER = {"ukp"}                    # the rolled prize goes to whoever opened it
+ROLLS_UKP = PAYS_OPENER | {"gift"}       # a gift rolls a prize too, but it goes to someone else
+
+
+def door_kind(day: int) -> str:
+    """The reward behind window `day`, from config.ADVENT_DOOR_REWARDS (ukp when unset or unknown)."""
+    kind = (getattr(config, "ADVENT_DOOR_REWARDS", {}) or {}).get(int(day), "ukp")
+    return kind if kind in DOOR_KINDS else "ukp"
+
+
+def prize_for(kind: str, rng: random.Random) -> int:
+    return draw_prize(rng) if kind in ROLLS_UKP else 0
+
+
+def reward_of(state: dict, user_id: int, day: int) -> dict:
+    return dict(state.get("rewards", {}).get(str(user_id), {}).get(str(day)) or {"kind": "ukp"})
+
+
+def set_reward(state: dict, user_id: int, day: int, **fields) -> dict:
+    r = state.setdefault("rewards", {}).setdefault(str(user_id), {}).setdefault(str(day), {"kind": "ukp"})
+    r.update(fields)
+    return r
+
+
+def holly_expiry(now: dt.datetime, cal_year: int) -> dt.datetime:
+    """When the Holly and Ivy role comes off: ADVENT_HOLLY_IVY_DAYS after opening, but always before
+    the holiday colours start (ADVENT_HOLLY_IVY_END, 18 Dec)."""
+    days = int(getattr(config, "ADVENT_HOLLY_IVY_DAYS", 2))
+    month, day = getattr(config, "ADVENT_HOLLY_IVY_END", (12, 18))
+    hard_end = UK.localize(dt.datetime(cal_year, month, day)) - dt.timedelta(minutes=1)
+    now = now if now.tzinfo else UK.localize(now)
+    return min(now + dt.timedelta(days=days), hard_end)
+
+
+def add_expiry(state: dict, kind: str, at: float, **fields) -> None:
+    state.setdefault("expiries", []).append({"kind": kind, "at": float(at), **fields})
+
+
+def due_expiries(state: dict, now: float) -> list[dict]:
+    return [e for e in state.get("expiries", []) if float(e.get("at", 0)) <= now]
+
+
+def gift_error(giver_id: int, target) -> Optional[str]:
+    """Why a gift can't go to `target` (a member from the user select), or None when it can."""
+    if target is None:
+        return "Pick someone first."
+    if int(target.id) == int(giver_id):
+        return "Nice try. The gift has to go to someone else."
+    if getattr(target, "bot", False):
+        return "Bots don't need UKPence. Pick a person."
+    if getattr(target, "guild", None) is None and not hasattr(target, "joined_at"):
+        return "They need to be in the server."
+    return None
+
+
 def calendar_day(now: dt.datetime, cal_year: int) -> int:
     """Today's window by the UK clock: 1..25 in December of cal_year, 0 before the calendar
     starts, 26 once it's over."""
@@ -182,11 +264,12 @@ def opened(state: dict, user_id: int) -> dict:
     return {int(k): int(v) for k, v in state.get("opens", {}).get(str(user_id), {}).items()}
 
 
-def try_open(state: dict, user_id: int, window: int, today: int, rng: random.Random):
+def try_open(state: dict, user_id: int, window: int, today: int, rng: random.Random, kind: str = "ukp"):
     """Open a window for a member if the rules allow it, recording it in state.
 
     Returns (outcome, amount): 'opened' with the new prize, 'already' with the prize they
-    got, or 'locked'/'missed'/'closed' with 0. Only 'opened' changes state."""
+    got, or 'locked'/'missed'/'closed' with 0. Only 'opened' changes state. `kind` is what's
+    behind the door: only the UKP kinds roll a prize (the others record 0)."""
     if not 1 <= window <= LAST_DAY:
         return "closed", 0
     mine = opened(state, user_id)
@@ -197,13 +280,16 @@ def try_open(state: dict, user_id: int, window: int, today: int, rng: random.Ran
     status = window_status(window, today)
     if status != "open":
         return status, 0
-    amount = draw_prize(rng)
+    amount = prize_for(kind, rng)
     state.setdefault("opens", {}).setdefault(str(user_id), {})[str(window)] = amount
+    if kind != "ukp":
+        set_reward(state, user_id, window, kind=kind)
     return "opened", amount
 
 
 def undo_open(state: dict, user_id: int, window: int) -> None:
     state.get("opens", {}).get(str(user_id), {}).pop(str(window), None)
+    state.get("rewards", {}).get(str(user_id), {}).pop(str(window), None)
 
 
 def badge_due(state: dict, user_id: int, rule: str = "all", start: int = 1) -> bool:
@@ -225,7 +311,8 @@ def missing_days(state: dict, user_id: int, start: int = 1) -> list[int]:
 # ---------------------------------------------------------------------------
 
 def load_state(m: Optional[str] = None) -> dict:
-    state = {"calendar_message_id": None, "panel_message_id": None, "test_day": None, "opens": {}}
+    state = {"calendar_message_id": None, "panel_message_id": None, "test_day": None, "opens": {},
+             "rewards": {}, "expiries": []}
     try:
         state.update(load_json_file(_state_path(m)))
     except (OSError, ValueError):
@@ -417,8 +504,8 @@ class PanelButton(discord.ui.DynamicItem[discord.ui.Button],
 def _header(today: int) -> str:
     lines = ["## 🎄 The UK Place Advent Calendar"]
     if 1 <= today <= LAST_DAY:
-        lines.append(f"Window **{today}** is open today. Behind it: a picture from the server and up to "
-                     "500 UKPence.")
+        lines.append(f"Window **{today}** is open today. Behind it: a picture from the server and a surprise "
+                     "(UKPence, a role colour, or a gift to give away).")
     elif today < 1:
         lines.append("The first window opens on 1 December.")
     else:
@@ -455,17 +542,23 @@ class PanelView(discord.ui.LayoutView):
         self.add_item(card)
 
 
-def _reveal_embed(day: int, amount: int, outcome: str, info: Optional[dict], extra: str = ""):
+def _reveal_embed(day: int, amount: int, outcome: str, info: Optional[dict], extra: str = "",
+                  kind: str = "ukp", reward_text: str = ""):
     title = f"🎄 Window {day}" + (" (again)" if outcome == "already" else "")
     lines = []
     if info and info.get("caption"):
         lines.append(f"*{info['caption']}*")
-    if is_test():
-        lines.append(f"**{amount:,} UKPence** behind this one. 🧪 Test mode, so nothing was paid.")
-    elif outcome == "already":
-        lines.append(f"You got **{amount:,} UKPence** from this one.")
-    else:
-        lines.append(f"**+{amount:,} UKPence** in your pocket.")
+    if kind in PAYS_OPENER:
+        if is_test():
+            lines.append(f"**{amount:,} UKPence** behind this one. 🧪 Test mode, so nothing was paid.")
+        elif outcome == "already":
+            lines.append(f"You got **{amount:,} UKPence** from this one.")
+        else:
+            lines.append(f"**+{amount:,} UKPence** in your pocket.")
+    elif is_test():
+        lines.append("-# 🧪 Test mode: no roles or UKPence change hands. This is what you'd get.")
+    if reward_text:
+        lines.append(reward_text)
     if not (info and info.get("png")):
         lines.append("-# The picture's still being wrapped. Press the window again later to see it.")
     if extra:
@@ -473,9 +566,10 @@ def _reveal_embed(day: int, amount: int, outcome: str, info: Optional[dict], ext
     return discord.Embed(title=title, description="\n".join(lines), colour=ACCENT)
 
 
-async def _send_reveal(interaction: discord.Interaction, day: int, amount: int, outcome: str, extra: str = ""):
+async def _send_reveal(interaction: discord.Interaction, day: int, amount: int, outcome: str, extra: str = "",
+                       kind: str = "ukp", reward_text: str = ""):
     info = day_info(day)
-    embed = _reveal_embed(day, amount, outcome, info, extra)
+    embed = _reveal_embed(day, amount, outcome, info, extra, kind, reward_text)
     files = []
     if info and info.get("png"):
         with open(info["png"], "rb") as f:
@@ -503,58 +597,121 @@ def _pay(user_id: int, amount: int, day: int) -> bool:
         return False
 
 
-async def open_window(interaction: discord.Interaction, day: int) -> None:
-    if not enabled():
-        await interaction.response.send_message("The advent calendar is shut.", ephemeral=True)
-        return
-    await interaction.response.defer(ephemeral=True, thinking=True)
-    uid = interaction.user.id
+def refusal_text(outcome: str, day: int, today: int) -> str:
+    if outcome == "unpaid":
+        return "The bank couldn't cover that one. Your window's still shut, so try again later."
+    if outcome == "locked":
+        return (f"No peeking. Window {day} opens on {day} December."
+                if 1 <= today <= LAST_DAY or today < 1 else "That window's locked.")
+    if outcome == "missed" and today > LAST_DAY:
+        return "The calendar's finished for the year."
+    if outcome == "missed":
+        return f"Window {day} is stuck shut: its day was {day} December. Missed days stay shut."
+    return "That window doesn't exist."
+
+
+async def open_door(client, user_id: int, day: int) -> dict:
+    """Open window `day` for a member: the rules, the prize, the badge and the door's reward. Shared by the
+    activity (lib/activities/advent_web.py) and the Discord button grid. Everything is decided here, on
+    the server: the page only shows what this returns.
+
+    Returns {outcome, day, today, kind, amount, text, badge, data}. outcome is 'opened' or 'already' when
+    there's something to show, else 'locked' / 'missed' / 'closed' / 'unpaid' with text saying why."""
+    uid = int(user_id)
     async with _open_lock:
         # Check, record and pay with no await between, so a double-press can't open twice.
         state = load_state()
         today = today_for(state)
-        outcome, amount = try_open(state, uid, day, today, random.SystemRandom())
+        kind = door_kind(day)
+        outcome, amount = try_open(state, uid, day, today, random.SystemRandom(), kind)
+        if outcome == "already":
+            kind = reward_of(state, uid, day).get("kind", "ukp")
         if outcome == "opened":
-            if not is_test() and not _pay(uid, amount, day):
+            if not is_test() and kind in PAYS_OPENER and not _pay(uid, amount, day):
                 outcome = "unpaid"
             else:
                 save_state(state)
-                log.info("advent[%s]: %s opened %s for %s", mode(), uid, day, amount)
-    if outcome == "unpaid":
-        await interaction.followup.send(
-            "The bank couldn't cover that one. Your window's still shut, so try again later.", ephemeral=True)
-        return
-    if outcome in ("locked", "missed", "closed"):
-        if outcome == "locked":
-            text = (f"No peeking. Window {day} opens on {day} December."
-                    if 1 <= today <= LAST_DAY or today < 1 else "That window's locked.")
-        elif today > LAST_DAY:
-            text = "The calendar's finished for the year."
-        else:
-            text = f"Window {day} is stuck shut: its day was {day} December. Missed days stay shut."
-        await interaction.followup.send(text, ephemeral=True)
-        return
+                log.info("advent[%s]: %s opened %s (%s) for %s", mode(), uid, day, kind, amount)
+    result = {"outcome": outcome, "day": day, "today": today, "kind": kind, "amount": amount,
+              "text": "", "badge": None, "data": {}, "test": is_test()}
+    if outcome not in ("opened", "already"):
+        result.update(kind=None, amount=0, text=refusal_text(outcome, day, today))
+        return result
 
-    extra = ""
     if outcome == "opened" and day == LAST_DAY:
         rule = getattr(config, "ADVENT_BADGE_RULE", "all")
         if badge_due(state, uid, rule, first_day()):
             if is_test():
-                extra = "🏅 You'd get the Christmas badge for this. 🧪 Test mode, so it wasn't given."
+                result["badge"] = "You'd get the Christmas badge for this. Test mode, so it wasn't given."
             else:
                 try:
                     from lib.bot.event_handlers import award_badge_with_notify
-                    await award_badge_with_notify(interaction.client, uid, config.ADVENT_BADGE_ID)
-                    extra = "🏅 Every window opened. The Christmas badge is yours."
+                    await award_badge_with_notify(client, uid, config.ADVENT_BADGE_ID)
+                    result["badge"] = "Every window opened. The Christmas badge is yours."
                 except Exception:
                     log.exception("advent: badge award failed for %s", uid)
         else:
             missed = missing_days(state, uid, first_day())
             shown = ", ".join(map(str, missed[:8])) + ("..." if len(missed) > 8 else "")
-            extra = f"-# No badge this year: you missed window{'s' if len(missed) > 1 else ''} {shown}."
-    if outcome == "opened" and day_info(day) is None:
+            result["badge"] = f"No badge this year: you missed window{'s' if len(missed) > 1 else ''} {shown}."
+
+    if kind != "ukp":
+        from lib.features import advent_rewards
+        try:
+            g = await advent_rewards.grant(client, uid, day, kind, amount, outcome == "already")
+        except Exception:
+            log.exception("advent: %s reward failed for %s on %s", kind, uid, day)
+            g = advent_rewards.Grant("", ok=False)
+        if not g.ok and outcome == "opened":
+            g = await advent_rewards.fall_back(client, uid, day, kind)
+        result["text"], result["data"] = g.text, g.data
+    return result
+
+
+async def open_window(interaction: discord.Interaction, day: int) -> None:
+    """A press on the Discord button grid."""
+    if not enabled():
+        await interaction.response.send_message("The advent calendar is shut.", ephemeral=True)
+        return
+    if not allowed(interaction.user.id):
+        await interaction.response.send_message(NOT_OPEN, ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    r = await open_door(interaction.client, interaction.user.id, day)
+    if r["outcome"] not in ("opened", "already"):
+        await interaction.followup.send(r["text"], ephemeral=True)
+        return
+    if r["outcome"] == "opened" and day_info(day) is None and pictures_on():
         asyncio.create_task(make_picture(day))
-    await _send_reveal(interaction, day, amount, outcome, extra)
+    extra = ("🏅 " if r["badge"] and "No badge" not in r["badge"] else "-# ") + r["badge"] if r["badge"] else ""
+    await _send_reveal(interaction, day, r["amount"], r["outcome"], extra, r["kind"], r["text"])
+    if r["kind"] == "gift" and not r["data"].get("to"):
+        await interaction.followup.send("🎁 Who's getting it?", view=GiftView(interaction.user.id, day),
+                                        ephemeral=True)
+
+
+class GiftView(discord.ui.View):
+    """The grid's gift picker. The activity has its own."""
+
+    def __init__(self, giver_id: int, day: int):
+        super().__init__(timeout=600)
+        self.giver_id, self.day = giver_id, day
+        self.pick = discord.ui.UserSelect(placeholder="Who gets it?", min_values=1, max_values=1)
+        self.pick.callback = self._picked
+        self.add_item(self.pick)
+
+    async def _picked(self, interaction: discord.Interaction):
+        from lib.features import advent_rewards
+        target = self.pick.values[0] if self.pick.values else None
+        try:
+            g = await advent_rewards.send_gift(interaction.client, self.giver_id, target, self.day)
+        except advent_rewards.GiftError as e:
+            await interaction.response.send_message(str(e), ephemeral=True)
+            return
+        note = " 🧪 Test mode, so nothing was paid." if g["test"] else ""
+        await interaction.response.edit_message(
+            content=f"🎁 <@{target.id}> gets **{g['amount']:,} UKPence** from you.{note}", view=None)
+        self.stop()
 
 
 async def panel_action(interaction: discord.Interaction, act: str) -> None:
@@ -566,6 +723,7 @@ async def panel_action(interaction: discord.Interaction, act: str) -> None:
         async with _open_lock:
             state = load_state()
             state.get("opens", {}).pop(str(interaction.user.id), None)
+            state.get("rewards", {}).pop(str(interaction.user.id), None)
             save_state(state)
         await interaction.response.send_message("Your test windows are all shut again.", ephemeral=True)
         return
@@ -637,7 +795,7 @@ async def _upsert(client, key: str, view: discord.ui.LayoutView) -> None:
 
 async def refresh(client) -> None:
     """Post the calendar (and in test mode the panel) once, then keep them up to date."""
-    if not enabled():
+    if not grid_on():
         return
     async with _post_lock:
         today = today_for(load_state())
@@ -647,8 +805,10 @@ async def refresh(client) -> None:
 
 
 async def ensure_calendar(client) -> None:
-    """On ready: post or redraw the calendar, and make today's picture if it's missing."""
-    if not enabled():
+    """On ready: catch up on any role expiries, then post or redraw the grid (when it's on) and make
+    today's picture if it's missing."""
+    await expiry_tick(client)
+    if not grid_on():
         return
     try:
         await refresh(client)
@@ -670,7 +830,7 @@ async def midnight_tick(client) -> None:
 
 async def picture_tick(client) -> None:
     """The night before: make tomorrow's picture from today's chat."""
-    if not enabled():
+    if not pictures_on():
         return
     tomorrow = calendar_day(dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1), year())
     if 1 <= tomorrow <= LAST_DAY:
@@ -678,3 +838,68 @@ async def picture_tick(client) -> None:
 
 
 BUTTONS = (WindowButton, PanelButton)
+
+
+async def expiry_tick(client) -> None:
+    """Every few minutes (and on boot): take the Holly and Ivy role off whoever's time is up. Runs even with
+    the calendar switched off, so nobody keeps a role the calendar gave them."""
+    try:
+        from lib.features.advent_rewards import sweep_expiries
+        await sweep_expiries(client)
+    except Exception:
+        log.exception("advent: expiry sweep failed")
+
+
+# ---------------------------------------------------------------------------
+# What a member sees (the activity's calendar)
+# ---------------------------------------------------------------------------
+
+def view_for(user_id: int, now: Optional[dt.datetime] = None) -> dict:
+    """The calendar as one member sees it. What's behind a door is only shown once they've opened it."""
+    state = load_state()
+    today = today_for(state, now)
+    mine = opened(state, user_id)
+    windows = []
+    for day in range(1, LAST_DAY + 1):
+        w = {"day": day}
+        if day in mine:
+            r = reward_of(state, user_id, day)
+            w.update(status="opened", kind=r.get("kind", "ukp"), amount=mine[day])
+            if r.get("fallback"):
+                w["fallback"] = int(r["fallback"])
+            if r.get("kind") == "gift":
+                w["giftTo"] = str(r["to"]) if r.get("to") else None
+                w["giftToName"] = r.get("to_name")
+            if r.get("until"):
+                w["until"] = int(r["until"])
+        elif 1 <= today <= LAST_DAY:
+            w["status"] = "today" if day == today else ("future" if day > today else "missed")
+        else:
+            w["status"] = "future" if today < 1 else "missed"
+        windows.append(w)
+    rule = getattr(config, "ADVENT_BADGE_RULE", "all")
+    return {
+        "game": "advent", "year": year(), "today": today, "firstDay": first_day(), "test": is_test(),
+        "operator": is_test() and is_operator(user_id), "windows": windows,
+        "badge": {"rule": rule, "due": badge_due(state, user_id, rule, first_day()),
+                  "missing": [d for d in missing_days(state, user_id, first_day()) if d < max(today, 1)]},
+    }
+
+
+async def test_action(user_id: int, act: str, day: Optional[int] = None) -> None:
+    """The hidden test controls for operators in test mode: set the calendar's day, back to today, or shut
+    their own windows. Raises PermissionError for anyone else."""
+    if not (is_test() and is_operator(user_id)):
+        raise PermissionError("Only the calendar's operators can do that, and only in test mode.")
+    async with _open_lock:
+        state = load_state()
+        if act == "day":
+            state["test_day"] = max(1, min(LAST_DAY, int(day or 1)))
+        elif act == "real":
+            state["test_day"] = None
+        elif act == "reset":
+            state.get("opens", {}).pop(str(user_id), None)
+            state.get("rewards", {}).pop(str(user_id), None)
+        else:
+            raise ValueError("Unknown test action.")
+        save_state(state)
