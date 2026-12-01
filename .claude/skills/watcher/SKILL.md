@@ -393,6 +393,27 @@ python3 <scripts>/bot_action.py pred_schedule '{"channel_id": 123, "title": "Eng
 - New actions are a code change to `lib/bot/bot_actions.py` (an entry in `ACTIONS` with typed args, calling the
   same function the slash command uses), plus the list in `bot_action.py`.
 
+## Throwaway test pages (ogme.dev)
+
+When something is easier to show as a web page than in Discord (a mock-up, a roast page, a game prototype, an
+interactive chart), publish it to `https://<name>.t.ogme.dev/` and post the link. Pages delete themselves when
+their time is up (default 24h, max 7d), so nothing piles up and there's nothing to clean:
+
+```bash
+python3 <scripts>/testpage.py publish <name> <file_or_folder> [ttl] | R -   # prints the URL; same name replaces it
+python3 <scripts>/testpage.py list | R -                                   # live pages and time left
+python3 <scripts>/testpage.py delete <name> | R -                          # take one down now
+```
+
+- `<name>`: a-z, 0-9 and `-`, up to 40 chars. `ttl` like `30m`, `6h`, `2d`. A single `.html` file becomes the
+  page; a folder is served whole with `index.html` at `/` (max 200 files, ~20 MB). Self-contained pages are best.
+- Pages are public to anyone with the link (marked noindex), so no secrets, tokens or private DMs on them. Chronicle
+  quotes and stats that were already said in public channels are fine.
+- Publishing a page is a normal answer, not a change: no card needed. Workers may publish too.
+- How it works: a Cloudflare Worker (`cloudflare/test-pages/worker.js`, script `test-pages` on Oggers' account)
+  serves pages from Workers KV, with every entry written with an expiry. Its admin key is in
+  `~/cabinet_watch/testpages.env` on the VM, outside the repo; never print it. Nothing is served from the VM.
+
 ## Running from a cloud session
 
 The watcher itself runs on the VM, so a cloud session works the same once it can reach the box. `run.sh` notices
