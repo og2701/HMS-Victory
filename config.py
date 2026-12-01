@@ -918,7 +918,7 @@ SECRET_SANTA_FILE = os.path.join(JSON_DATA_DIR, "secret_santa.json")  # gitignor
 # nothing, gives no role and awards no badge. Live mode needs Oggers' go (it pays real UKPence).
 # ---------------------------------------------------------------------------
 ADVENT_ENABLED = True
-ADVENT_MODE = "test"                                  # "test" or "live"
+ADVENT_MODE = "live"                                  # "test" or "live"
 ADVENT_YEAR = 2026
 ADVENT_TEST_CHANNEL = 1577364305127407626             # the 🎄 Advent calendar thread in #community-management
 ADVENT_LIVE_CHANNEL = 0                               # where the live calendar goes; set before switching to live
@@ -941,7 +941,7 @@ ADVENT_HOLLY_IVY_DAYS = 2
 ADVENT_HOLLY_IVY_END = (12, 18)                       # always off before 18 Dec, when the holiday colours start
 ADVENT_GIFT_ANNOUNCE_CHANNEL = ADVENT_TEST_CHANNEL     # gifts are announced here (no pings); 0 = nowhere
 # Who can open /advent in the activity (and press the grid): [] opens it to everyone.
-ADVENT_ALLOWED_USERS = [USERS.OGGERS, USERS.HADIDAS, USERS.KAIZO]
+ADVENT_ALLOWED_USERS = []  # open to everyone (Oggers, 1 Dec 2026: "get it live")
 # The calendar lives in the UK Place Activities app (/advent). True brings back PR #54's Components V2 button grid
 # in ADVENT_TEST/LIVE_CHANNEL, and with it the nightly AI picture for each window.
 ADVENT_POST_GRID = False
