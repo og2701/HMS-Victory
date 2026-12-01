@@ -39,43 +39,17 @@ def adv(monkeypatch, tmp_path):
 
 def test_prizes_stay_in_range_and_hit_both_ends(adv):
     rng = random.Random(1)
-    prizes = [adv.draw_prize(rng) for _ in range(200_000)]
-    assert min(prizes) == 1 and max(prizes) == 500
-    assert all(isinstance(p, int) and 1 <= p <= 500 for p in prizes)
+    prizes = [adv.draw_prize(rng) for _ in range(50_000)]
+    assert min(prizes) == 50 and max(prizes) == 100
+    assert all(isinstance(p, int) and 50 <= p <= 100 for p in prizes)
 
 
-def test_prize_shape(adv):
+def test_prize_mean(adv):
     rng = random.Random(2)
-    n = 200_000
-    prizes = [adv.draw_prize(rng) for _ in range(n)]
-    under_30 = sum(p < 30 for p in prizes) / n
-    big = sum(p >= 300 for p in prizes) / n
-    mean = sum(prizes) / n
-    assert 0.53 < under_30 < 0.57          # about half are small
-    assert 0.017 < big < 0.023             # about 1 in 50 is 300+
-    assert 50 < mean < 58                  # mean about 54
-    assert abs(mean - adv.expected_prize()) < 1.5
-
-
-def test_lower_prizes_are_more_common(adv):
-    rng = random.Random(3)
-    prizes = [adv.draw_prize(rng) for _ in range(200_000)]
-    bands = [sum(lo <= p < hi for p in prizes) for lo, hi in ((1, 100), (100, 200), (200, 300), (300, 400), (400, 501))]
-    assert bands == sorted(bands, reverse=True)
-
-
-def test_the_full_500_is_rare(adv):
-    rng = random.Random(11)
-    n = 200_000
-    jackpots = sum(adv.draw_prize(rng) == 500 for _ in range(n)) / n
-    assert 0.0005 < jackpots < 0.0015
-
-
-def test_tiers_cover_1_to_500_without_gaps(adv):
-    edges = sorted((lo, hi) for lo, hi, _ in adv.PRIZE_TIERS)
-    assert edges[0][0] == 1 and edges[-1][1] == 500
-    for (_, hi), (lo, _) in zip(edges, edges[1:]):
-        assert lo == hi + 1
+    n = 50_000
+    mean = sum(adv.draw_prize(rng) for _ in range(n)) / n
+    assert 74 < mean < 76
+    assert abs(mean - adv.expected_prize()) < 1.0
 
 
 # --- the day ----------------------------------------------------------------
@@ -106,7 +80,7 @@ def test_only_todays_window_opens(adv):
     assert adv.try_open(state, 1, 6, 5, rng) == ("locked", 0)
     assert adv.try_open(state, 1, 4, 5, rng) == ("missed", 0)
     outcome, amount = adv.try_open(state, 1, 5, 5, rng)
-    assert outcome == "opened" and 1 <= amount <= 500
+    assert outcome == "opened" and 50 <= amount <= 100
     assert adv.opened(state, 1) == {5: amount}
 
 
@@ -325,7 +299,7 @@ def test_gift_rolls_a_prize_and_holly_rolls_none(adv):
     state, rng = {}, random.Random(12)
     _, gift = adv.try_open(state, 1, 4, 4, rng, "gift")
     _, holly = adv.try_open(state, 2, 4, 4, rng, "holly_ivy")
-    assert 1 <= gift <= 500 and holly == 0
+    assert 50 <= gift <= 100 and holly == 0
     assert adv.reward_of(state, 1, 4)["kind"] == "gift" and adv.reward_of(state, 2, 4)["kind"] == "holly_ivy"
     assert adv.reward_of(state, 3, 4) == {"kind": "ukp"}
     adv.undo_open(state, 1, 4)
