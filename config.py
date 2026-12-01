@@ -908,6 +908,29 @@ SECRET_SANTA_OPERATOR_IDS = {USERS.OGGERS, USERS.CHIN, USERS.KAIZO}  # the coord
 SECRET_SANTA_FILE = os.path.join(JSON_DATA_DIR, "secret_santa.json")  # gitignored: the live pairings live here
 
 # ---------------------------------------------------------------------------
+# Advent calendar (lib/features/advent.py) - 25 windows, 1 to 25 December. Each UK day one
+# window opens; a member opens it once for that day's picture (made the night before from
+# #general) and a random 1-500 UKPence prize. Missed days stay shut. Opening every window
+# from ADVENT_FIRST_DAY to the 25th earns the Christmas badge.
+# Test mode posts in the test thread, lets operators move the calendar's day with a panel,
+# and pays nothing and awards no badge. Live mode needs Oggers' go (it pays real UKPence).
+# ---------------------------------------------------------------------------
+ADVENT_ENABLED = True
+ADVENT_MODE = "test"                                  # "test" or "live"
+ADVENT_YEAR = 2026
+ADVENT_TEST_CHANNEL = 1577364305127407626             # the 🎄 Advent calendar thread in #community-management
+ADVENT_LIVE_CHANNEL = 0                               # where the live calendar goes; set before switching to live
+ADVENT_OPERATOR_IDS = {USERS.OGGERS, USERS.HADIDAS, USERS.KAIZO, USERS.CHIN}  # may press the test panel
+ADVENT_FIRST_DAY = 1                                  # first window anyone could open (a late launch moves it)
+ADVENT_BADGE_ID = "advent_2026"
+ADVENT_BADGE_RULE = "all"                             # "all": opened every window from ADVENT_FIRST_DAY to 25
+                                                      # "christmas": anyone who opens the 25th
+ADVENT_SOURCE_CHANNEL = CHANNELS.GENERAL               # the chat each day's picture is drawn from
+ADVENT_PICTURE_HOUR = 23                              # the next day's picture is made at 23:20 UK the night before
+ADVENT_IMAGE_QUALITY = "medium"
+ADVENT_DIR = os.path.join(JSON_DATA_DIR, "advent")    # gitignored: pictures, captions and who opened what
+
+# ---------------------------------------------------------------------------
 # Anti-alt / anti-farm / anti-laundering detection (lib/core/detection.py)
 #
 # Every threshold is here rather than in the detectors, because these are the numbers that
