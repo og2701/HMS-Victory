@@ -447,7 +447,7 @@ BUMP_REWARD_FILE = os.path.join(JSON_DATA_DIR, "bump_rewards.json")
 # is on, the first time someone asks, Vic answers with a playful "none here, and asking is against the
 # rules", times them out and reports it to the police station (lib/features/ee_codes.py). Switch it off
 # once the promotion is over.
-EE_CODE_REPLIES_ENABLED = True
+EE_CODE_REPLIES_ENABLED = False  # off: Oggers, 1 Dec 2026 (false positive timeout)
 EE_CODE_TIMEOUT_MINUTES = 60  # askers are also timed out, with a Remove timeout button in the police station
 EE_CODE_REPLIES_FILE = os.path.join(JSON_DATA_DIR, "ee_code_replies.json")  # who has already had the reply
 WELCOME_REPUTATION_FILE = os.path.join(JSON_DATA_DIR, "welcome_reputation.json")  # per-member welcome outcomes
