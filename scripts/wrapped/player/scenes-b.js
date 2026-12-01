@@ -662,12 +662,15 @@ if (BD) {
     id: "badge-secrets", ch: "badges", dur: 7.4, boardGlow: 1.1,
     build(r) {
       const n = SC.found_by.length;
+      const dense = n > 9;
+      const tight = n > 12;
       r.append(h("div.scrim-mid"),
         block(230, {}, kicker("THE SECRET ONES"), words(`${n} SECRETS`, "title", 0.2),
           line("We're not saying what they are.", 0.6, "small")),
-        h("div.abs.sgrid", { style: { left: "56px", right: "56px", top: "560px" } }, SC.found_by.map((c, k) =>
-          an(h("div.frame.px.f-secret", h("div.in.px", medalIcon("Secret", 76),
-            h("div.big" + (c ? ".t-secret" : ".red"), { style: { fontSize: "68px" } }, c ? roll(c, 1.1 + k * 0.08, 1) : "0"),
+        h("div.abs.sgrid" + (dense ? ".sgrid-4" : "") + (tight ? ".sgrid-tight" : ""),
+          { style: { left: "56px", right: "56px", top: tight ? "500px" : "560px" } }, SC.found_by.map((c, k) =>
+          an(h("div.frame.px.f-secret", h("div.in.px", medalIcon("Secret", tight ? 56 : dense ? 64 : 76),
+            h("div.big" + (c ? ".t-secret" : ".red"), { style: { fontSize: tight ? "52px" : dense ? "60px" : "68px" } }, c ? roll(c, 1.1 + k * 0.08, 1) : "0"),
             h("div.tiny", c ? "FOUND IT" : "NOBODY YET"))), "pop", 0.8 + k * 0.08, 0.5))),
         SC.hunter ? block(1490, {}, kicker("TOP SECRET HUNTER", 2.3), an(h("div.lrow", { style: { marginTop: "20px" } },
           avatar(SC.hunter.user, 120, 2.6, 0.7, "ring"),
