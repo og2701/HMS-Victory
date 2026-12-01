@@ -29,5 +29,7 @@ open item before rendering, and move each to Done as it's handled.
   everywhere on its own (awards, duos, best mates, personal people slots). Check the picks file for his messages
   (Hall of Fame slides, Meanwhiles, iceberg quotes, In your words) and re-fill any slide left short; the iceberg
   entry text "Shutos Grand Heist" is fine. Owner's own best mate on Kaizo's Wrapped becomes them (was 2nd to shuto).
+- (1 Dec) Squads (FRIEND GROUPS): 3 of the 4 squads fell through to "The #general lot" ("keep #general going"). Deduplicate squad names / pick a secondary distinguishing trait so multiple groups don't share the same label.
+- (1 Dec) Shut scene: remove ", to shut people without a role" from the shutcoins line so it just says "<N> shutcoins bought from the shop".
 
 ## Done
