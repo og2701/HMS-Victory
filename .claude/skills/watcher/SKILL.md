@@ -418,7 +418,7 @@ python3 <scripts>/testpage.py delete <name> | R -                          # tak
   good `<title>` and a first paragraph or `<meta name="description">` that sells it; set your own `og:image`,
   `og:description` or `theme-color` to override. The top of the page is what the card image shows, so make it
   look good at 1200x630.
-- A republished or deleted page can take up to ~30s to change everywhere. Use a new name rather than reusing one
+- A republished or deleted page can take up to a minute to change everywhere. Use a new name rather than reusing one
   someone just opened.
 - Pages are public to anyone with the link (marked noindex), so no secrets, tokens or private DMs on them. Chronicle
   quotes and stats that were already said in public channels are fine.
