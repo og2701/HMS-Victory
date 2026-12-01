@@ -10,11 +10,21 @@ the key in ~/cabinet_watch/testpages.env on the VM, so like notes.py this prints
 <name>: a-z, 0-9 and "-", up to 40 chars. ttl: e.g. 30m, 6h, 2d or seconds; default 24h, max 7d, min 1m.
 A folder is uploaded whole and served with index.html at /. Every page has its own hostname, so both relative and
 root links (/style.css) work. Max 200 files and ~20 MB, which is plenty for a test page.
-Pages are public to anyone with the link but marked noindex. Don't put secrets or private data on them."""
+Pages are public to anyone with the link but marked noindex. Don't put secrets or private data on them.
+
+Link previews: every HTML file gets Open Graph / Twitter tags so the link unfurls as a card in Discord: title (from
+<title> or the first <h1>), description (meta description or first <p>), theme colour (default navy #0b1d3a), and
+a 1200x630 screenshot of index.html as the image (_og.png). Tags the page already has are kept, so set your own
+og:image / og:description / theme-color in the page to override. A missing viewport meta is added too, and the
+publish warns if index.html scrolls sideways at phone width (390px): pages must work on phones and desktop. The screenshot uses Playwright (Node's, else
+`uv run --with playwright`); if neither works the card goes out without an image and a warning is printed."""
 import base64
+import html
 import os
 import re
+import subprocess
 import sys
+import tempfile
 
 MAX_TTL = 7 * 86400
 
@@ -51,6 +61,141 @@ def collect(path):
     return files
 
 
+THEME = "#0b1d3a"
+OG_W, OG_H = 1200, 630
+
+SHOT_JS = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const [src, out, w, h] = process.argv.slice(1);
+  let b;
+  try { b = await chromium.launch({ channel: 'chrome' }); } catch { b = await chromium.launch(); }
+  const pg = await b.newPage({ viewport: { width: +w, height: +h } });
+  await pg.goto(src, { waitUntil: 'networkidle', timeout: 20000 }).catch(() => {});
+  await pg.waitForTimeout(400);
+  await pg.screenshot({ path: out });
+  await pg.setViewportSize({ width: 390, height: 844 });
+  await pg.waitForTimeout(300);
+  console.log('PHONE_WIDTH ' + await pg.evaluate(() => document.documentElement.scrollWidth));
+  await b.close();
+})().catch(e => { console.error(String(e)); process.exit(1); });
+"""
+
+SHOT_PY = r"""
+import sys
+from playwright.sync_api import sync_playwright, Error
+src, out, w, h = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+with sync_playwright() as p:
+    try:
+        b = p.chromium.launch(channel="chrome")
+    except Error:
+        b = p.chromium.launch()
+    pg = b.new_page(viewport={"width": w, "height": h})
+    try:
+        pg.goto(src, wait_until="networkidle", timeout=20000)
+    except Error:
+        pass
+    pg.wait_for_timeout(400)
+    pg.screenshot(path=out)
+    pg.set_viewport_size({"width": 390, "height": 844})
+    pg.wait_for_timeout(300)
+    print("PHONE_WIDTH", pg.evaluate("document.documentElement.scrollWidth"))
+    b.close()
+"""
+
+
+def screenshot(html_path):
+    """1200x630 PNG of the page, or None. Tries Node Playwright, then Python Playwright via uv."""
+    src = "file://" + os.path.abspath(html_path)
+    out = os.path.join(tempfile.mkdtemp(), "og.png")
+    tries = [["node", "-e", SHOT_JS, src, out, str(OG_W), str(OG_H)],
+             ["uv", "run", "--no-project", "-q", "--with", "playwright", "python", "-c", SHOT_PY,
+              src, out, str(OG_W), str(OG_H)]]
+    for cmd in tries:
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=120, cwd=tempfile.gettempdir())
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 0:
+            m = re.search(rb"PHONE_WIDTH (\d+)", r.stdout)
+            if m and int(m.group(1)) > 392:
+                print(f"testpage: WARNING {os.path.basename(html_path)} is {int(m.group(1))}px wide at phone width "
+                      "(390px), so it scrolls sideways on mobile. Fix the layout and publish again.", file=sys.stderr)
+            return open(out, "rb").read()
+    return None
+
+
+def text_of(fragment):
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", fragment)).split())
+
+
+def has_meta(doc, key):
+    return re.search(r"<meta[^>]+(?:property|name)\s*=\s*[\"']" + re.escape(key) + r"[\"']", doc, re.I)
+
+
+def add_preview_tags(doc, name, path, has_image):
+    """Add whichever link-preview tags the page is missing."""
+    title = re.search(r"<title[^>]*>(.*?)</title>", doc, re.I | re.S)
+    title = text_of(title.group(1)) if title else ""
+    if not title:
+        h1 = re.search(r"<h1[^>]*>(.*?)</h1>", doc, re.I | re.S)
+        title = text_of(h1.group(1)) if h1 else name.replace("-", " ").title()
+    desc = re.search(r"<meta[^>]+name\s*=\s*[\"']description[\"'][^>]*content\s*=\s*[\"']([^\"']*)", doc, re.I)
+    desc = html.unescape(desc.group(1)) if desc else ""
+    if not desc:
+        para = re.search(r"<p[^>]*>(.*?)</p>", doc, re.I | re.S)
+        desc = text_of(para.group(1)) if para else ""
+    desc = (desc[:197] + "...") if len(desc) > 200 else (desc or "A page from Vic, HMS Victory's bot.")
+    url = f"https://{name}.t.ogme.dev/" + ("" if path == "index.html" else path)
+    a = lambda v: html.escape(v, quote=True)
+    want = [("og:title", "property", title), ("og:description", "property", desc), ("og:url", "property", url),
+            ("og:type", "property", "website"), ("og:site_name", "property", "HMS Victory"),
+            ("twitter:title", "name", title), ("twitter:description", "name", desc),
+            ("theme-color", "name", THEME), ("description", "name", desc)]
+    if has_image:
+        img = f"https://{name}.t.ogme.dev/_og.png"
+        want += [("og:image", "property", img), ("og:image:width", "property", str(OG_W)),
+                 ("og:image:height", "property", str(OG_H)), ("twitter:image", "name", img),
+                 ("twitter:card", "name", "summary_large_image")]
+    else:
+        want += [("twitter:card", "name", "summary")]
+    tags = [f'<meta {attr}="{k}" content="{a(v)}">' for k, attr, v in want if not has_meta(doc, k)]
+    if not re.search(r"<title[^>]*>", doc, re.I):
+        tags.insert(0, f"<title>{a(title)}</title>")
+    if not has_meta(doc, "viewport"):
+        tags.insert(0, '<meta name="viewport" content="width=device-width, initial-scale=1">')
+    if not re.search(r"<meta[^>]+charset", doc, re.I):
+        tags.insert(0, '<meta charset="utf-8">')
+    block = "\n" + "\n".join(tags) + "\n"
+    m = re.search(r"<head[^>]*>", doc, re.I)
+    if m:
+        return doc[:m.end()] + block + doc[m.end():]
+    m = re.search(r"<html[^>]*>", doc, re.I) or re.search(r"<!doctype[^>]*>", doc, re.I)
+    if m:
+        return doc[:m.end()] + block + doc[m.end():]  # no <head> tag: metas here go in the implicit head
+    return "<!doctype html>" + block + doc
+
+
+def with_previews(files, name, source):
+    """Add the preview image and tags to every HTML file in the page."""
+    pages = [p for p in files if p.lower().endswith((".html", ".htm"))]
+    if not pages:
+        return files
+    index = os.path.join(source, "index.html") if os.path.isdir(source) else source
+    own_image = any(has_meta(files[p].decode("utf-8", "replace"), "og:image") for p in pages)
+    image = None
+    if "_og.png" not in files and not (own_image and len(pages) == 1):
+        image = screenshot(index) if os.path.exists(index) else None
+        if image:
+            files["_og.png"] = image
+        else:
+            print("testpage: no Playwright here, so the preview card has no image", file=sys.stderr)
+    for p in pages:
+        doc = files[p].decode("utf-8", "replace")
+        files[p] = add_preview_tags(doc, name, p, bool(image) or "_og.png" in files).encode()
+    return files
+
+
 args = sys.argv[1:]
 if not args or args[0] not in ("publish", "list", "delete"):
     sys.exit(__doc__)
@@ -64,7 +209,8 @@ if op == "publish":
     if len(args) not in (3, 4):
         sys.exit("publish takes <name> <file_or_folder> [ttl]")
     req["ttl"] = ttl_seconds(args[3]) if len(args) == 4 else 86400
-    req["files"] = {p: base64.b64encode(b).decode() for p, b in collect(args[2]).items()}
+    files = with_previews(collect(args[2]), req["name"], args[2])
+    req["files"] = {p: base64.b64encode(b).decode() for p, b in files.items()}
     size = sum(len(v) for v in req["files"].values())
     if size > 20_000_000:
         sys.exit(f"too big ({size // 1_000_000} MB encoded); keep test pages small")
