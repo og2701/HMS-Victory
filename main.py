@@ -747,6 +747,9 @@ class AClient(discord.Client):
             await handle_raw_bulk_delete(self, payload)
         except Exception:
             logger.error("bulk delete logging failed", exc_info=True)
+        # The news forum gets its own full log in the bot delete-log thread.
+        from lib.features.news_delete_log import handle_raw_bulk_delete as news_bulk_delete
+        asyncio.create_task(news_bulk_delete(self, payload))
 
     async def on_raw_message_delete(self, payload):
         if payload.cached_message is None:   # the cached path already marked it deleted
@@ -762,6 +765,14 @@ class AClient(discord.Client):
             await handle_raw_single_delete(self, payload)
         except Exception:
             logger.debug("raw single delete logging failed", exc_info=True)
+        # Cached or not, a delete in the news forum is logged in full (the audit lookup waits, so off the handler).
+        from lib.features.news_delete_log import handle_raw_message_delete as news_message_delete
+        asyncio.create_task(news_message_delete(self, payload))
+
+    async def on_raw_thread_delete(self, payload):
+        # A whole news post deleted: logged with its opening message and replies.
+        from lib.features.news_delete_log import handle_raw_thread_delete
+        asyncio.create_task(handle_raw_thread_delete(self, payload))
 
     async def on_message_edit(self, before, after):
         chronicle.record_edit(before, after)
