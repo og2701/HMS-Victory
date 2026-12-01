@@ -1048,6 +1048,9 @@ VC_LOCKDOWN_WHITELIST = [
 NEWSFEED_ENABLED = True                    # kill switch: False stops the poller entirely (no fetches, no AI calls)
 NEWSFEED_DRY_RUN = False                   # True: judge and log "would post" to the log channel, post nothing
 NEWSFEED_FORUM_ID = 1568698404060536922    # 📰｜news (private trial forum under General)
+# Everything deleted in the news forum (whole posts, single messages, purges) is logged in full to the bot
+# delete-log thread, CHANNELS.BOT_DELETE_LOGS (Oggers, 1 Dec 2026). See lib/features/news_delete_log.py.
+NEWS_DELETE_LOG_ENABLED = True
 NEWSFEED_LOG_CHANNEL_ID = CHANNELS.BOT_USAGE_LOG  # posts, updates, dry-run decisions and errors are logged here
 NEWSFEED_POLL_MINUTES = 10
 # The judge, through the chat responder's OpenAI client (_chat_completion_json). Any chat model works here, GPT-5 ones
