@@ -940,6 +940,11 @@ ADVENT_HOLLY_IVY_ROLE = 1577398677842960444           # the bot's role must sit 
 ADVENT_HOLLY_IVY_DAYS = 2
 ADVENT_HOLLY_IVY_END = (12, 18)                       # always off before 18 Dec, when the holiday colours start
 ADVENT_GIFT_ANNOUNCE_CHANNEL = ADVENT_TEST_CHANNEL     # gifts are announced here (no pings); 0 = nowhere
+# A stats card at 23:55 UK each day, 1 to 25 Dec (lib/features/advent_stats.py): how many and who opened that day's
+# door (no pings), what was behind it, UKPence paid out, and how many different people have opened one so far.
+# Live opens only; each day posts once. Oggers, 1 Dec 2026. 0 disables.
+ADVENT_STATS_ENABLED = True
+ADVENT_STATS_CHANNEL = ADVENT_TEST_CHANNEL
 # Who can open /advent in the activity (and press the grid): [] opens it to everyone.
 ADVENT_ALLOWED_USERS = []  # open to everyone (Oggers, 1 Dec 2026: "get it live")
 # The calendar lives in the UK Place Activities app (/advent). True brings back PR #54's Components V2 button grid
