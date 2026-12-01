@@ -4,10 +4,11 @@ Plan for the end-of-year video: a portrait (9:16), roughly three-minute story of
 year, built from `chronicle.db` and `database.db`, rendered frame-exact the way the Big Brother
 replay was.
 
-This repo is public, so this file holds the plan and the ideas only. Anything with member names
-attached (the first-pass findings, who won what) lives locally in `scratch/wrapped-2026/`, which
-is gitignored. Since 19 October 2026 that's a symlink to `~/Desktop/UKPlace Wrapped 2026/` (the songs,
-cue sheets, picks file and year-end notes, with a README), so a `git clean` can't take them.
+Taking this over? Start with `docs/wrapped-2026/HANDOFF.md`. The hand-picked content (`hof_picks.json`),
+the owner's held-back notes for the final run (`year-end-notes.md`) and the first-pass findings live in
+`docs/wrapped-2026/` on this branch. Only the songs stay off it (the repo is public and they're
+copyrighted): they're on the dev Mac in `~/Desktop/UKPlace Wrapped 2026/music/`, which the main checkout
+links as `scratch/wrapped-2026`.
 
 ## Last year's video (2025)
 
@@ -218,7 +219,7 @@ Everything lives in `scripts/wrapped/`. Four steps, all run from a Mac, none of 
 ```bash
 HMS_VM=ubuntu@<host> HMS_VM_KEY=<key.pem> scripts/wrapped/pull.sh <data dir>
 python3 scripts/wrapped/extract.py --data <data dir> --out <data dir>/wrapped.json --since 2026-01-01 --until 2027-01-01 \
-    --hof-picks scratch/wrapped-2026/hof_picks.json
+    --hof-picks docs/wrapped-2026/hof_picks.json
 python3 scripts/wrapped/build.py <data dir>/wrapped.json <out dir>/index.html
 PLAYWRIGHT_CORE=<node_modules>/playwright-core/index.mjs node scripts/wrapped/render.mjs <url of index.html> wrapped.mp4
 ```
