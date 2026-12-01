@@ -8,7 +8,7 @@
 // pages on its own when their time is up. Nothing here touches other hosts.
 //
 // KV layout (binding PAGES):
-//   p:<name>          page record, value "", metadata {created, expires, files, bytes}
+//   p:<name>          page record, value = JSON list of file paths, metadata {created, expires, files, bytes}
 //   f:<name>:<path>   one file, value = bytes, metadata {ct}
 
 const ROOT = "t.ogme.dev";
@@ -17,6 +17,9 @@ const MAX_TTL = 7 * 24 * 3600;
 const MIN_TTL = 60; // KV minimum
 const NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const MAX_FILES = 200;
+// KV caches reads (hits and misses) at each edge; 30s is the shortest it allows, so a republished or deleted page
+// shows the change everywhere within about half a minute.
+const READ = { cacheTtl: 30 };
 
 const TYPES = {
   html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8",
@@ -79,11 +82,15 @@ async function listAll(kv, prefix) {
   return keys;
 }
 
+// KV list() is eventually consistent and can miss files written seconds ago, so the page record also keeps the
+// list of its paths. Delete the union of both.
 async function deletePage(kv, name) {
-  const keys = await listAll(kv, `f:${name}:`);
-  await Promise.all(keys.map((k) => kv.delete(k.name)));
+  const names = new Set((await listAll(kv, `f:${name}:`)).map((k) => k.name));
+  const paths = await kv.get(`p:${name}`, { type: "json" }).catch(() => null);
+  if (Array.isArray(paths)) for (const p of paths) names.add(`f:${name}:${p}`);
   await kv.delete(`p:${name}`);
-  return keys.length;
+  await Promise.all([...names].map((k) => kv.delete(k)));
+  return names.size;
 }
 
 function b64ToBytes(b64) {
@@ -162,7 +169,7 @@ async function api(request, env, url) {
       ),
     );
     const meta = { created: now, expires: expiration, files: decoded.length, bytes };
-    await kv.put(`p:${name}`, "", { expiration, metadata: meta });
+    await kv.put(`p:${name}`, JSON.stringify(decoded.map(([p]) => p)), { expiration, metadata: meta });
     return json({ name, url: `https://${name}.${ROOT}/`, ...meta, ttl });
   }
   return json({ error: "method not allowed" }, 405);
@@ -181,19 +188,18 @@ async function serve(request, env, name, url) {
   let p = cleanPath(path) || "index.html";
   if (path.endsWith("/") && p !== "index.html") p += "/index.html";
 
-  let hit = await env.PAGES.getWithMetadata(`f:${name}:${p}`, { type: "stream" });
+  // A page whose record is gone (deleted or expired) is gone, even if a file delete is still propagating.
+  if ((await env.PAGES.get(`p:${name}`, READ)) === null) return notFound("This test page has expired or never existed.");
+  let hit = await env.PAGES.getWithMetadata(`f:${name}:${p}`, { type: "stream", ...READ });
   if (!hit.value && !p.split("/").pop().includes(".")) {
     // "/foo" with foo/index.html stored: redirect to "/foo/" so relative links work
-    const idx = await env.PAGES.get(`f:${name}:${p}/index.html`, { type: "stream" });
+    const idx = await env.PAGES.get(`f:${name}:${p}/index.html`, { type: "stream", ...READ });
     if (idx) {
       idx.cancel();
       return Response.redirect(`${url.origin}/${p}/${url.search}`, 302);
     }
   }
-  if (!hit.value) {
-    const page = await env.PAGES.get(`p:${name}`);
-    return notFound(page === null ? "This test page has expired or never existed." : "File not found.");
-  }
+  if (!hit.value) return notFound("File not found.");
   return new Response(request.method === "HEAD" ? null : hit.value, {
     headers: { ...BASE_HEADERS, "content-type": hit.metadata?.ct || typeFor(p) },
   });
