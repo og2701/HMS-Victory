@@ -155,6 +155,7 @@ async def send_gift(client, giver_id: int, target, day: int) -> dict:
     log.info("advent[%s]: %s gave %s UKP to %s (window %s)", adv.mode(), giver_id, amount, target.id, day)
     if not adv.is_test():
         await _announce_gift(client, giver_id, target, day, amount)
+        await _dm_gift(client, giver_id, target, day, amount)
     return {"to": str(target.id), "name": getattr(target, "display_name", None), "amount": amount,
             "test": adv.is_test()}
 
@@ -174,6 +175,19 @@ async def _announce_gift(client, giver_id: int, target, day: int, amount: int) -
                       f"**{amount:,} UKPence**. Merry Christmas.", allowed_mentions=NO_PINGS)
     except discord.HTTPException:
         log.exception("advent: could not announce a gift")
+
+
+async def _dm_gift(client, giver_id: int, target, day: int, amount: int) -> None:
+    """Tell the person who got the gift, by DM. Closed DMs or a failure just get logged."""
+    guild = _guild(client) if client is not None else None
+    giver = guild.get_member(int(giver_id)) if guild else None
+    name = discord.utils.escape_markdown(getattr(giver, "display_name", "Someone"))
+    try:
+        await target.send(f"🎁 **{name}** opened window {day} of the advent calendar and gave the prize to you: "
+                          f"**{amount:,} UKPence**. It's already in your balance. Merry Christmas.",
+                          allowed_mentions=NO_PINGS)
+    except (discord.HTTPException, AttributeError):
+        log.info("advent: couldn't DM gift to %s", getattr(target, "id", target))
 
 
 # ---------------------------------------------------------------------------
