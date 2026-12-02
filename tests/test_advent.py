@@ -337,6 +337,10 @@ class _Member:
     def __init__(self, uid, bot=False):
         self.id, self.bot, self.roles, self.display_name = uid, bot, [], f"m{uid}"
         self.guild = object()
+        self.dms = []
+
+    async def send(self, content=None, **kw):
+        self.dms.append(content)
 
     async def add_roles(self, role, reason=None):
         self.roles.append(role)
@@ -431,7 +435,7 @@ def test_gift_test_mode_pays_nobody(adv, monkeypatch):
     r = _run(adv.open_door(_client(guild), 42, 4))
     assert r["kind"] == "gift" and r["amount"] >= 1 and r["data"]["to"] is None
     g = _run(advent_rewards.send_gift(_client(guild), 42, guild.members[7], 4))
-    assert g["test"] and g["to"] == "7" and paid == []
+    assert g["test"] and g["to"] == "7" and paid == [] and guild.members[7].dms == []
 
 
 def test_gift_live_pays_the_recipient_once_not_the_opener(adv, monkeypatch):
@@ -447,6 +451,8 @@ def test_gift_live_pays_the_recipient_once_not_the_opener(adv, monkeypatch):
         _run(advent_rewards.send_gift(_client(guild), 42, guild.members[42], 4))     # not yourself
     _run(advent_rewards.send_gift(_client(guild), 42, guild.members[7], 4))
     assert gifts == [(7, r["amount"])]
+    dm = guild.members[7].dms
+    assert len(dm) == 1 and "m42" in dm[0] and f"{r['amount']:,} UKPence" in dm[0]
     with pytest.raises(advent_rewards.GiftError):
         _run(advent_rewards.send_gift(_client(guild), 42, guild.members[7], 4))      # only once
     assert gifts == [(7, r["amount"])]
