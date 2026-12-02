@@ -55,7 +55,7 @@ def days_to_post(state: dict, today: int) -> list[int]:
 
 def day_stats(state: dict, day: int) -> dict:
     """Who opened window `day` and what it paid, from a (live) state."""
-    openers, paid, gifts_given, gifts_open, holly, fallbacks, passes = [], 0, 0, 0, 0, 0, 0
+    openers, paid, gifts_given, gifts_open, holly, fallbacks, passes, pending = [], 0, 0, 0, 0, 0, 0, 0
     kinds = set()
     for uid, mine in state.get("opens", {}).items():
         if str(day) not in mine:
@@ -77,7 +77,10 @@ def day_stats(state: dict, day: int) -> dict:
         elif kind == "holly_ivy":
             holly += 1
         elif kind == "vic_pass":
-            passes += 1
+            if r.get("pass_id"):
+                passes += 1
+            else:
+                pending += 1        # DMs shut: not sent yet
         else:
             paid += amount
     unique = sum(1 for mine in state.get("opens", {}).values() if any(int(d) <= day for d in mine))
@@ -85,7 +88,7 @@ def day_stats(state: dict, day: int) -> dict:
     kind = adv.door_kind(day) if not kinds or adv.door_kind(day) in kinds else min(kinds)
     return {"day": day, "kind": kind, "openers": openers, "count": len(openers), "paid": paid,
             "gifts_given": gifts_given, "gifts_open": gifts_open, "holly": holly, "fallbacks": fallbacks,
-            "passes": passes,
+            "passes": passes, "passes_pending": pending,
             "unique": unique}
 
 
@@ -112,7 +115,8 @@ def stats_text(s: dict, names: dict, late: bool = False) -> str:
         if s["paid"]:
             lines.append(paid + ".")
     elif s["kind"] == "vic_pass":
-        lines.append(f"Passes to switch Vic on given to **{s.get('passes', 0):,}**.")
+        lines.append(f"Passes to switch Vic on given to **{s.get('passes', 0):,}**"
+                     + (f", {s['passes_pending']:,} waiting on DMs being turned on." if s.get("passes_pending") else "."))
         if s["paid"]:
             lines.append(paid + ".")
     else:

@@ -869,6 +869,8 @@ def view_for(user_id: int, now: Optional[dt.datetime] = None) -> dict:
             if r.get("kind") == "vic_pass" and r.get("pass_id"):
                 from lib.features.advent_rewards import pass_state
                 w["pass"] = pass_state(r["pass_id"])
+            elif r.get("kind") == "vic_pass" and r.get("pending") and not r.get("fallback"):
+                w["pass"] = "pending"        # not sent yet (DMs shut): opening the door again retries
         elif 1 <= today <= LAST_DAY:
             w["status"] = "today" if day == today else ("future" if day > today else "missed")
         else:

@@ -279,9 +279,10 @@ def _pass_view(pid: str) -> discord.ui.View:
 
 
 async def give_pass(client: discord.Client, granter, user, channel_id: int, minutes: int,
-                    ttl: float = PASS_TTL_SECS) -> Tuple[str, dict]:
+                    ttl: float = PASS_TTL_SECS, channel_fallback: bool = True) -> Tuple[str, dict]:
     """DM someone a one-time pass, or post it in the channel tagging them when their DMs are closed.
-    An unused pass runs out after `ttl` seconds."""
+    An unused pass runs out after `ttl` seconds. With channel_fallback=False a DM that fails raises its
+    discord.HTTPException (discord.Forbidden when their DMs are shut) and no pass is made."""
     now = time.time()
     pid = secrets.token_hex(4)
     p = {
@@ -294,6 +295,8 @@ async def give_pass(client: discord.Client, granter, user, channel_id: int, minu
     try:
         message = await user.send(_pass_text(p) + footer, view=_pass_view(pid))
     except discord.HTTPException:
+        if not channel_fallback:
+            raise
         p["delivery"] = "channel"
         channel = client.get_channel(channel_id) or await client.fetch_channel(channel_id)
         message = await channel.send(_pass_text(p) + footer, view=_pass_view(pid),
