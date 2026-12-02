@@ -179,7 +179,7 @@ def expected_prize() -> float:
 
 
 # What can be behind a door (config.ADVENT_DOOR_REWARDS maps day -> kind; lib/features/advent_rewards.py).
-DOOR_KINDS = ("ukp", "holly_ivy", "gift")
+DOOR_KINDS = ("ukp", "holly_ivy", "gift", "vic_pass")
 PAYS_OPENER = {"ukp"}                    # the rolled prize goes to whoever opened it
 ROLLS_UKP = PAYS_OPENER | {"gift"}       # a gift rolls a prize too, but it goes to someone else
 
@@ -866,6 +866,11 @@ def view_for(user_id: int, now: Optional[dt.datetime] = None) -> dict:
                 w["giftToName"] = r.get("to_name")
             if r.get("until"):
                 w["until"] = int(r["until"])
+            if r.get("kind") == "vic_pass" and r.get("pass_id"):
+                from lib.features.advent_rewards import pass_state
+                w["pass"] = pass_state(r["pass_id"])
+            elif r.get("kind") == "vic_pass" and r.get("pending") and not r.get("fallback"):
+                w["pass"] = "pending"        # not sent yet (DMs shut): opening the door again retries
         elif 1 <= today <= LAST_DAY:
             w["status"] = "today" if day == today else ("future" if day > today else "missed")
         else:

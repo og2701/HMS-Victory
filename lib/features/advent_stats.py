@@ -25,7 +25,8 @@ log = logging.getLogger(__name__)
 
 NAME_CAP = 40            # names listed before "+N more"
 NAME_LEN = 32
-KIND_LABELS = {"ukp": "🪙 UKPence", "holly_ivy": "🌿 Holly and Ivy role", "gift": "🎁 a gift to give away"}
+KIND_LABELS = {"ukp": "🪙 UKPence", "holly_ivy": "🌿 Holly and Ivy role", "gift": "🎁 a gift to give away",
+               "vic_pass": "🎟️ a pass to switch Vic on"}
 
 
 def stats_on() -> bool:
@@ -54,7 +55,7 @@ def days_to_post(state: dict, today: int) -> list[int]:
 
 def day_stats(state: dict, day: int) -> dict:
     """Who opened window `day` and what it paid, from a (live) state."""
-    openers, paid, gifts_given, gifts_open, holly, fallbacks = [], 0, 0, 0, 0, 0
+    openers, paid, gifts_given, gifts_open, holly, fallbacks, passes, pending = [], 0, 0, 0, 0, 0, 0, 0
     kinds = set()
     for uid, mine in state.get("opens", {}).items():
         if str(day) not in mine:
@@ -75,6 +76,11 @@ def day_stats(state: dict, day: int) -> dict:
                 gifts_open += 1
         elif kind == "holly_ivy":
             holly += 1
+        elif kind == "vic_pass":
+            if r.get("pass_id"):
+                passes += 1
+            else:
+                pending += 1        # DMs shut: not sent yet
         else:
             paid += amount
     unique = sum(1 for mine in state.get("opens", {}).values() if any(int(d) <= day for d in mine))
@@ -82,6 +88,7 @@ def day_stats(state: dict, day: int) -> dict:
     kind = adv.door_kind(day) if not kinds or adv.door_kind(day) in kinds else min(kinds)
     return {"day": day, "kind": kind, "openers": openers, "count": len(openers), "paid": paid,
             "gifts_given": gifts_given, "gifts_open": gifts_open, "holly": holly, "fallbacks": fallbacks,
+            "passes": passes, "passes_pending": pending,
             "unique": unique}
 
 
@@ -105,6 +112,11 @@ def stats_text(s: dict, names: dict, late: bool = False) -> str:
         lines.append(", ".join(bits) + ".")
     elif s["kind"] == "holly_ivy":
         lines.append(f"Holly and Ivy given to **{s['holly']:,}**.")
+        if s["paid"]:
+            lines.append(paid + ".")
+    elif s["kind"] == "vic_pass":
+        lines.append(f"Passes to switch Vic on given to **{s.get('passes', 0):,}**"
+                     + (f", {s['passes_pending']:,} waiting on DMs being turned on." if s.get("passes_pending") else "."))
         if s["paid"]:
             lines.append(paid + ".")
     else:
