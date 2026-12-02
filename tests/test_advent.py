@@ -477,8 +477,12 @@ class _PassMember(_Member):
     def __init__(self, uid):
         super().__init__(uid)
         self.views = []
+        self.dms_shut = False
 
     async def send(self, content=None, view=None, **kw):
+        if self.dms_shut:
+            import discord
+            raise discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "Cannot send messages to this user")
         self.dms.append(content)
         self.views.append(view)
         return SimpleNamespace(id=900 + len(self.dms), channel=SimpleNamespace(id=800))
@@ -501,7 +505,15 @@ def _pass_setup(adv, monkeypatch, tmp_path, live):
     monkeypatch.setattr(pc, "give_pass", spy)
     guild = _Guild(555)
     guild.members[42] = _PassMember(42)
-    client = SimpleNamespace(get_guild=lambda gid: guild, get_channel=lambda c: None, user=SimpleNamespace(id=1))
+    posted = []                          # anything sent to a channel (the pass must never go there)
+
+    async def channel_send(*a, **k):
+        posted.append((a, k))
+
+    channel = SimpleNamespace(name="general", send=channel_send)
+    client = SimpleNamespace(get_guild=lambda gid: guild, get_channel=lambda c: channel, user=SimpleNamespace(id=1),
+                             fetch_channel=AsyncMock(return_value=channel))
+    client.posted = posted
     return pc, guild, client, calls
 
 
@@ -562,6 +574,63 @@ def test_vic_pass_failure_falls_back_to_ukp(adv, monkeypatch, tmp_path):
     assert adv.opened(adv.load_state("live"), 42)[6] == paid[0][1] and pc.load_passes() == {}
 
 
+def test_vic_pass_dms_shut_gives_nothing_posts_nothing_and_waits(adv, monkeypatch, tmp_path):
+    from lib.features import advent_rewards
+    paid = []
+    monkeypatch.setattr(adv, "_pay", lambda *a: paid.append(a) or True)
+    pc, guild, client, calls = _pass_setup(adv, monkeypatch, tmp_path, live=True)
+    guild.members[42].dms_shut = True
+    r = _run(adv.open_door(client, 42, 6))
+    assert r["outcome"] == "opened" and r["kind"] == "vic_pass"
+    assert r["text"] == advent_rewards.DMS_SHUT_TEXT and r["data"]["pass"] == "pending"
+    assert calls[0]["channel_fallback"] is False
+    assert pc.load_passes() == {} and client.posted == [] and paid == []          # no pass, no #general, no UKP
+    rec = adv.reward_of(adv.load_state("live"), 42, 6)
+    assert rec["kind"] == "vic_pass" and rec["pending"] and "pass_id" not in rec and "fallback" not in rec
+    assert adv.view_for(42)["windows"][5]["pass"] == "pending"
+    # still shut: opening it again keeps waiting
+    again = _run(adv.open_door(client, 42, 6))
+    assert again["outcome"] == "already" and again["text"] == advent_rewards.DMS_SHUT_TEXT
+    assert pc.load_passes() == {} and client.posted == [] and paid == []
+
+
+def test_vic_pass_retry_after_dms_open_gives_one_pass_even_days_later(adv, monkeypatch, tmp_path):
+    monkeypatch.setattr(adv, "_pay", lambda *a: True)
+    pc, guild, client, calls = _pass_setup(adv, monkeypatch, tmp_path, live=True)
+    guild.members[42].dms_shut = True
+    _run(adv.open_door(client, 42, 6))
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 9)            # day 6 is in the past now
+    guild.members[42].dms_shut = False
+    r = _run(adv.open_door(client, 42, 6))
+    assert r["outcome"] == "already" and r["data"]["pass"] == "open" and "It's in your DMs" in r["text"]
+    passes = pc.load_passes()
+    assert len(passes) == 1 and len(guild.members[42].dms) == 1 and client.posted == []
+    (pid, p), = passes.items()
+    assert p["expires_at"] - p["created_at"] == 3 * 24 * 3600 and p["delivery"] == "dm"
+    rec = adv.reward_of(adv.load_state("live"), 42, 6)
+    assert rec["pass_id"] == pid and "pending" not in rec
+    assert adv.view_for(42)["windows"][5]["pass"] == "open"
+    _run(adv.open_door(client, 42, 6))                                              # and never a second
+    assert len(pc.load_passes()) == 1 and len(guild.members[42].dms) == 1
+
+
+def test_vic_pass_retry_that_fails_otherwise_stays_pending_without_ukp(adv, monkeypatch, tmp_path):
+    from lib.features import advent_rewards
+    paid = []
+    monkeypatch.setattr(adv, "_pay", lambda *a: paid.append(a) or True)
+    pc, guild, client, calls = _pass_setup(adv, monkeypatch, tmp_path, live=True)
+    guild.members[42].dms_shut = True
+    _run(adv.open_door(client, 42, 6))
+
+    async def broken(*a, **k):
+        raise RuntimeError("discord is down")
+
+    monkeypatch.setattr(pc, "give_pass", broken)
+    r = _run(adv.open_door(client, 42, 6))
+    assert r["text"] == advent_rewards.RETRY_TEXT and r["data"]["pass"] == "pending" and paid == []
+    assert adv.reward_of(adv.load_state("live"), 42, 6)["pending"]
+
+
 def test_stats_counts_vic_passes(adv, monkeypatch):
     import config
     st = _stats_mod(adv, monkeypatch)
@@ -570,8 +639,9 @@ def test_stats_counts_vic_passes(adv, monkeypatch):
              "rewards": {"1": {"6": {"kind": "vic_pass", "pass_id": "a"}}, "2": {"6": {"kind": "vic_pass"}},
                          "3": {"6": {"kind": "vic_pass", "fallback": 70}}}}
     s = st.day_stats(state, 6)
-    assert s["kind"] == "vic_pass" and s["passes"] == 2 and s["fallbacks"] == 1 and s["paid"] == 70
-    assert "switch Vic on given to **2**" in st.stats_text(s, {})
+    assert s["kind"] == "vic_pass" and s["passes"] == 1 and s["passes_pending"] == 1
+    assert s["fallbacks"] == 1 and s["paid"] == 70
+    assert "switch Vic on given to **1**, 1 waiting on DMs" in st.stats_text(s, {})
 
 
 # --- who's let in -----------------------------------------------------------
