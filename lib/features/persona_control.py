@@ -278,20 +278,25 @@ def _pass_view(pid: str) -> discord.ui.View:
     return view
 
 
-async def give_pass(client: discord.Client, granter, user, channel_id: int, minutes: int) -> Tuple[str, dict]:
-    """DM someone a one-time pass, or post it in the channel tagging them when their DMs are closed."""
+async def give_pass(client: discord.Client, granter, user, channel_id: int, minutes: int,
+                    ttl: float = PASS_TTL_SECS, channel_fallback: bool = True) -> Tuple[str, dict]:
+    """DM someone a one-time pass, or post it in the channel tagging them when their DMs are closed.
+    An unused pass runs out after `ttl` seconds. With channel_fallback=False a DM that fails raises its
+    discord.HTTPException (discord.Forbidden when their DMs are shut) and no pass is made."""
     now = time.time()
     pid = secrets.token_hex(4)
     p = {
         "user_id": str(user.id), "user_name": getattr(user, "display_name", str(user)),
         "channel_id": str(channel_id), "minutes": int(minutes),
         "granted_by": str(granter.id), "granted_by_name": getattr(granter, "display_name", str(granter)),
-        "created_at": now, "expires_at": now + PASS_TTL_SECS, "status": "open", "delivery": "dm",
+        "created_at": now, "expires_at": now + float(ttl), "status": "open", "delivery": "dm",
     }
     footer = f"\nPress the button whenever you want it. It runs out <t:{int(p['expires_at'])}:R> if you don't."
     try:
         message = await user.send(_pass_text(p) + footer, view=_pass_view(pid))
     except discord.HTTPException:
+        if not channel_fallback:
+            raise
         p["delivery"] = "channel"
         channel = client.get_channel(channel_id) or await client.fetch_channel(channel_id)
         message = await channel.send(_pass_text(p) + footer, view=_pass_view(pid),

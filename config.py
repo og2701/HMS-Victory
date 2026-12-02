@@ -933,13 +933,17 @@ ADVENT_IMAGE_QUALITY = "medium"
 ADVENT_DIR = os.path.join(JSON_DATA_DIR, "advent")    # gitignored: pictures, captions and who opened what
 
 # What's behind each door (lib/features/advent_rewards.py): ukp (a 1-500 prize), holly_ivy (the Holly and Ivy role
-# colour for ADVENT_HOLLY_IVY_DAYS) or gift (the rolled prize goes to a member the opener picks). Days 5 to 25 are
-# still to be decided; a day missing from the table is ukp.
-ADVENT_DOOR_REWARDS = {1: "ukp", 2: "holly_ivy", 3: "ukp", 4: "gift"}
+# colour for ADVENT_HOLLY_IVY_DAYS), gift (the rolled prize goes to a member the opener picks) or vic_pass (a one-time
+# pass to switch Vic on in ADVENT_VIC_PASS_CHANNEL, the persona pass from lib/features/persona_control.py). A day
+# missing from the table is ukp. Oggers, 2 Dec 2026.
+ADVENT_DOOR_REWARDS = {1: "ukp", 2: "holly_ivy", 3: "ukp", 4: "gift", 5: "ukp", 6: "vic_pass", 10: "holly_ivy"}
 ADVENT_HOLLY_IVY_ROLE = 1577398677842960444           # the bot's role must sit above it (it's at position 79)
 ADVENT_HOLLY_IVY_DAYS = 2
 ADVENT_HOLLY_IVY_END = (12, 18)                       # always off before 18 Dec, when the holiday colours start
 ADVENT_GIFT_ANNOUNCE_CHANNEL = ADVENT_TEST_CHANNEL     # gifts are announced here (no pings); 0 = nowhere
+ADVENT_VIC_PASS_CHANNEL = CHANNELS.GENERAL             # a vic_pass door's pass switches Vic on here...
+ADVENT_VIC_PASS_MINUTES = 5                           # ...for this long (one of persona_control.SLEEP_CHOICES)
+ADVENT_VIC_PASS_DAYS = 3                              # and can be used any time within this many days of opening
 # A stats card at 23:55 UK each day, 1 to 25 Dec (lib/features/advent_stats.py): how many and who opened that day's
 # door (no pings), what was behind it, UKPence paid out, and how many different people have opened one so far.
 # Live opens only; each day posts once. Oggers, 1 Dec 2026. 0 disables.
