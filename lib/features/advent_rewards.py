@@ -6,8 +6,11 @@
              strands it. It always comes off before 18 Dec, when the holiday role colours start.
   gift       the rolled prize goes to a member the opener picks (not themself, not a bot). It's paid
              once, when they pick, and announced (no pings) in ADVENT_GIFT_ANNOUNCE_CHANNEL.
+  vic_pass   a one-time pass to switch Vic on in ADVENT_VIC_PASS_CHANNEL for ADVENT_VIC_PASS_MINUTES, usable for
+             ADVENT_VIC_PASS_DAYS. It's the persona pass (lib/features/persona_control.py): DMed with a button,
+             or posted in that channel tagging them when their DMs are shut. Given once, from the advent calendar.
 
-Test mode never changes anything: no role, no UKPence. It says what you'd have got.
+Test mode never changes anything: no role, no pass, no UKPence. It says what you'd have got.
 Both the activity (lib/activities/advent_web.py) and the Discord button grid use these.
 """
 
@@ -17,6 +20,7 @@ import datetime as dt
 import logging
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Optional
 
 import discord
@@ -50,6 +54,8 @@ async def grant(client, user_id: int, day: int, kind: str, amount: int, already:
         return await _holly_ivy(client, user_id, day, already)
     if kind == "gift":
         return _gift(user_id, day, amount)
+    if kind == "vic_pass":
+        return await _vic_pass(client, user_id, day, already)
     return Grant("")
 
 
@@ -107,6 +113,82 @@ async def _holly_ivy(client, user_id: int, day: int, already: bool) -> Grant:
         adv.save_state(state)
     log.info("advent: Holly and Ivy on %s until %s", user_id, ts)
     return Grant(f"You're wearing the Holly and Ivy role colour for {days} days.", data={"until": ts})
+
+
+# ---------------------------------------------------------------------------
+# A pass to switch Vic on
+# ---------------------------------------------------------------------------
+
+PASS_GRANTER_NAME = "The advent calendar"     # who the pass says it's from
+
+
+def _pass_settings() -> tuple:
+    channel_id = int(getattr(config, "ADVENT_VIC_PASS_CHANNEL", 0) or config.CHANNELS.GENERAL)
+    minutes = int(getattr(config, "ADVENT_VIC_PASS_MINUTES", 5))
+    days = int(getattr(config, "ADVENT_VIC_PASS_DAYS", 3))
+    return channel_id, minutes, days
+
+
+def _channel_label(client, channel_id: int) -> str:
+    ch = client.get_channel(channel_id) if client is not None else None
+    name = getattr(ch, "name", None)
+    if name:
+        return f"#{name}"
+    return "#general" if channel_id == config.CHANNELS.GENERAL else "the chat"
+
+
+def pass_state(pid) -> Optional[str]:
+    """open, used, revoked or expired; None when the pass is unknown (or long forgotten)."""
+    try:
+        from lib.features import persona_control as pc
+        p = pc.load_passes().get(str(pid))
+        return pc.pass_status(p) if p else None
+    except Exception:
+        log.exception("advent: could not read pass %s", pid)
+        return None
+
+
+async def _vic_pass(client, user_id: int, day: int, already: bool) -> Grant:
+    channel_id, minutes, days = _pass_settings()
+    what = (f"a one-time pass to switch Vic on in {_channel_label(client, channel_id)} "
+            f"for {minutes} minute{'' if minutes == 1 else 's'}")
+    if adv.is_test():
+        return Grant(f"You'd get {what}, to use any time in the next {days} days. Test mode, so no pass was given.",
+                     data={"minutes": minutes, "days": days})
+    r = adv.reward_of(adv.load_state(), user_id, day)
+    if r.get("fallback"):
+        return Grant(f"This one gave you {int(r['fallback']):,} UKPence.")
+    if already or r.get("pass_id"):        # one pass per door, however often it's opened
+        return Grant(f"This one gave you {what}.",
+                     data={"until": r.get("until"), "pass": pass_state(r.get("pass_id"))})
+    me = getattr(client, "user", None) if client is not None else None
+    guild = _guild(client)
+    user = guild.get_member(int(user_id)) if guild else None
+    if user is None and client is not None:
+        try:
+            user = await client.fetch_user(int(user_id))
+        except Exception:
+            user = None
+    if me is None or user is None:
+        log.warning("advent: no bot user or member %s for a Vic pass", user_id)
+        return Grant("", ok=False)
+    granter = SimpleNamespace(id=me.id, display_name=PASS_GRANTER_NAME)
+    from lib.features import persona_control as pc
+    try:
+        pid, p = await pc.give_pass(client, granter, user, channel_id, minutes, ttl=days * 24 * 3600)
+    except Exception:
+        log.exception("advent: could not give %s a Vic pass", user_id)
+        return Grant("", ok=False)
+    until = int(float(p["expires_at"]))
+    async with adv._open_lock:
+        state = adv.load_state()
+        adv.set_reward(state, user_id, day, pass_id=pid, until=until)
+        adv.save_state(state)
+    log.info("advent: Vic pass %s to %s (%s) until %s", pid, user_id, p.get("delivery"), until)
+    where = ("It's in your DMs" if p.get("delivery") == "dm"
+             else f"Your DMs are shut, so it's posted in {_channel_label(client, channel_id)} for you")
+    return Grant(f"You've got {what}. {where}: press its button whenever you like in the next {days} days.",
+                 data={"until": until, "pass": "open"})
 
 
 # ---------------------------------------------------------------------------
