@@ -1,6 +1,6 @@
 """Runs on the VM (piped over ssh). Starts, ends and lists the watcher's watches on channels other than #bot-workshop.
 
-  watch_channel.py add <channel_id> [duration] [user_id ...] --request <request_id>
+  watch_channel.py add <channel_id> [duration] [user_id ...] [--all] --request <request_id>
   watch_channel.py end <channel_id|all> [--by <user_id>]
   watch_channel.py list
 
@@ -85,6 +85,8 @@ def add(args):
     i = args.index("--request")
     request_id = args[i + 1]
     args = args[:i] + args[i + 2:]
+    every = "--all" in args  # every message from the watch's users counts as aimed at Vic, as in #vic-root
+    args = [a for a in args if a != "--all"]
     channel_id, rest = args[0], args[1:]
     minutes = DEFAULT_MINUTES
     if rest and not (rest[0].isdigit() and len(rest[0]) >= 15):  # a user id is a long number, a duration isn't
@@ -116,7 +118,7 @@ def add(args):
         merged = list(dict.fromkeys([OGGERS, HADIDAS] + (old["users"] if old else []) + users))
         w = {"channel_id": channel_id, "name": ch.get("name"), "users": merged, "expires_at": int(now + minutes * 60),
              "request_id": request_id, "started_at": old["started_at"] if old else int(now),
-             "after": old["after"] if old else newest}
+             "after": old["after"] if old else newest, "all": every or bool(old and old.get("all"))}
         watches = [x for x in watches if x["channel_id"] != channel_id] + [w]
         save(watches)
         log("update" if old else "add", **w)

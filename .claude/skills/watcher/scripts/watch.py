@@ -162,7 +162,9 @@ def addresses_vic(m):
     direct = bool(ref == VIC or mentions_vic(m) or re.search(r"\bvic\b", text_of(m), re.I))
     if m.get("channel_id") == DM:
         return True
-    if m.get("channel_id") == CHANNELS["workshop"]:
+    if m.get("channel_id") == CHANNELS["workshop"] or (extra.get(m.get("channel_id")) or {}).get("all"):
+        # A watch with "all" set (watch_channel.py add ... --all) works the same way: Oggers 1 Dec 2026, for the
+        # advent thread, "just monitor every msg, so i dont have to say vic or tag you".
         # #vic-root (admin only): everything counts as aimed at Vic (Oggers 25 Nov 2026: "pick up any msg sent in this
         # channel ... so i dont need to say vic or tag you"), except a message aimed at someone else: it pings another
         # person or role, or replies to someone who isn't Vic, without naming Vic. Those get no ACK and no typing
