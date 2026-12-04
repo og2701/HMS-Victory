@@ -1,9 +1,9 @@
 """Advent banner door: everyone who opens a `banner` door gets their profile picture on the server banner for the
 rest of that UK day, and the usual banner goes back up at midnight.
 
-The banner is drawn as a wall of advent windows over Victory's navy: each opener's face fills a window, the windows
-nobody has filled yet stay shut (a lighter door with a brass knob), and a pixel snowdrift runs along the bottom. It
-grows as people open the door.
+The banner is the server's own banner with the openers' faces on it, in round frames with a thin paper ring and a
+soft shadow so they read on any picture. They go where the artwork has room (flag and sky, chosen by eye per banner
+in ZONES_BY_HASH), first opener in the best spot, and get smaller as more people open the door.
 
 How it runs (all from the scheduler, so a restart only delays it):
   tick()      every few minutes (advent.expiry_tick) and just after midnight (advent.midnight_tick). On a banner
@@ -26,8 +26,8 @@ import asyncio
 import datetime as dt
 import io
 import logging
+import math
 import os
-import random
 import time
 from typing import Optional
 
@@ -37,18 +37,13 @@ from lib.features import advent as adv
 
 log = logging.getLogger(__name__)
 
-W, H = 1920, 1080                         # 16:9, twice Discord's 960x540 minimum
-MIN_WINDOWS = 40                          # an early banner still reads as a calendar, mostly shut doors
-MAX_FACES = 1500                          # past this, the latest openers (a 1920x1080 wall can't hold more)
+W, H = 1920, 1080                         # only when the server had no banner: 16:9, over Discord's 960x540 minimum
+MAX_FACES = 1500                          # the openers considered; past what fits, the latest are shown
 AVATAR_PX = 128
 
-# Victory's navy, the advent page's paper, postbox red and brass (ukplace-activities src/advent/advent.css)
+# Victory's navy and the advent page's paper (ukplace-activities src/advent/advent.css)
 NAVY = (16, 32, 61)
-NAVY_DOOR = (27, 48, 88)
-NAVY_DOOR_EDGE = (22, 40, 74)
 PAPER = (243, 234, 216)
-SNOW_SHADE = (207, 216, 230)
-BRASS = (217, 180, 90)
 
 _lock = asyncio.Lock()
 
@@ -121,76 +116,128 @@ def status_for(user_id: int, day: int, now: Optional[float] = None, bs: Optional
 
 
 # ---------------------------------------------------------------------------
-# Drawing
+# Drawing: the server's own banner with the openers' faces on it
 # ---------------------------------------------------------------------------
 
-def layout(n: int, w: int = W, h: int = H, gap_ratio: float = 0.1) -> tuple[int, int, int, int]:
-    """(cols, rows, cell, gap): the biggest square windows that fit at least max(n, MIN_WINDOWS) into w x h."""
-    want = max(int(n), MIN_WINDOWS)
-    lo, hi = 4, min(w, h)
-    best = (1, 1, 4, 1)
-    while lo <= hi:
-        cell = (lo + hi) // 2
-        gap = max(2, round(cell * gap_ratio))
-        cols, rows = (w + gap) // (cell + gap), (h + gap) // (cell + gap)
-        if cols * rows >= want:
-            best, lo = (cols, rows, cell, gap), cell + 1
-        else:
-            hi = cell - 1
-    return best
+# Where faces may go, as (left, top, right, bottom) fractions of the banner, best first. Picked by eye for each
+# banner so the faces sit on flag and sky, not on the artwork's people and landmarks or the server name's corner.
+ZONES_BY_HASH = {
+    # the r/UKPLACE banner (1080x607): piper left, Freddie, guards and Big Ben along the bottom and right,
+    # the TARDIS and the London Eye up the middle
+    "f3c8e1bd66496e61f9287e3e4ac4b4f0": [
+        (0.220, 0.015, 0.440, 0.195),      # flag between the r/UKPLACE logo and the TARDIS
+        (0.368, 0.330, 0.500, 0.630),      # the red cross, right of the pipes and above Freddie
+        (0.555, 0.000, 0.865, 0.100),      # sky over the London Eye, short of the heart
+        (0.000, 0.095, 0.205, 0.185),      # over the map, under the logo, above the piper's hat
+        (0.600, 0.195, 0.800, 0.310),      # inside the wheel, under the swimmers' line
+        (0.885, 0.110, 0.935, 0.300),      # the gap between the wheel and Big Ben, under the heart
+    ],
+}
+# any other banner: a strip along the top (past the server name's corner) and one along the bottom
+DEFAULT_ZONES = [(0.24, 0.02, 0.98, 0.16), (0.02, 0.84, 0.98, 0.98), (0.02, 0.18, 0.12, 0.82), (0.88, 0.18, 0.98, 0.82)]
+SIZES = (0.090, 0.080, 0.070, 0.062, 0.055, 0.048, 0.042, 0.037, 0.032, 0.028, 0.024, 0.021)  # face width, of banner
 
 
-def render(avatars: list, day: int = 5):
-    """The banner as a PIL image. `avatars` are PIL images (or None for one that wouldn't load), first opener first."""
+def zones_for(key: Optional[str]) -> list:
+    return ZONES_BY_HASH.get(key or "", DEFAULT_ZONES)
+
+
+def slots(w: int, h: int, zones: list, d: int) -> list[tuple[int, int]]:
+    """Centres for faces of diameter d, hex-packed inside each zone, zone by zone (best zone first). Inside a zone
+    the middle fills first, so a few faces sit together rather than strung along an edge."""
+    gap = max(3, d // 8)
+    step_x, step_y = d + gap, int((d + gap) * 0.87)
+    out = []
+    for (l, t, r, b) in zones:
+        e = (d + 1) // 2
+        x0, y0 = math.ceil(l * w) + e, math.ceil(t * h) + e
+        x1, y1 = math.floor(r * w) - e, math.floor(b * h) - e
+        if x1 < x0 or y1 < y0:
+            continue
+        zone = []
+        cols = (x1 - x0) // step_x + 1
+        # rows alternate half a step across (hex packing), the packing centred in the zone as a whole; a zone too
+        # narrow for the half step gets a plain column instead, with full-height rows so faces never touch
+        half, sy = step_x // 2, step_y
+        if (cols - 1) * step_x + half > x1 - x0:
+            half, sy = 0, step_x
+        rows = (y1 - y0) // sy + 1
+        if rows == 1:
+            half = 0
+        oy = y0 + ((y1 - y0) - (rows - 1) * sy) // 2
+        ox = x0 + ((x1 - x0) - (cols - 1) * step_x - half) // 2
+        for ri in range(rows):
+            shift = half if ri % 2 else 0
+            for ci in range(cols):
+                zone.append((ox + shift + ci * step_x, oy + ri * sy))
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        zone.sort(key=lambda p: ((p[0] - cx) ** 2 + (p[1] - cy) ** 2, p))
+        out.extend(zone)
+    return out
+
+
+def layout(n: int, w: int, h: int, zones: list) -> tuple[int, list]:
+    """(diameter, centres): the biggest faces that fit n, or the smallest size's slots when n won't fit."""
+    for frac in SIZES:
+        d = max(16, int(w * frac))
+        s = slots(w, h, zones, d)
+        if len(s) >= n:
+            return d, s[:n]
+    d = max(16, int(w * SIZES[-1]))
+    return d, slots(w, h, zones, d)
+
+
+def _round_face(face, d: int, ss: int = 4):
+    """The avatar as a circle with a thin paper ring, antialiased by drawing at ss times the size."""
     from PIL import Image, ImageDraw
+    big = d * ss
+    ring = max(2, d // 18) * ss
+    out = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    mask = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(mask).ellipse([0, 0, big - 1, big - 1], fill=255)
+    out.paste(Image.new("RGBA", (big, big), PAPER + (255,)), (0, 0), mask)
+    inner = big - 2 * ring
+    if face is not None:
+        f = face.convert("RGB").resize((inner, inner), Image.LANCZOS)
+    else:
+        f = Image.new("RGB", (inner, inner), NAVY)
+    m2 = Image.new("L", (inner, inner), 0)
+    ImageDraw.Draw(m2).ellipse([0, 0, inner - 1, inner - 1], fill=255)
+    out.paste(f, (ring, ring), m2)
+    return out.resize((d, d), Image.LANCZOS)
 
-    img = Image.new("RGB", (W, H), NAVY)
-    g = ImageDraw.Draw(img)
-    rng = random.Random(f"advent-banner-{adv.year()}-{day}")
-    px = 8                                                   # one "pixel" of the pixel-art bits
 
-    # the snowdrift: a stepped pixel ridge along the bottom, in two shades
-    drift_h = 96
-    top = H - drift_h
-    heights, y = [], 0.5
-    for _ in range(W // px + 1):
-        y = min(1.0, max(0.15, y + rng.uniform(-0.18, 0.18)))
-        heights.append(y)
-    for i, k in enumerate(heights):
-        x = i * px
-        ridge = top + int((1 - k) * (drift_h - 2 * px)) // px * px
-        g.rectangle([x, ridge, x + px - 1, H], fill=PAPER)
-        g.rectangle([x, ridge, x + px - 1, ridge + px - 1], fill=SNOW_SHADE if i % 3 else PAPER)
+def background(path: Optional[str]):
+    """The banner to draw on: the saved original (an animated one's first frame), or plain navy when there was none."""
+    from PIL import Image
+    if path and os.path.exists(path):
+        with Image.open(path) as im:
+            im.seek(0)
+            return im.convert("RGB")
+    return Image.new("RGB", (W, H), NAVY)
 
-    # falling snow in the margins (drawn first, so the windows sit over it)
-    for _ in range(260):
-        sx, sy = rng.randrange(0, W // px) * px, rng.randrange(0, top // px) * px
-        g.rectangle([sx, sy, sx + px // 2 - 1, sy + px // 2 - 1], fill=SNOW_SHADE)
 
-    # the windows, inside a margin, above the drift
-    margin = 40
-    area_w, area_h = W - 2 * margin, top - margin - px * 2
-    cols, rows, cell, gap = layout(len(avatars), area_w, area_h)
-    grid_w, grid_h = cols * cell + (cols - 1) * gap, rows * cell + (rows - 1) * gap
-    ox, oy = (W - grid_w) // 2, margin + (area_h - grid_h) // 2
-    slots = list(range(cols * rows))
-    random.Random(f"advent-banner-slots-{day}-{cols}x{rows}").shuffle(slots)   # filled in a scattered order
-    filled = {slots[i]: a for i, a in enumerate(avatars[:len(slots)])}
-    knob = max(2, cell // 14)
-    edge = max(1, cell // 24)
-    for s in range(cols * rows):
-        r, c = divmod(s, cols)
-        x, y = ox + c * (cell + gap), oy + r * (cell + gap)
-        face = filled.get(s)
-        if s in filled and face is not None:
-            img.paste(face.convert("RGB").resize((cell, cell), Image.LANCZOS), (x, y))
-        elif s in filled:
-            g.rectangle([x, y, x + cell - 1, y + cell - 1], fill=SNOW_SHADE)
-        else:
-            g.rectangle([x, y, x + cell - 1, y + cell - 1], fill=NAVY_DOOR_EDGE)
-            g.rectangle([x + edge, y + edge, x + cell - 1 - edge, y + cell - 1 - edge], fill=NAVY_DOOR)
-            kx, ky = x + cell - edge - knob * 3, y + cell // 2 - knob // 2
-            g.rectangle([kx, ky, kx + knob - 1, ky + knob - 1], fill=BRASS)
+def render(avatars: list, base=None, key: Optional[str] = None):
+    """The banner with the faces on it, first opener in the best spot. `base` is the original banner (PIL)."""
+    from PIL import Image, ImageDraw, ImageFilter
+    img = (base if base is not None else Image.new("RGB", (W, H), NAVY)).convert("RGB").copy()
+    w, h = img.size
+    d, centres = layout(len(avatars), w, h, zones_for(key))
+    if not centres:
+        return img
+    shown = avatars[-len(centres):] if len(avatars) > len(centres) else avatars
+    # one soft shadow layer under every face, so they lift off a busy picture
+    shadow = Image.new("L", (w, h), 0)
+    sd = ImageDraw.Draw(shadow)
+    off = max(1, d // 24)
+    for (cx, cy) in centres[:len(shown)]:
+        r = d // 2
+        sd.ellipse([cx - r + off, cy - r + off * 2, cx + r + off, cy + r + off * 2], fill=150)
+    shadow = shadow.filter(ImageFilter.GaussianBlur(max(2, d // 14)))
+    img = Image.composite(Image.new("RGB", (w, h), (0, 0, 0)), img, shadow)
+    for face, (cx, cy) in zip(shown, centres):
+        tile = _round_face(face, d)
+        img.paste(tile, (cx - d // 2, cy - d // 2), tile)
     return img
 
 
@@ -276,9 +323,10 @@ async def save_original(client, guild) -> dict:
         return {"hash": None, "path": None, "saved_at": int(time.time())}
     ext = "gif" if key.startswith("a_") else "png"
     raw = None
-    url = f"https://cdn.discordapp.com/banners/{guild.id}/{key}.{ext}"
+    # size=4096 gets the native size (the CDN never upscales; with no size it sends a 128px thumbnail)
+    url = f"https://cdn.discordapp.com/banners/{guild.id}/{key}.{ext}?size=4096"
     try:
-        raw = await client.http.get_from_cdn(url)                 # no size: the full-size original
+        raw = await client.http.get_from_cdn(url)
     except Exception:
         log.warning("advent banner: full-size download failed, trying 4096", exc_info=True)
     if not raw:
@@ -372,7 +420,9 @@ async def tick(client, now: Optional[float] = None) -> Optional[str]:
                 bs["original"] = await save_original(client, guild)
                 save(bs)
             avatars = await _avatars(client, client.get_guild(int(config.GUILD_ID)) or guild, ids)
-            img = await asyncio.to_thread(render, avatars, active)
+            orig = bs["original"]
+            base = await asyncio.to_thread(background, orig.get("path"))
+            img = await asyncio.to_thread(render, avatars, base, orig.get("hash"))
             raw = await asyncio.to_thread(encode, img)
         except Exception:
             log.exception("advent banner: could not draw it; trying again next tick")
