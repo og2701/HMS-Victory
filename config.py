@@ -938,8 +938,16 @@ ADVENT_DIR = os.path.join(JSON_DATA_DIR, "advent")    # gitignored: pictures, ca
 # (their face on the server banner for the day) or choice (Shutcoins or UKPence, their pick). A day missing from the
 # table is ukp. Oggers, 2 and 4 Dec 2026.
 ADVENT_DOOR_REWARDS = {1: "ukp", 2: "holly_ivy", 3: "ukp", 4: "gift", 5: "banner", 6: "vic_pass", 7: "ukp", 8: "choice",
-                       10: "holly_ivy"}
+                       10: "holly_ivy", 20: "holly_ivy"}
 ADVENT_HOLLY_IVY_ROLE = 1577398677842960444           # the bot's role must sit above it (it's at position 79)
+# holly_ivy doors give a colour role for ADVENT_HOLLY_IVY_DAYS: each door's own role here, else ADVENT_HOLLY_IVY_ROLE.
+# Its name and colours come from the server. A None id gives no role, and the door pays UKPence instead. The bot's
+# role must sit above each of them.
+ADVENT_FESTIVE_ROLES = {
+    2: 1577398677842960444,                           # Holly and Ivy
+    10: 1578365168763801620,                          # Candy Cane (E0202E to FFC4CC)
+    20: 1578365169732558889,                          # Tinsel (E8B830 to B4BEC8)
+}
 ADVENT_HOLLY_IVY_DAYS = 2
 ADVENT_HOLLY_IVY_END = (12, 18)                       # always off before 18 Dec, when the holiday colours start
 ADVENT_GIFT_ANNOUNCE_CHANNEL = ADVENT_TEST_CHANNEL     # gifts are announced here (no pings); 0 = nowhere

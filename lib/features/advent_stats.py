@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 
 NAME_CAP = 40            # names listed before "+N more"
 NAME_LEN = 32
-KIND_LABELS = {"ukp": "🪙 UKPence", "holly_ivy": "🌿 Holly and Ivy role", "gift": "🎁 a gift to give away",
+KIND_LABELS = {"ukp": "🪙 UKPence", "holly_ivy": "🌿 a festive role colour", "gift": "🎁 a gift to give away",
                "vic_pass": "🎟️ a pass to switch Vic on", "banner": "🖼️ their face on the server banner",
                "choice": "🪙 Shutcoins or UKPence, their pick"}
 
@@ -58,6 +58,7 @@ def day_stats(state: dict, day: int) -> dict:
     """Who opened window `day` and what it paid, from a (live) state."""
     openers, paid, gifts_given, gifts_open, holly, fallbacks, passes, pending = [], 0, 0, 0, 0, 0, 0, 0
     banner, picked_coins, picked_ukp, unpicked, shutcoins = 0, 0, 0, 0, 0
+    role_name = None
     kinds = set()
     for uid, mine in state.get("opens", {}).items():
         if str(day) not in mine:
@@ -78,6 +79,7 @@ def day_stats(state: dict, day: int) -> dict:
                 gifts_open += 1
         elif kind == "holly_ivy":
             holly += 1
+            role_name = role_name or r.get("role_name")
         elif kind == "banner":
             banner += 1
         elif kind == "choice":
@@ -101,7 +103,7 @@ def day_stats(state: dict, day: int) -> dict:
     kind = adv.door_kind(day) if not kinds or adv.door_kind(day) in kinds else min(kinds)
     return {"day": day, "kind": kind, "openers": openers, "count": len(openers), "paid": paid,
             "gifts_given": gifts_given, "gifts_open": gifts_open, "holly": holly, "fallbacks": fallbacks,
-            "passes": passes, "passes_pending": pending, "banner": banner,
+            "passes": passes, "passes_pending": pending, "banner": banner, "role_name": role_name,
             "picked_shutcoins": picked_coins, "picked_ukp": picked_ukp, "unpicked": unpicked, "shutcoins": shutcoins,
             "unique": unique}
 
@@ -125,7 +127,7 @@ def stats_text(s: dict, names: dict, late: bool = False) -> str:
             bits.append(f"{s['gifts_open']:,} not given yet")
         lines.append(", ".join(bits) + ".")
     elif s["kind"] == "holly_ivy":
-        lines.append(f"Holly and Ivy given to **{s['holly']:,}**.")
+        lines.append(f"{s.get('role_name') or 'Holly and Ivy'} given to **{s['holly']:,}**.")
         if s["paid"]:
             lines.append(paid + ".")
     elif s["kind"] == "banner":

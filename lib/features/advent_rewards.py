@@ -1,7 +1,8 @@
 """What's behind an advent door besides UKPence (config.ADVENT_DOOR_REWARDS maps day -> kind).
 
   ukp        the usual 50-100 prize (paid in advent.open_door)
-  holly_ivy  the Holly and Ivy role for ADVENT_HOLLY_IVY_DAYS. The expiry is kept in the state file and
+  holly_ivy  a festive colour role for ADVENT_HOLLY_IVY_DAYS: the door's own (ADVENT_FESTIVE_ROLES, else
+             ADVENT_HOLLY_IVY_ROLE, Holly and Ivy), named and coloured from the server. The expiry is kept in the state file and
              the scheduler's sweep (advent.expiry_tick) takes the role off again, so a restart never
              strands it. It always comes off before 18 Dec, when the holiday role colours start.
   gift       the rolled prize goes to a member the opener picks (not themself, not a bot). It's paid
@@ -48,8 +49,27 @@ class Grant:
     data: dict = field(default_factory=dict)
 
 
-def _role_id() -> int:
+HOLLY_NAME = "Holly and Ivy"
+
+
+def _role_id(day: int = 0) -> int:
+    """The colour role behind a holly_ivy door: ADVENT_FESTIVE_ROLES[day], else ADVENT_HOLLY_IVY_ROLE. A door
+    listed with no id yet (None) gives 0: no role, so the door pays UKPence instead."""
+    roles = getattr(config, "ADVENT_FESTIVE_ROLES", {}) or {}
+    if int(day) in roles:
+        return int(roles[int(day)] or 0)
     return int(getattr(config, "ADVENT_HOLLY_IVY_ROLE", 0) or 0)
+
+
+def role_look(role) -> dict:
+    """A role's name and its colours as hex (one, or two or three for a gradient), for the page."""
+    cols = []
+    for attr in ("colour", "secondary_colour", "tertiary_colour"):
+        c = getattr(role, attr, None)
+        v = getattr(c, "value", c)
+        if isinstance(v, int) and v:
+            cols.append(f"#{v:06x}")
+    return {"role_name": getattr(role, "name", None) or HOLLY_NAME, "role_colours": cols}
 
 
 def _guild(client):
@@ -92,39 +112,44 @@ async def fall_back(client, user_id: int, day: int, kind: str) -> Grant:
 
 
 # ---------------------------------------------------------------------------
-# Holly and Ivy
+# Holly and Ivy, and the other festive colour roles
 # ---------------------------------------------------------------------------
 
 async def _holly_ivy(client, user_id: int, day: int, already: bool) -> Grant:
+    """A festive colour role for a couple of days: the door's own role (ADVENT_FESTIVE_ROLES), named and coloured
+    from the server, so a later door can give a different one."""
     days = int(getattr(config, "ADVENT_HOLLY_IVY_DAYS", 2))
+    guild = _guild(client)
+    role = guild.get_role(_role_id(day)) if guild else None
+    look = role_look(role) if role is not None else {"role_name": HOLLY_NAME, "role_colours": []}
     if adv.is_test():
-        return Grant(f"You'd wear the Holly and Ivy role colour for {days} days. Test mode, so no role was given.",
-                     data={"days": days})
+        return Grant(f"You'd wear the {look['role_name']} role colour for {days} days. Test mode, so no role was given.",
+                     data={"days": days, **look})
     if already:
         r = adv.reward_of(adv.load_state(), user_id, day)
         if r.get("fallback"):
             return Grant(f"This one gave you {int(r['fallback']):,} UKPence.")
-        return Grant("This one gave you the Holly and Ivy role colour.", data={"until": r.get("until")})
-    guild = _guild(client)
-    role = guild.get_role(_role_id()) if guild else None
+        name = r.get("role_name") or HOLLY_NAME
+        return Grant(f"This one gave you the {name} role colour.",
+                     data={"until": r.get("until"), "role_name": name, "role_colours": r.get("role_colours") or []})
     member = guild.get_member(int(user_id)) if guild else None
     if role is None or member is None:
-        log.warning("advent: Holly and Ivy role %s or member %s not found", _role_id(), user_id)
+        log.warning("advent: festive role %s or member %s not found", _role_id(day), user_id)
         return Grant("", ok=False)
-    until = adv.holly_expiry(dt.datetime.now(dt.timezone.utc), adv.year())
+    until = adv.holly_expiry(dt.datetime.now(dt.timezone.utc), adv.year(), day)
     try:
         await member.add_roles(role, reason=f"Advent calendar: window {day}")
     except discord.HTTPException:
-        log.exception("advent: could not add Holly and Ivy to %s", user_id)
+        log.exception("advent: could not add %s to %s", look["role_name"], user_id)
         return Grant("", ok=False)
     ts = int(until.timestamp())
     async with adv._open_lock:
         state = adv.load_state()
         adv.add_expiry(state, "role", ts, user_id=int(user_id), role_id=role.id, guild_id=guild.id)
-        adv.set_reward(state, user_id, day, until=ts)
+        adv.set_reward(state, user_id, day, until=ts, role_id=role.id, **look)
         adv.save_state(state)
-    log.info("advent: Holly and Ivy on %s until %s", user_id, ts)
-    return Grant(f"You're wearing the Holly and Ivy role colour for {days} days.", data={"until": ts})
+    log.info("advent: %s on %s until %s", look["role_name"], user_id, ts)
+    return Grant(f"You're wearing the {look['role_name']} role colour for {days} days.", data={"until": ts, **look})
 
 
 # ---------------------------------------------------------------------------
@@ -438,8 +463,8 @@ async def _expire(client, e: dict) -> bool:
             except discord.NotFound:
                 return True
         if role in member.roles:
-            await member.remove_roles(role, reason="Advent calendar: Holly and Ivy is over")
-            log.info("advent: Holly and Ivy off %s", e["user_id"])
+            await member.remove_roles(role, reason="Advent calendar: the role colour's time is up")
+            log.info("advent: festive role %s off %s", role.id, e["user_id"])
         return True
     return True
 
