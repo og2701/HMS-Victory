@@ -3,7 +3,7 @@ calendar at the end of each day post stats in this channel of how many/who opene
 
 At 23:55 UK from 1 to 25 December (lib/bot/scheduled_tasks.py) this posts one card to
 config.ADVENT_STATS_CHANNEL: how many people opened that day's door and who (display names, nothing
-pings), what was behind it, the UKPence it paid out, the gifts given or Holly and Ivy roles handed out,
+pings), what was behind it, the UKPence (or Shutcoins) it paid out, the gifts given or Holly and Ivy roles handed out,
 and how many different people have opened a door so far. Only live-mode opens count.
 
 Each posted day is recorded in the live state file (stats_posted), so a restart never posts a day twice.
@@ -27,7 +27,7 @@ NAME_CAP = 40            # names listed before "+N more"
 NAME_LEN = 32
 KIND_LABELS = {"ukp": "🪙 UKPence", "holly_ivy": "🌿 a festive role colour", "gift": "🎁 a gift to give away",
                "vic_pass": "🎟️ a pass to switch Vic on", "banner": "🖼️ their face on the server banner",
-               "choice": "🪙 Shutcoins or UKPence, their pick"}
+               "choice": "🪙 Shutcoins or UKPence, their pick", "gift_shutcoins": "🎁 Shutcoins to give away"}
 
 
 def stats_on() -> bool:
@@ -75,6 +75,12 @@ def day_stats(state: dict, day: int) -> dict:
             if r.get("to"):
                 gifts_given += 1
                 paid += amount
+            else:
+                gifts_open += 1
+        elif kind == "gift_shutcoins":
+            if r.get("to"):
+                gifts_given += 1
+                shutcoins += int(r.get("shutcoins") or 0)
             else:
                 gifts_open += 1
         elif kind == "holly_ivy":
@@ -126,6 +132,14 @@ def stats_text(s: dict, names: dict, late: bool = False) -> str:
         if s["gifts_open"]:
             bits.append(f"{s['gifts_open']:,} not given yet")
         lines.append(", ".join(bits) + ".")
+    elif s["kind"] == "gift_shutcoins":
+        bits = [f"**{s['gifts_given']:,}** gift{'' if s['gifts_given'] == 1 else 's'} given "
+                f"({s['shutcoins']:,} Shutcoin{'' if s['shutcoins'] == 1 else 's'})"]
+        if s["gifts_open"]:
+            bits.append(f"{s['gifts_open']:,} not given yet")
+        lines.append(", ".join(bits) + ".")
+        if s["paid"]:
+            lines.append(paid + ".")
     elif s["kind"] == "holly_ivy":
         lines.append(f"{s.get('role_name') or 'Holly and Ivy'} given to **{s['holly']:,}**.")
         if s["paid"]:

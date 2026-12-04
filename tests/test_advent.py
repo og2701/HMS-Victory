@@ -285,6 +285,7 @@ def test_reward_table_in_config_is_valid():
     assert table[1] == "ukp" and table[2] == "holly_ivy" and table[3] == "ukp" and table[4] == "gift"
     assert table[6] == "vic_pass" and table[10] == "holly_ivy"
     assert table[5] == "banner" and advent.door_kind(7) == "ukp" and table[8] == "choice"
+    assert table[9] == "gift_shutcoins" and config.ADVENT_GIFT_SHUTCOINS == (1, 5)
     assert config.ADVENT_FESTIVE_ROLES == {2: 1577398677842960444, 10: 1578365168763801620, 20: 1578365169732558889}
     assert config.ADVENT_FESTIVE_ROLES[2] == config.ADVENT_HOLLY_IVY_ROLE      # door 2's role is unchanged
     assert config.ADVENT_VIC_PASS_CHANNEL == config.CHANNELS.GENERAL == 959493057076666380
@@ -1380,3 +1381,158 @@ def test_christmas_banner_faces_stay_in_what_phones_show(adv):
         d, centres = ab.layout(n, 800, 450, zones)
         assert centres and d <= 56
         assert all(95 <= cy - d / 2 and cy + d / 2 <= 355 and cx + d / 2 <= 0.92 * 800 for cx, cy in centres)
+
+
+# --- a gift of Shutcoins (door 9) ----------------------------------------------
+
+def _coin_gift_setup(adv, monkeypatch, live):
+    import config
+    from lib.economy import economy_manager
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {9: "gift_shutcoins"})
+    monkeypatch.setattr(config, "ADVENT_MODE", "live" if live else "test")
+    monkeypatch.setattr(config, "ADVENT_GIFT_ANNOUNCE_CHANNEL", 0)
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 9)
+    paid = {"ukp": [], "shutcoins": []}
+    monkeypatch.setattr(adv, "_pay", lambda uid, amount, day: paid["ukp"].append((uid, amount)) or True)
+    monkeypatch.setattr(economy_manager, "add_bb", lambda uid, amount, **k: paid["ukp"].append((uid, amount)) or True)
+    monkeypatch.setattr(economy_manager, "add_shutcoins",
+                        lambda uid, n, reason="": paid["shutcoins"].append((uid, n)))
+    guild = _Guild(555)
+    guild.members[42], guild.members[7] = _Member(42), _Member(7)
+    guild.members[8] = _Member(8, bot=True)
+    return guild, paid
+
+
+def test_coin_gift_opens_with_nothing_rolled_or_paid(adv, monkeypatch):
+    guild, paid = _coin_gift_setup(adv, monkeypatch, live=True)
+    r = _run(adv.open_door(_client(guild), 42, 9))
+    assert r["outcome"] == "opened" and r["kind"] == "gift_shutcoins" and r["amount"] == 0
+    assert r["data"]["to"] is None and "1 to 5 Shutcoins" in r["text"] and "UKPence" not in r["text"]
+    assert paid == {"ukp": [], "shutcoins": []}
+    w = adv.view_for(42)["windows"][8]
+    assert w["kind"] == "gift_shutcoins" and w["giftTo"] is None and "shutcoins" not in w
+
+
+def test_coin_gift_live_pays_the_recipient_one_to_five_shutcoins_once(adv, monkeypatch):
+    import config
+    from lib.features import advent_rewards
+    guild, paid = _coin_gift_setup(adv, monkeypatch, live=True)
+    sent = []
+
+    class _Ch:
+        async def send(self, content=None, **kw):
+            sent.append((content, kw))
+
+    async def chan(client, cid):
+        return _Ch()
+
+    monkeypatch.setattr(config, "ADVENT_GIFT_ANNOUNCE_CHANNEL", 123)
+    monkeypatch.setattr(adv, "_channel", chan)
+    _run(adv.open_door(_client(guild), 42, 9))
+    with pytest.raises(advent_rewards.GiftError):
+        _run(advent_rewards.send_gift(_client(guild), 42, guild.members[42], 9))     # not yourself
+    with pytest.raises(advent_rewards.GiftError):
+        _run(advent_rewards.send_gift(_client(guild), 42, guild.members[8], 9))      # not a bot
+    g = _run(advent_rewards.send_gift(_client(guild), 42, guild.members[7], 9))
+    n = g["amount"]
+    assert 1 <= n <= 5 and g["currency"] == "shutcoins" and g["shutcoins"] == n and not g["test"]
+    assert paid == {"ukp": [], "shutcoins": [(7, n)]}
+    words = f"{n} Shutcoin{'' if n == 1 else 's'}"
+    dm = guild.members[7].dms
+    assert len(dm) == 1 and "m42" in dm[0] and words in dm[0] and "UKPence" not in dm[0]
+    assert len(sent) == 1 and words in sent[0][0] and "UKPence" not in sent[0][0]
+    assert sent[0][1]["allowed_mentions"] is advent_rewards.NO_PINGS
+    with pytest.raises(advent_rewards.GiftError):
+        _run(advent_rewards.send_gift(_client(guild), 42, guild.members[7], 9))      # only once
+    assert paid["shutcoins"] == [(7, n)]
+    again = _run(adv.open_door(_client(guild), 42, 9))
+    assert again["outcome"] == "already" and again["data"]["to"] == "7"
+    assert again["text"] == f"You gave this one's {words} away."
+    w = adv.view_for(42)["windows"][8]
+    assert w["giftTo"] == "7" and w["giftToName"] == "m7" and w["shutcoins"] == n and w["amount"] == 0
+
+
+def test_coin_gift_rolls_with_the_configured_range(adv, monkeypatch):
+    import config
+    from lib.features import advent_rewards
+    guild, paid = _coin_gift_setup(adv, monkeypatch, live=True)
+    monkeypatch.setattr(config, "ADVENT_GIFT_SHUTCOINS", (1, 1))
+    _run(adv.open_door(_client(guild), 42, 9))
+    g = _run(advent_rewards.send_gift(_client(guild), 42, guild.members[7], 9))
+    assert g["amount"] == 1 and advent_rewards.gift_words(g) == "1 Shutcoin"
+
+
+def test_coin_gift_failed_payment_leaves_it_to_give(adv, monkeypatch):
+    from lib.economy import economy_manager
+    from lib.features import advent_rewards
+    guild, paid = _coin_gift_setup(adv, monkeypatch, live=True)
+    _run(adv.open_door(_client(guild), 42, 9))
+
+    def boom(*a, **k):
+        raise RuntimeError("db")
+
+    monkeypatch.setattr(economy_manager, "add_shutcoins", boom)
+    with pytest.raises(advent_rewards.GiftError, match="Shutcoins"):
+        _run(advent_rewards.send_gift(_client(guild), 42, guild.members[7], 9))
+    assert adv.reward_of(adv.load_state("live"), 42, 9).get("to") is None and guild.members[7].dms == []
+
+
+def test_coin_gift_test_mode_pays_nobody(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild, paid = _coin_gift_setup(adv, monkeypatch, live=False)
+    r = _run(adv.open_door(_client(guild), 42, 9))
+    assert r["kind"] == "gift_shutcoins" and "Shutcoins" in r["text"]
+    g = _run(advent_rewards.send_gift(_client(guild), 42, guild.members[7], 9))
+    assert g["test"] and 1 <= g["amount"] <= 5 and g["currency"] == "shutcoins"
+    assert paid == {"ukp": [], "shutcoins": []} and guild.members[7].dms == []
+
+
+def test_ukp_gift_still_says_ukpence(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild = _gift_setup(adv, monkeypatch, live=False)
+    r = _run(adv.open_door(_client(guild), 42, 4))
+    g = _run(advent_rewards.send_gift(_client(guild), 42, guild.members[7], 4))
+    assert g["currency"] == "ukp" and advent_rewards.gift_words(g) == f"{r['amount']:,} UKPence"
+    assert "shutcoins" not in adv.view_for(42)["windows"][3]
+
+
+def test_api_open_and_coin_gift(adv, monkeypatch):
+    from lib.activities import advent_web
+    guild, paid = _coin_gift_setup(adv, monkeypatch, live=False)
+    app = _api(adv, monkeypatch, guild)
+    status, body = _call(advent_web.open_window, _Req(app, 42, {"day": 9}))
+    assert status == 200 and body["result"]["kind"] == "gift_shutcoins" and body["result"]["amount"] == 0
+    assert _call(advent_web.gift, _Req(app, 42, {"day": 9, "to": "42"}))[0] == 422
+    status, body = _call(advent_web.gift, _Req(app, 42, {"day": 9, "to": "7"}))
+    assert status == 200 and body["gift"]["currency"] == "shutcoins" and 1 <= body["gift"]["amount"] <= 5
+    w = {x["day"]: x for x in body["advent"]["windows"]}[9]
+    assert w["giftTo"] == "7" and w["shutcoins"] == body["gift"]["amount"]
+
+
+def test_grid_gift_picker_shows_for_a_coin_gift(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild, paid = _coin_gift_setup(adv, monkeypatch, live=False)
+    _run(adv.open_door(_client(guild), 42, 9))
+    view = adv.GiftView(42, 9)
+    edits = []
+    view.pick = SimpleNamespace(values=[guild.members[7]])
+    inter = SimpleNamespace(client=_client(guild), response=SimpleNamespace(
+        edit_message=AsyncMock(side_effect=lambda **k: edits.append(k)), send_message=AsyncMock()))
+    _run(view._picked(inter))
+    assert "Shutcoin" in edits[0]["content"] and "UKPence" not in edits[0]["content"]
+
+
+def test_stats_counts_coin_gifts(adv, monkeypatch):
+    import config
+    st = _stats_mod(adv, monkeypatch)
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {9: "gift_shutcoins"})
+    state = {"opens": {"1": {"9": 0}, "2": {"9": 0}, "3": {"9": 0}},
+             "rewards": {"1": {"9": {"kind": "gift_shutcoins", "to": 5, "shutcoins": 4}},
+                         "2": {"9": {"kind": "gift_shutcoins", "to": 6, "shutcoins": 1}},
+                         "3": {"9": {"kind": "gift_shutcoins"}}}}
+    s = st.day_stats(state, 9)
+    assert s["kind"] == "gift_shutcoins" and s["gifts_given"] == 2 and s["gifts_open"] == 1
+    assert s["shutcoins"] == 5 and s["paid"] == 0
+    text = st.stats_text(s, {})
+    assert "Shutcoins to give away" in text and "**2** gifts given (5 Shutcoins)" in text
+    assert "1 not given yet" in text and "UKPence" not in text
