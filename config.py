@@ -959,6 +959,7 @@ ADVENT_VIC_PASS_DAYS = 3                              # and can be used any time
 # and a banner that's up goes back at the next tick.
 ADVENT_BANNER_ENABLED = True
 ADVENT_BANNER_EVERY_MINS = 5                          # at most one banner upload this often, and only with new faces
+ADVENT_BANNER_MAX_BYTES = 9_400_000                   # uploads stay under this (Discord took 9.5MB, refused 33MB)
 # choice: the opener picks Shutcoins (this many, at random) or the usual 50 to 100 UKPence
 ADVENT_CHOICE_SHUTCOINS = (1, 5)
 # A stats card at 23:55 UK each day, 1 to 25 Dec (lib/features/advent_stats.py): how many and who opened that day's

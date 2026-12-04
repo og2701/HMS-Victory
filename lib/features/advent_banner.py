@@ -5,6 +5,11 @@ The banner is the server's own banner with the openers' faces on it, in round fr
 soft shadow so they read on any picture. They go where the artwork has room (flag and sky, chosen by eye per banner
 in ZONES_BY_HASH), first opener in the best spot, and get smaller as more people open the door.
 
+An animated banner stays animated: one faces layer is drawn with Pillow and ffmpeg lays it on every frame and
+re-quantises the GIF (palettegen/paletteuse), stepping down GIF_LADDER (fps, colours) until it's under
+ADVENT_BANNER_MAX_BYTES (Discord refused 33MB, took 9.5MB). About a second per encode for the 800x450 Christmas
+banner on 2 CPUs. If ffmpeg is missing, fails, or nothing fits, a still of the first frame goes up instead.
+
 How it runs (all from the scheduler, so a restart only delays it):
   tick()      every few minutes (advent.expiry_tick) and just after midnight (advent.midnight_tick). On a banner
               day it redraws and uploads the banner when there are new faces and the last upload is at least
@@ -132,6 +137,15 @@ ZONES_BY_HASH = {
         (0.600, 0.195, 0.800, 0.310),      # inside the wheel, under the swimmers' line
         (0.885, 0.110, 0.935, 0.300),      # the gap between the wheel and Big Ben, under the heart
     ],
+    # the animated Christmas banner (800x450, 4 Dec 2026): the guard hugging the tree on the left, the moon, two
+    # snowmen in the middle, Big Ben on the right, and a sleigh that flies across the top and down to the right
+    "a_61313bcec6d92bfb6a8c5184985dd6f9": [
+        (0.560, 0.150, 0.845, 0.305),      # inside the wheel, above the swimmers
+        (0.560, 0.000, 0.900, 0.130),      # sky between the moon and Big Ben
+        (0.470, 0.905, 0.925, 1.000),      # the snow under the snowmen
+        (0.428, 0.320, 0.500, 0.560),      # the red cross between the tree's scarf and the snowmen
+        (0.180, 0.905, 0.390, 1.000),      # the snow under the tree
+    ],
 }
 # any other banner: a strip along the top (past the server name's corner) and one along the bottom
 DEFAULT_ZONES = [(0.24, 0.02, 0.98, 0.16), (0.02, 0.84, 0.98, 0.98), (0.02, 0.18, 0.12, 0.82), (0.88, 0.18, 0.98, 0.82)]
@@ -217,16 +231,17 @@ def background(path: Optional[str]):
     return Image.new("RGB", (W, H), NAVY)
 
 
-def render(avatars: list, base=None, key: Optional[str] = None):
-    """The banner with the faces on it, first opener in the best spot. `base` is the original banner (PIL)."""
+def faces_layer(avatars: list, size: tuple, key: Optional[str] = None):
+    """Just the faces (and their soft shadows) on a transparent layer the banner's size, first opener in the best
+    spot. The same layer goes on every frame of an animated banner."""
     from PIL import Image, ImageDraw, ImageFilter
-    img = (base if base is not None else Image.new("RGB", (W, H), NAVY)).convert("RGB").copy()
-    w, h = img.size
+    w, h = size
+    layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d, centres = layout(len(avatars), w, h, zones_for(key))
     if not centres:
-        return img
+        return layer
     shown = avatars[-len(centres):] if len(avatars) > len(centres) else avatars
-    # one soft shadow layer under every face, so they lift off a busy picture
+    # one soft shadow under every face, so they lift off a busy picture
     shadow = Image.new("L", (w, h), 0)
     sd = ImageDraw.Draw(shadow)
     off = max(1, d // 24)
@@ -234,22 +249,97 @@ def render(avatars: list, base=None, key: Optional[str] = None):
         r = d // 2
         sd.ellipse([cx - r + off, cy - r + off * 2, cx + r + off, cy + r + off * 2], fill=150)
     shadow = shadow.filter(ImageFilter.GaussianBlur(max(2, d // 14)))
-    img = Image.composite(Image.new("RGB", (w, h), (0, 0, 0)), img, shadow)
+    layer.putalpha(shadow)
     for face, (cx, cy) in zip(shown, centres):
         tile = _round_face(face, d)
-        img.paste(tile, (cx - d // 2, cy - d // 2), tile)
-    return img
+        layer.alpha_composite(tile, (cx - d // 2, cy - d // 2))
+    return layer
+
+
+def render(avatars: list, base=None, key: Optional[str] = None):
+    """A still banner with the faces on it. `base` is the original banner (PIL; an animated one's first frame)."""
+    from PIL import Image
+    img = (base if base is not None else Image.new("RGB", (W, H), NAVY)).convert("RGBA")
+    img.alpha_composite(faces_layer(avatars, img.size, key))
+    return img.convert("RGB")
 
 
 def encode(img) -> bytes:
     """PNG, or a high-quality JPEG when the PNG is too big to upload comfortably."""
     buf = io.BytesIO()
     img.save(buf, "PNG", optimize=True)
-    if buf.tell() <= 7 * 1024 * 1024:
+    if buf.tell() <= max_bytes():
         return buf.getvalue()
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=92)
     return buf.getvalue()
+
+
+def max_bytes() -> int:
+    """Discord turned down a 33MB banner and took a 9.5MB one: stay a little under that."""
+    return int(getattr(config, "ADVENT_BANNER_MAX_BYTES", 9_400_000))
+
+
+# What an animated banner is re-encoded at, best first, until it fits under max_bytes(): (fps, colours).
+GIF_LADDER = ((17, 80), (17, 64), (14, 64), (12, 56), (10, 48))
+GIF_TIMEOUT = 150                         # seconds per attempt; the VM has 2 CPUs
+
+
+def is_animated(path: Optional[str]) -> bool:
+    return bool(path) and path.lower().endswith(".gif")
+
+
+async def encode_animated(original: str, layer_png: str, out: str, fps: int, colours: int) -> Optional[int]:
+    """The original GIF with the faces layer on every frame, re-quantised by ffmpeg (palettegen/paletteuse).
+    Returns the file's size, or None when ffmpeg failed or ran too long."""
+    graph = (f"[0:v][1:v]overlay=0:0:format=auto,fps={fps},split[a][b];"
+             f"[a]palettegen=max_colors={colours}:stats_mode=diff[p];"
+             f"[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle")
+    cmd = ["ffmpeg", "-v", "error", "-y", "-threads", "2", "-i", original, "-i", layer_png,
+           "-filter_complex", graph, "-loop", "0", "-f", "gif", out]
+    try:
+        proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.DEVNULL,
+                                                    stderr=asyncio.subprocess.PIPE)
+    except FileNotFoundError:
+        log.warning("advent banner: no ffmpeg, so a still banner")
+        return None
+    try:
+        _, err = await asyncio.wait_for(proc.communicate(), GIF_TIMEOUT)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        log.warning("advent banner: ffmpeg took over %ss at %sfps/%s colours", GIF_TIMEOUT, fps, colours)
+        return None
+    if proc.returncode != 0 or not os.path.exists(out):
+        log.warning("advent banner: ffmpeg failed: %s", (err or b"").decode(errors="replace")[-400:])
+        return None
+    return os.path.getsize(out)
+
+
+async def build(avatars: list, original: dict) -> tuple[bytes, str]:
+    """The banner to upload and what it is ('gif' or 'png'). An animated original stays animated: the faces go on
+    every frame, re-encoded down the GIF_LADDER until it fits. If that can't be done, a still of its first frame."""
+    path, key = original.get("path"), original.get("hash")
+    base = await asyncio.to_thread(background, path)
+    if is_animated(path):
+        layer = await asyncio.to_thread(faces_layer, avatars, base.size, key)
+        work = os.path.join(_dir(), "work")
+        os.makedirs(work, exist_ok=True)
+        layer_png, out = os.path.join(work, "faces.png"), os.path.join(work, "banner.gif")
+        await asyncio.to_thread(layer.save, layer_png)
+        for fps, colours in GIF_LADDER:
+            started = time.monotonic()
+            size = await encode_animated(path, layer_png, out, fps, colours)
+            log.info("advent banner: gif at %sfps/%s colours: %s bytes in %.1fs", fps, colours, size,
+                     time.monotonic() - started)
+            if size is None:
+                break
+            if size <= max_bytes():
+                with open(out, "rb") as f:
+                    return f.read(), "gif"
+        log.warning("advent banner: no animated banner under %s bytes; putting up a still", max_bytes())
+    img = await asyncio.to_thread(render, avatars, base, key)
+    return await asyncio.to_thread(encode, img), "png"
 
 
 # ---------------------------------------------------------------------------
@@ -420,17 +510,14 @@ async def tick(client, now: Optional[float] = None) -> Optional[str]:
                 bs["original"] = await save_original(client, guild)
                 save(bs)
             avatars = await _avatars(client, client.get_guild(int(config.GUILD_ID)) or guild, ids)
-            orig = bs["original"]
-            base = await asyncio.to_thread(background, orig.get("path"))
-            img = await asyncio.to_thread(render, avatars, base, orig.get("hash"))
-            raw = await asyncio.to_thread(encode, img)
+            raw, fmt = await build(avatars, bs["original"])
         except Exception:
             log.exception("advent banner: could not draw it; trying again next tick")
             return None
         bs.update(applied=True, uploading=True)                  # saved first, so a crash mid-upload still restores
         save(bs)
         try:
-            out = await guild.edit(banner=raw, reason=f"Advent calendar: window {active}, {len(ids)} faces")
+            out = await guild.edit(banner=raw, reason=f"Advent calendar: window {active}, {len(ids)} faces ({fmt})")
         except Exception:
             log.exception("advent banner: upload failed; trying again next tick")
             return None
