@@ -909,6 +909,17 @@ def test_stats_job_is_scheduled_for_advent_nights():
 
 # --- a face on the server banner (door 5) ------------------------------------
 
+def _png(size, colour):
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", size, colour).save(buf, "PNG")
+    return buf.getvalue()
+
+
+_ORIG_PNG = _png((1080, 607), (12, 34, 56))        # the server's banner as the CDN hands it over
+
+
 class _Banner:
     def __init__(self, key):
         self.key = key
@@ -953,7 +964,7 @@ def _banner_setup(adv, monkeypatch, live=True, day=5):
 
     async def get_from_cdn(url):
         cdn.append(url)
-        return b"orig-full-size"
+        return _ORIG_PNG
 
     async def fetch_guild(gid):
         return guild
@@ -972,16 +983,40 @@ def _at(ab, day, hour, minute=0):
     return UK.localize(dt.datetime(2026, 12, day, hour, minute)).timestamp()
 
 
-def test_banner_layout_and_render_size(adv):
+def test_banner_layout_keeps_to_the_zones_and_shrinks_as_it_fills(adv):
+    from lib.features import advent_banner as ab
+    zones = ab.zones_for("f3c8e1bd66496e61f9287e3e4ac4b4f0")
+    last = None
+    for n in (1, 3, 16, 40, 70, 500):
+        d, centres = ab.layout(n, 1080, 607, zones)
+        if n == 500:                                # more than fit: every slot at the smallest size
+            assert d == int(1080 * ab.SIZES[-1]) and 60 <= len(centres) < 500
+            n = len(centres)
+        assert len(centres) == n and len(set(centres)) == n, n
+        assert last is None or d <= last
+        last = d
+        for cx, cy in centres:                      # every face sits wholly inside one of the zones
+            assert any(l * 1080 <= cx - d / 2 and cx + d / 2 <= r * 1080 and t * 607 <= cy - d / 2
+                       and cy + d / 2 <= b * 607 for l, t, r, b in zones)
+        for i, a in enumerate(centres):             # and no two overlap
+            for b2 in centres[i + 1:]:
+                assert (a[0] - b2[0]) ** 2 + (a[1] - b2[1]) ** 2 >= d * d
+    assert ab.zones_for("someone_elses") == ab.DEFAULT_ZONES
+
+
+def test_banner_draws_on_the_original_and_leaves_it_alone(adv, tmp_path):
     from PIL import Image
     from lib.features import advent_banner as ab
-    for n in (0, 3, 40, 300, 1500):
-        cols, rows, cell, gap = ab.layout(n, 1840, 900)
-        assert cols * rows >= max(n, ab.MIN_WINDOWS)
-        assert cols * cell + (cols - 1) * gap <= 1840 and rows * cell + (rows - 1) * gap <= 900
-    img = ab.render([Image.new("RGB", (8, 8), (1, 2, 3))] * 12 + [None])
-    assert img.size == (1920, 1080) and img.size[0] * 9 == img.size[1] * 16
+    orig = Image.new("RGB", (1080, 607), (10, 120, 200))
+    orig.save(tmp_path / "o.png")
+    base = ab.background(str(tmp_path / "o.png"))
+    img = ab.render([Image.new("RGB", (8, 8), (250, 0, 0))] * 3, base, "f3c8e1bd66496e61f9287e3e4ac4b4f0")
+    assert img.size == (1080, 607) and base.getpixel((5, 600)) == (10, 120, 200)
+    assert img.getpixel((5, 600)) == (10, 120, 200)              # away from the faces it's the original
+    d, centres = ab.layout(3, 1080, 607, ab.zones_for("f3c8e1bd66496e61f9287e3e4ac4b4f0"))
+    assert img.getpixel(centres[0])[0] > 200                      # a face in the best spot
     assert ab.encode(img)[:4] == b"\x89PNG"
+    assert ab.background(None).size == (1920, 1080)               # no banner before: plain navy, 16:9
 
 
 def test_banner_day_ends_at_uk_midnight(adv):
@@ -1031,9 +1066,9 @@ def test_banner_saves_the_original_first_then_batches_updates(adv, monkeypatch):
     bs = ab.load()
     orig = bs["original"]
     assert orig["hash"] == "f3c8e1bd66496e61f9287e3e4ac4b4f0"
-    assert client.cdn == ["https://cdn.discordapp.com/banners/959493056242008184/f3c8e1bd66496e61f9287e3e4ac4b4f0.png"]
+    assert client.cdn == ["https://cdn.discordapp.com/banners/959493056242008184/f3c8e1bd66496e61f9287e3e4ac4b4f0.png?size=4096"]
     with open(orig["path"], "rb") as f:
-        assert f.read() == b"orig-full-size"
+        assert f.read() == _ORIG_PNG
     assert len(guild.uploads) == 1 and guild.uploads[0][:4] == b"\x89PNG"
     assert bs["shown"] == [42] and bs["set_hash"] == "ours1"
     assert ab.status_for(42, 5, now=noon) == "on"
@@ -1057,7 +1092,7 @@ def test_banner_restores_the_original_at_midnight_even_after_a_restart(adv, monk
     # a restart: a fresh module reads its state from disk
     ab2 = importlib.reload(ab)
     assert _run(ab2.tick(client, now=_at(ab, 6, 0, 0) + 20)) == "restored"
-    assert guild.uploads[-1] == b"orig-full-size" and len(guild.uploads) == 2
+    assert guild.uploads[-1] == _ORIG_PNG and len(guild.uploads) == 2
     bs = ab2.load()
     assert bs["restored"] and ab2.status_for(42, 5, now=_at(ab, 6, 9)) == "over"
     assert _run(ab2.tick(client, now=_at(ab, 6, 0, 10))) is None and len(guild.uploads) == 2     # once
@@ -1071,7 +1106,7 @@ def test_banner_switched_off_mid_day_goes_straight_back(adv, monkeypatch):
     _run(ab.tick(client, now=_at(ab, 5, 12)))
     monkeypatch.setattr(config, "ADVENT_BANNER_ENABLED", False)
     assert _run(ab.tick(client, now=_at(ab, 5, 12, 5))) == "restored"
-    assert guild.uploads[-1] == b"orig-full-size"
+    assert guild.uploads[-1] == _ORIG_PNG
 
 
 def test_banner_changed_by_hand_is_left_alone(adv, monkeypatch):
@@ -1100,7 +1135,7 @@ def test_banner_upload_lost_mid_flight_still_restores(adv, monkeypatch):
     assert _run(ab.tick(client, now=_at(ab, 5, 12))) is None
     guild.edit = real_edit
     assert _run(ab.tick(client, now=_at(ab, 6, 0, 1))) == "restored"
-    assert guild.uploads[-1] == b"orig-full-size"
+    assert guild.uploads[-1] == _ORIG_PNG
 
 
 def test_stats_counts_banner_faces(adv, monkeypatch):
