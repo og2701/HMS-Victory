@@ -1,7 +1,8 @@
 """What's behind an advent door besides UKPence (config.ADVENT_DOOR_REWARDS maps day -> kind).
 
   ukp        the usual 50-100 prize (paid in advent.open_door)
-  holly_ivy  the Holly and Ivy role for ADVENT_HOLLY_IVY_DAYS. The expiry is kept in the state file and
+  holly_ivy  a festive colour role for ADVENT_HOLLY_IVY_DAYS: the door's own (ADVENT_FESTIVE_ROLES, else
+             ADVENT_HOLLY_IVY_ROLE, Holly and Ivy), named and coloured from the server. The expiry is kept in the state file and
              the scheduler's sweep (advent.expiry_tick) takes the role off again, so a restart never
              strands it. It always comes off before 18 Dec, when the holiday role colours start.
   gift       the rolled prize goes to a member the opener picks (not themself, not a bot). It's paid
@@ -10,6 +11,12 @@
              ADVENT_VIC_PASS_DAYS. It's the persona pass (lib/features/persona_control.py), DMed with a button,
              from the advent calendar. Shut DMs leave it pending (no pass, no UKPence, nothing posted in the
              channel) until the door is opened again with DMs on. Given once.
+  banner     the opener's profile picture goes on the server banner for the rest of that UK day, and the usual
+             banner goes back up at midnight (lib/features/advent_banner.py: batched redraws, restore, state).
+             No UKPence, unless the banner can't be done (ADVENT_BANNER_ENABLED off, no banner feature), when
+             the door falls back to the usual prize.
+  choice     the opener picks: ADVENT_CHOICE_SHUTCOINS (1 to 5) Shutcoins or the usual 50 to 100 UKPence,
+             rolled when they pick (choose()). Paid once; until they pick it waits, any day.
 
 Test mode never changes anything: no role, no pass, no UKPence. It says what you'd have got.
 Both the activity (lib/activities/advent_web.py) and the Discord button grid use these.
@@ -42,8 +49,27 @@ class Grant:
     data: dict = field(default_factory=dict)
 
 
-def _role_id() -> int:
+HOLLY_NAME = "Holly and Ivy"
+
+
+def _role_id(day: int = 0) -> int:
+    """The colour role behind a holly_ivy door: ADVENT_FESTIVE_ROLES[day], else ADVENT_HOLLY_IVY_ROLE. A door
+    listed with no id yet (None) gives 0: no role, so the door pays UKPence instead."""
+    roles = getattr(config, "ADVENT_FESTIVE_ROLES", {}) or {}
+    if int(day) in roles:
+        return int(roles[int(day)] or 0)
     return int(getattr(config, "ADVENT_HOLLY_IVY_ROLE", 0) or 0)
+
+
+def role_look(role) -> dict:
+    """A role's name and its colours as hex (one, or two or three for a gradient), for the page."""
+    cols = []
+    for attr in ("colour", "secondary_colour", "tertiary_colour"):
+        c = getattr(role, attr, None)
+        v = getattr(c, "value", c)
+        if isinstance(v, int) and v:
+            cols.append(f"#{v:06x}")
+    return {"role_name": getattr(role, "name", None) or HOLLY_NAME, "role_colours": cols}
 
 
 def _guild(client):
@@ -58,6 +84,10 @@ async def grant(client, user_id: int, day: int, kind: str, amount: int, already:
         return _gift(user_id, day, amount)
     if kind == "vic_pass":
         return await _vic_pass(client, user_id, day, already)
+    if kind == "banner":
+        return await _banner(client, user_id, day, already)
+    if kind == "choice":
+        return _choice(user_id, day)
     return Grant("")
 
 
@@ -82,39 +112,44 @@ async def fall_back(client, user_id: int, day: int, kind: str) -> Grant:
 
 
 # ---------------------------------------------------------------------------
-# Holly and Ivy
+# Holly and Ivy, and the other festive colour roles
 # ---------------------------------------------------------------------------
 
 async def _holly_ivy(client, user_id: int, day: int, already: bool) -> Grant:
+    """A festive colour role for a couple of days: the door's own role (ADVENT_FESTIVE_ROLES), named and coloured
+    from the server, so a later door can give a different one."""
     days = int(getattr(config, "ADVENT_HOLLY_IVY_DAYS", 2))
+    guild = _guild(client)
+    role = guild.get_role(_role_id(day)) if guild else None
+    look = role_look(role) if role is not None else {"role_name": HOLLY_NAME, "role_colours": []}
     if adv.is_test():
-        return Grant(f"You'd wear the Holly and Ivy role colour for {days} days. Test mode, so no role was given.",
-                     data={"days": days})
+        return Grant(f"You'd wear the {look['role_name']} role colour for {days} days. Test mode, so no role was given.",
+                     data={"days": days, **look})
     if already:
         r = adv.reward_of(adv.load_state(), user_id, day)
         if r.get("fallback"):
             return Grant(f"This one gave you {int(r['fallback']):,} UKPence.")
-        return Grant("This one gave you the Holly and Ivy role colour.", data={"until": r.get("until")})
-    guild = _guild(client)
-    role = guild.get_role(_role_id()) if guild else None
+        name = r.get("role_name") or HOLLY_NAME
+        return Grant(f"This one gave you the {name} role colour.",
+                     data={"until": r.get("until"), "role_name": name, "role_colours": r.get("role_colours") or []})
     member = guild.get_member(int(user_id)) if guild else None
     if role is None or member is None:
-        log.warning("advent: Holly and Ivy role %s or member %s not found", _role_id(), user_id)
+        log.warning("advent: festive role %s or member %s not found", _role_id(day), user_id)
         return Grant("", ok=False)
-    until = adv.holly_expiry(dt.datetime.now(dt.timezone.utc), adv.year())
+    until = adv.holly_expiry(dt.datetime.now(dt.timezone.utc), adv.year(), day)
     try:
         await member.add_roles(role, reason=f"Advent calendar: window {day}")
     except discord.HTTPException:
-        log.exception("advent: could not add Holly and Ivy to %s", user_id)
+        log.exception("advent: could not add %s to %s", look["role_name"], user_id)
         return Grant("", ok=False)
     ts = int(until.timestamp())
     async with adv._open_lock:
         state = adv.load_state()
         adv.add_expiry(state, "role", ts, user_id=int(user_id), role_id=role.id, guild_id=guild.id)
-        adv.set_reward(state, user_id, day, until=ts)
+        adv.set_reward(state, user_id, day, until=ts, role_id=role.id, **look)
         adv.save_state(state)
-    log.info("advent: Holly and Ivy on %s until %s", user_id, ts)
-    return Grant(f"You're wearing the Holly and Ivy role colour for {days} days.", data={"until": ts})
+    log.info("advent: %s on %s until %s", look["role_name"], user_id, ts)
+    return Grant(f"You're wearing the {look['role_name']} role colour for {days} days.", data={"until": ts, **look})
 
 
 # ---------------------------------------------------------------------------
@@ -222,6 +257,112 @@ async def _pass_not_sent(user_id: int, day: int, already: bool, text: str) -> Gr
 
 
 # ---------------------------------------------------------------------------
+# A face on the server banner
+# ---------------------------------------------------------------------------
+
+BANNER_TEXT = {
+    "soon": "Your profile picture is going on the server banner for the rest of today. It updates every few minutes.",
+    "on": "Your profile picture is on the server banner for the rest of today.",
+    "over": "Your profile picture was on the server banner for the day.",
+}
+
+
+async def _banner(client, user_id: int, day: int, already: bool) -> Grant:
+    from lib.features import advent_banner as ab
+    until = ab.day_end(day)
+    if adv.is_test():
+        return Grant("Live, your profile picture would go on the server banner for the rest of the day. "
+                     "Test mode, so the banner wasn't touched.", data={"banner": "test", "until": until})
+    r = adv.reward_of(adv.load_state(), user_id, day)
+    if r.get("fallback"):
+        return Grant(f"This one gave you {int(r['fallback']):,} UKPence.")
+    if not already:
+        guild = _guild(client)
+        if not ab.enabled() or guild is None or "BANNER" not in set(getattr(guild, "features", []) or []):
+            log.warning("advent: banner door can't be done (enabled=%s, guild=%s)", ab.enabled(), guild is not None)
+            return Grant("", ok=False)
+        async with adv._open_lock:
+            state = adv.load_state()
+            adv.set_reward(state, user_id, day, at=time.time())
+            adv.save_state(state)
+        ab.kick(client)
+    status = ab.status_for(user_id, day)
+    return Grant(BANNER_TEXT[status], data={"banner": status, "until": until})
+
+
+# ---------------------------------------------------------------------------
+# Shutcoins or UKPence, the opener's pick
+# ---------------------------------------------------------------------------
+
+CHOICES = ("shutcoins", "ukp")
+
+
+def _shutcoin_range() -> tuple:
+    low, high = getattr(config, "ADVENT_CHOICE_SHUTCOINS", (1, 5))
+    return int(low), int(high)
+
+
+def _choice_text(r: dict) -> str:
+    if r.get("picked") == "shutcoins":
+        n = int(r.get("shutcoins") or 0)
+        return f"You picked Shutcoins and got {n:,} of them."
+    if r.get("picked") == "ukp":
+        return f"You picked UKPence and got {int(r.get('amount') or 0):,}."
+    return ""
+
+
+def _choice(user_id: int, day: int) -> Grant:
+    r = adv.reward_of(adv.load_state(), user_id, day)
+    if r.get("picked"):
+        return Grant(_choice_text(r), data={"picked": r["picked"], "shutcoins": r.get("shutcoins"),
+                                            "amount": r.get("amount")})
+    low, high = _shutcoin_range()
+    return Grant(f"Your pick: {low} to {high} Shutcoins, or 50 to 100 UKPence.", data={"picked": None})
+
+
+class ChoiceError(Exception):
+    pass
+
+
+async def choose(client, user_id: int, day: int, pick: str, rng=None) -> dict:
+    """The opener of a choice door picks Shutcoins or UKPence. Rolls and pays once (live). Raises ChoiceError
+    with a message to show; a failed payment leaves the pick open so they can try again."""
+    import random
+    if pick not in CHOICES:
+        raise ChoiceError("Pick Shutcoins or UKPence.")
+    rng = rng or random.SystemRandom()
+    async with adv._open_lock:
+        state = adv.load_state()
+        r = adv.reward_of(state, user_id, day)
+        if day not in adv.opened(state, user_id) or r.get("kind") != "choice":
+            raise ChoiceError("That window hasn't got a choice in it.")
+        if r.get("picked"):
+            raise ChoiceError("You've already picked.")
+        if pick == "shutcoins":
+            low, high = _shutcoin_range()
+            n = rng.randint(low, high)
+            if not adv.is_test():
+                from lib.economy.economy_manager import add_shutcoins
+                try:
+                    add_shutcoins(int(user_id), n, reason=f"Advent calendar: window {day}")
+                except Exception:
+                    log.exception("advent: shutcoin payout failed for %s", user_id)
+                    raise ChoiceError("The Shutcoins didn't go through just now. Try again in a bit.")
+            adv.set_reward(state, user_id, day, picked="shutcoins", shutcoins=n)
+        else:
+            n = adv.draw_prize(rng)
+            if not adv.is_test() and not adv._pay(user_id, n, day):
+                raise ChoiceError("The bank couldn't cover that just now. Try again in a bit.")
+            state.setdefault("opens", {}).setdefault(str(user_id), {})[str(day)] = n
+            adv.set_reward(state, user_id, day, picked="ukp", amount=n)
+        adv.save_state(state)
+        r = adv.reward_of(state, user_id, day)
+    log.info("advent[%s]: %s picked %s on window %s: %s", adv.mode(), user_id, pick, day, n)
+    text = _choice_text(r) + (" Test mode, so nothing was paid." if adv.is_test() else "")
+    return {"picked": pick, "amount": n, "text": text, "test": adv.is_test()}
+
+
+# ---------------------------------------------------------------------------
 # Gift a door
 # ---------------------------------------------------------------------------
 
@@ -322,8 +463,8 @@ async def _expire(client, e: dict) -> bool:
             except discord.NotFound:
                 return True
         if role in member.roles:
-            await member.remove_roles(role, reason="Advent calendar: Holly and Ivy is over")
-            log.info("advent: Holly and Ivy off %s", e["user_id"])
+            await member.remove_roles(role, reason="Advent calendar: the role colour's time is up")
+            log.info("advent: festive role %s off %s", role.id, e["user_id"])
         return True
     return True
 
