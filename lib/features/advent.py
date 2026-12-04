@@ -3,8 +3,8 @@
 A member opens today's window once, in the UK Place Activities app (/advent, lib/activities/
 advent_web.py, a 3D calendar), and gets what's behind it: a random 50 to 100 UKPence prize, small
 amounts far likelier than big ones, or the day's reward from config.ADVENT_DOOR_REWARDS (the Holly
-and Ivy role colour for a couple of days, or a gift to give another member; lib/features/
-advent_rewards.py). Everything is decided here, on the server; the page only draws it. A window can
+and Ivy role colour for a couple of days, a gift to give another member, a Vic pass, a face on the server
+banner for the day, or a choice of Shutcoins or UKPence; lib/features/advent_rewards.py). Everything is decided here, on the server; the page only draws it. A window can
 only be opened on its own day: earlier days stay shut and later ones stay locked. Opening every
 window from config.ADVENT_FIRST_DAY to the 25th earns the Christmas badge (or, with
 ADVENT_BADGE_RULE = "christmas", just opening the 25th does). Only ADVENT_ALLOWED_USERS get in
@@ -179,7 +179,7 @@ def expected_prize() -> float:
 
 
 # What can be behind a door (config.ADVENT_DOOR_REWARDS maps day -> kind; lib/features/advent_rewards.py).
-DOOR_KINDS = ("ukp", "holly_ivy", "gift", "vic_pass")
+DOOR_KINDS = ("ukp", "holly_ivy", "gift", "vic_pass", "banner", "choice")
 PAYS_OPENER = {"ukp"}                    # the rolled prize goes to whoever opened it
 ROLLS_UKP = PAYS_OPENER | {"gift"}       # a gift rolls a prize too, but it goes to someone else
 
@@ -682,6 +682,32 @@ async def open_window(interaction: discord.Interaction, day: int) -> None:
     if r["kind"] == "gift" and not r["data"].get("to"):
         await interaction.followup.send("🎁 Who's getting it?", view=GiftView(interaction.user.id, day),
                                         ephemeral=True)
+    if r["kind"] == "choice" and not r["data"].get("picked"):
+        await interaction.followup.send("Which one?", view=ChoiceView(interaction.user.id, day), ephemeral=True)
+
+
+class ChoiceView(discord.ui.View):
+    """The grid's Shutcoins-or-UKPence picker. The activity has its own."""
+
+    def __init__(self, user_id: int, day: int):
+        super().__init__(timeout=600)
+        self.user_id, self.day = user_id, day
+        for pick, label in (("shutcoins", "1 to 5 Shutcoins"), ("ukp", "50 to 100 UKPence")):
+            b = discord.ui.Button(label=label, style=discord.ButtonStyle.primary)
+            b.callback = self._make(pick)
+            self.add_item(b)
+
+    def _make(self, pick: str):
+        async def cb(interaction: discord.Interaction):
+            from lib.features import advent_rewards
+            try:
+                c = await advent_rewards.choose(interaction.client, self.user_id, self.day, pick)
+            except advent_rewards.ChoiceError as e:
+                await interaction.response.send_message(str(e), ephemeral=True)
+                return
+            await interaction.response.edit_message(content=c["text"], view=None)
+            self.stop()
+        return cb
 
 
 class GiftView(discord.ui.View):
@@ -814,7 +840,9 @@ async def ensure_calendar(client) -> None:
 
 
 async def midnight_tick(client) -> None:
-    """Just after midnight UK: redraw the grid so today's window is the green one."""
+    """Just after midnight UK: put the usual server banner back if a banner door's day just ended (or put the
+    new day's faces up), and redraw the grid so today's window is the green one."""
+    await banner_tick(client)
     if enabled():
         try:
             await refresh(client)
@@ -835,13 +863,23 @@ BUTTONS = (WindowButton, PanelButton)
 
 
 async def expiry_tick(client) -> None:
-    """Every few minutes (and on boot): take the Holly and Ivy role off whoever's time is up. Runs even with
-    the calendar switched off, so nobody keeps a role the calendar gave them."""
+    """Every few minutes (and on boot): take the Holly and Ivy role off whoever's time is up, and keep a banner
+    door's server banner up to date (or put the usual one back). Runs even with the calendar switched off, so
+    nobody keeps a role the calendar gave them and the banner always goes back."""
     try:
         from lib.features.advent_rewards import sweep_expiries
         await sweep_expiries(client)
     except Exception:
         log.exception("advent: expiry sweep failed")
+    await banner_tick(client)
+
+
+async def banner_tick(client) -> None:
+    try:
+        from lib.features import advent_banner
+        await advent_banner.tick(client)
+    except Exception:
+        log.exception("advent: banner tick failed")
 
 
 # ---------------------------------------------------------------------------
@@ -871,6 +909,14 @@ def view_for(user_id: int, now: Optional[dt.datetime] = None) -> dict:
                 w["pass"] = pass_state(r["pass_id"])
             elif r.get("kind") == "vic_pass" and r.get("pending") and not r.get("fallback"):
                 w["pass"] = "pending"        # not sent yet (DMs shut): opening the door again retries
+            if r.get("kind") == "banner" and not r.get("fallback"):
+                from lib.features import advent_banner
+                w["banner"] = advent_banner.status_for(user_id, day) if not is_test() else "test"
+                w["until"] = advent_banner.day_end(day)
+            if r.get("kind") == "choice":
+                w["picked"] = r.get("picked")              # None until they choose: shutcoins or ukp
+                if r.get("picked") == "shutcoins":
+                    w["shutcoins"] = int(r.get("shutcoins") or 0)
         elif 1 <= today <= LAST_DAY:
             w["status"] = "today" if day == today else ("future" if day > today else "missed")
         else:
