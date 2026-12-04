@@ -33,6 +33,7 @@ def adv(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "ADVENT_ALLOWED_USERS", [])
     monkeypatch.setattr(config, "ADVENT_POST_GRID", False)
     monkeypatch.setattr(config, "ADVENT_GIFT_ANNOUNCE_CHANNEL", 0)
+    monkeypatch.setattr(config, "ADVENT_FESTIVE_ROLES", {})       # every holly_ivy door uses ADVENT_HOLLY_IVY_ROLE
     return advent
 
 
@@ -284,12 +285,15 @@ def test_reward_table_in_config_is_valid():
     assert table[1] == "ukp" and table[2] == "holly_ivy" and table[3] == "ukp" and table[4] == "gift"
     assert table[6] == "vic_pass" and table[10] == "holly_ivy"
     assert table[5] == "banner" and advent.door_kind(7) == "ukp" and table[8] == "choice"
+    assert config.ADVENT_FESTIVE_ROLES == {2: 1577398677842960444, 10: 1578365168763801620, 20: 1578365169732558889}
+    assert config.ADVENT_FESTIVE_ROLES[2] == config.ADVENT_HOLLY_IVY_ROLE      # door 2's role is unchanged
     assert config.ADVENT_VIC_PASS_CHANNEL == config.CHANNELS.GENERAL == 959493057076666380
     assert all(1 <= d <= 25 for d in table) and all(k in advent.DOOR_KINDS for k in table.values())
-    # Holly and Ivy has to be off before the holiday colours on 18 Dec
+    # a festive role given before the holiday colours (18 Dec) has to be off before they start
     for d, k in table.items():
-        if k == "holly_ivy":
+        if k == "holly_ivy" and d < 18:
             assert d + config.ADVENT_HOLLY_IVY_DAYS < 18
+    assert table[10] == "holly_ivy" and table[20] == "holly_ivy" and set(config.ADVENT_FESTIVE_ROLES) == {2, 10, 20}
 
 
 def test_door_kind_defaults_to_ukp(adv, monkeypatch):
@@ -316,6 +320,10 @@ def test_holly_expiry_two_days_and_before_the_18th(adv):
     late = UK.localize(dt.datetime(2026, 12, 17, 9, 0))
     end = adv.holly_expiry(late, 2026)
     assert end < UK.localize(dt.datetime(2026, 12, 18)) and end > late
+    # door 20 (Tinsel) is after the holiday colours start, so it just gets its two days
+    tinsel = UK.localize(dt.datetime(2026, 12, 20, 9, 0))
+    assert adv.holly_expiry(tinsel, 2026, 20) == tinsel + dt.timedelta(days=2)
+    assert adv.holly_expiry(late, 2026, 10) == end
 
 
 def test_due_expiries(adv):
@@ -1212,3 +1220,60 @@ def test_stats_counts_choices(adv, monkeypatch):
     s = st.day_stats(state, 8)
     assert s["picked_shutcoins"] == 1 and s["shutcoins"] == 4 and s["picked_ukp"] == 1 and s["paid"] == 80
     assert s["unpicked"] == 1 and "haven't picked yet" in st.stats_text(s, {})
+
+
+# --- a festive colour role per door (door 2 Holly and Ivy, door 10 its own) ----------------------
+
+def test_festive_role_is_per_door_with_its_name_and_colours(adv, monkeypatch):
+    import config
+    from lib.features import advent_rewards
+    paid = []
+    monkeypatch.setattr(adv, "_pay", lambda *a: paid.append(a) or True)
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {2: "holly_ivy", 10: "holly_ivy"})
+    monkeypatch.setattr(config, "ADVENT_HOLLY_IVY_ROLE", 555)
+    monkeypatch.setattr(config, "ADVENT_FESTIVE_ROLES", {2: 555, 10: 777})
+    monkeypatch.setattr(config, "ADVENT_MODE", "live")
+    guild = _Guild(555)
+    guild.role = SimpleNamespace(id=555, name="Holly and Ivy", colour=SimpleNamespace(value=0x2F8A3C),
+                                 secondary_colour=SimpleNamespace(value=0xC8102E), tertiary_colour=None)
+    frost = SimpleNamespace(id=777, name="Frost", colour=SimpleNamespace(value=0xCFD8E6), secondary_colour=None,
+                            tertiary_colour=None)
+    guild.get_role = lambda rid: {555: guild.role, 777: frost}.get(rid)
+    guild.members[42] = _Member(42)
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 10)
+    r = _run(adv.open_door(_client(guild), 42, 10))
+    assert guild.members[42].roles == [frost] and "Frost" in r["text"] and paid == []
+    assert r["data"]["role_name"] == "Frost" and r["data"]["role_colours"] == ["#cfd8e6"]
+    assert adv.load_state("live")["expiries"][0]["role_id"] == 777
+    w = adv.view_for(42)["windows"][9]
+    assert w["roleName"] == "Frost" and w["roleColours"] == ["#cfd8e6"]
+    again = _run(adv.open_door(_client(guild), 42, 10))
+    assert again["text"] == "This one gave you the Frost role colour."
+    # a door listed with no role id yet gives no role: it pays UKPence instead, and nothing crashes
+    monkeypatch.setattr(config, "ADVENT_FESTIVE_ROLES", {2: 555, 10: None, 20: None})
+    assert advent_rewards._role_id(20) == 0 and advent_rewards._role_id(2) == 555 and advent_rewards._role_id(9) == 555
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {20: "holly_ivy"})
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 20)
+    r = _run(adv.open_door(_client(guild), 42, 20))
+    assert r["outcome"] == "opened" and len(paid) == 1 and "instead" in r["text"]
+    assert adv.view_for(42)["windows"][19]["fallback"] == paid[0][1] and "roleName" not in adv.view_for(42)["windows"][19]
+    assert advent_rewards.role_look(guild.role)["role_colours"] == ["#2f8a3c", "#c8102e"]
+
+
+def test_door_2_records_from_before_keep_working(adv, monkeypatch):
+    """A door 2 opened before per-door roles: no role name stored, the expiry as it was."""
+    from lib.features import advent_rewards
+    import config
+    monkeypatch.setattr(config, "ADVENT_MODE", "live")
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {2: "holly_ivy"})
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 4)
+    adv.save_state({"opens": {"42": {"2": 0}}, "rewards": {"42": {"2": {"kind": "holly_ivy", "until": 100}}},
+                    "expiries": [{"kind": "role", "at": 100.0, "user_id": 42, "role_id": 555, "guild_id": 1}]})
+    guild = _Guild(555)
+    guild.members[42] = _Member(42)
+    guild.members[42].roles.append(guild.role)
+    w = adv.view_for(42)["windows"][1]
+    assert w["roleName"] == "Holly and Ivy" and w["roleColours"] == [] and w["until"] == 100
+    r = _run(adv.open_door(_client(guild), 42, 2))
+    assert r["outcome"] == "already" and r["text"] == "This one gave you the Holly and Ivy role colour."
+    assert _run(advent_rewards.sweep_expiries(_client(guild), now=200)) == 1 and guild.members[42].roles == []

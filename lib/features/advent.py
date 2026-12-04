@@ -204,13 +204,16 @@ def set_reward(state: dict, user_id: int, day: int, **fields) -> dict:
     return r
 
 
-def holly_expiry(now: dt.datetime, cal_year: int) -> dt.datetime:
-    """When the Holly and Ivy role comes off: ADVENT_HOLLY_IVY_DAYS after opening, but always before
-    the holiday colours start (ADVENT_HOLLY_IVY_END, 18 Dec)."""
+def holly_expiry(now: dt.datetime, cal_year: int, door: Optional[int] = None) -> dt.datetime:
+    """When a festive colour role comes off: ADVENT_HOLLY_IVY_DAYS after opening. A door before the holiday
+    colours start (ADVENT_HOLLY_IVY_END, 18 Dec) always comes off before them; a door on or after that day
+    (door 20's Tinsel) just gets its days."""
     days = int(getattr(config, "ADVENT_HOLLY_IVY_DAYS", 2))
     month, day = getattr(config, "ADVENT_HOLLY_IVY_END", (12, 18))
-    hard_end = UK.localize(dt.datetime(cal_year, month, day)) - dt.timedelta(minutes=1)
     now = now if now.tzinfo else UK.localize(now)
+    if door is not None and int(door) >= day:
+        return now + dt.timedelta(days=days)
+    hard_end = UK.localize(dt.datetime(cal_year, month, day)) - dt.timedelta(minutes=1)
     return min(now + dt.timedelta(days=days), hard_end)
 
 
@@ -904,6 +907,9 @@ def view_for(user_id: int, now: Optional[dt.datetime] = None) -> dict:
                 w["giftToName"] = r.get("to_name")
             if r.get("until"):
                 w["until"] = int(r["until"])
+            if r.get("kind") == "holly_ivy" and not r.get("fallback"):
+                w["roleName"] = r.get("role_name") or "Holly and Ivy"   # door 2's early records carry no name
+                w["roleColours"] = list(r.get("role_colours") or [])
             if r.get("kind") == "vic_pass" and r.get("pass_id"):
                 from lib.features.advent_rewards import pass_state
                 w["pass"] = pass_state(r["pass_id"])
