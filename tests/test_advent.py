@@ -1,5 +1,6 @@
 """Advent calendar: the prize distribution, the one-window-a-day rules, the badge rule,
-test mode paying nothing, the grid's 25 buttons, the door rewards (Holly and Ivy, gifts, Vic passes),
+test mode paying nothing, the grid's 25 buttons, the door rewards (Holly and Ivy, gifts, Vic passes, the server
+banner, Shutcoins or UKPence),
 who's let in, and the activity's API."""
 
 import asyncio
@@ -32,6 +33,7 @@ def adv(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "ADVENT_ALLOWED_USERS", [])
     monkeypatch.setattr(config, "ADVENT_POST_GRID", False)
     monkeypatch.setattr(config, "ADVENT_GIFT_ANNOUNCE_CHANNEL", 0)
+    monkeypatch.setattr(config, "ADVENT_FESTIVE_ROLES", {})       # every holly_ivy door uses ADVENT_HOLLY_IVY_ROLE
     return advent
 
 
@@ -282,12 +284,16 @@ def test_reward_table_in_config_is_valid():
     table = config.ADVENT_DOOR_REWARDS
     assert table[1] == "ukp" and table[2] == "holly_ivy" and table[3] == "ukp" and table[4] == "gift"
     assert table[6] == "vic_pass" and table[10] == "holly_ivy"
+    assert table[5] == "banner" and advent.door_kind(7) == "ukp" and table[8] == "choice"
+    assert config.ADVENT_FESTIVE_ROLES == {2: 1577398677842960444, 10: 1578365168763801620, 20: 1578365169732558889}
+    assert config.ADVENT_FESTIVE_ROLES[2] == config.ADVENT_HOLLY_IVY_ROLE      # door 2's role is unchanged
     assert config.ADVENT_VIC_PASS_CHANNEL == config.CHANNELS.GENERAL == 959493057076666380
     assert all(1 <= d <= 25 for d in table) and all(k in advent.DOOR_KINDS for k in table.values())
-    # Holly and Ivy has to be off before the holiday colours on 18 Dec
+    # a festive role given before the holiday colours (18 Dec) has to be off before they start
     for d, k in table.items():
-        if k == "holly_ivy":
+        if k == "holly_ivy" and d < 18:
             assert d + config.ADVENT_HOLLY_IVY_DAYS < 18
+    assert table[10] == "holly_ivy" and table[20] == "holly_ivy" and set(config.ADVENT_FESTIVE_ROLES) == {2, 10, 20}
 
 
 def test_door_kind_defaults_to_ukp(adv, monkeypatch):
@@ -314,6 +320,10 @@ def test_holly_expiry_two_days_and_before_the_18th(adv):
     late = UK.localize(dt.datetime(2026, 12, 17, 9, 0))
     end = adv.holly_expiry(late, 2026)
     assert end < UK.localize(dt.datetime(2026, 12, 18)) and end > late
+    # door 20 (Tinsel) is after the holiday colours start, so it just gets its two days
+    tinsel = UK.localize(dt.datetime(2026, 12, 20, 9, 0))
+    assert adv.holly_expiry(tinsel, 2026, 20) == tinsel + dt.timedelta(days=2)
+    assert adv.holly_expiry(late, 2026, 10) == end
 
 
 def test_due_expiries(adv):
@@ -895,3 +905,478 @@ def test_stats_job_is_scheduled_for_advent_nights():
         src = f.read()
     assert 'CronTrigger(month=12, day="1-25", hour=23, minute=55, timezone="Europe/London")' in src
     assert 'id="advent_stats"' in src
+
+
+# --- a face on the server banner (door 5) ------------------------------------
+
+def _png(size, colour):
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", size, colour).save(buf, "PNG")
+    return buf.getvalue()
+
+
+_ORIG_PNG = _png((1080, 607), (12, 34, 56))        # the server's banner as the CDN hands it over
+
+
+class _Banner:
+    def __init__(self, key):
+        self.key = key
+
+    def with_size(self, n):
+        return self
+
+    async def read(self):
+        return b"orig-4096"
+
+
+class _BannerGuild(_Guild):
+    """A guild with a banner: edit() uploads, and Discord gives the upload a new hash."""
+
+    def __init__(self, key="f3c8e1bd66496e61f9287e3e4ac4b4f0"):
+        super().__init__(555)
+        self.id = 959493056242008184
+        self.features = ["BANNER", "ANIMATED_BANNER"]
+        self.banner = _Banner(key)
+        self.uploads = []
+
+    async def edit(self, banner=None, reason=None):
+        self.uploads.append(banner)
+        self.banner = _Banner(f"ours{len(self.uploads)}") if banner is not None else None
+        return self
+
+
+def _banner_setup(adv, monkeypatch, live=True, day=5):
+    import config
+    from PIL import Image
+    from lib.features import advent_banner as ab
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {5: "banner"})
+    monkeypatch.setattr(config, "ADVENT_MODE", "live" if live else "test")
+    monkeypatch.setattr(config, "ADVENT_BANNER_ENABLED", True)
+    monkeypatch.setattr(config, "ADVENT_BANNER_EVERY_MINS", 5)
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: day)
+    monkeypatch.setattr(ab, "kick", lambda client: None)
+    guild = _BannerGuild()
+    for uid in (42, 43, 44):
+        guild.members[uid] = _Member(uid)
+    cdn = []
+
+    async def get_from_cdn(url):
+        cdn.append(url)
+        return _ORIG_PNG
+
+    async def fetch_guild(gid):
+        return guild
+
+    async def avatars(client, g, ids):
+        return [Image.new("RGB", (16, 16), (200, 30, 30)) for _ in ids]
+
+    monkeypatch.setattr(ab, "_avatars", avatars)
+    client = SimpleNamespace(get_guild=lambda gid: guild, get_channel=lambda c: None, fetch_guild=fetch_guild,
+                             http=SimpleNamespace(get_from_cdn=get_from_cdn), user=SimpleNamespace(id=1))
+    client.cdn = cdn
+    return ab, guild, client
+
+
+def _at(ab, day, hour, minute=0):
+    return UK.localize(dt.datetime(2026, 12, day, hour, minute)).timestamp()
+
+
+def test_banner_layout_keeps_to_the_zones_and_shrinks_as_it_fills(adv):
+    from lib.features import advent_banner as ab
+    zones = ab.zones_for("f3c8e1bd66496e61f9287e3e4ac4b4f0")
+    last = None
+    for n in (1, 3, 16, 40, 70, 500):
+        d, centres = ab.layout(n, 1080, 607, zones)
+        if n == 500:                                # more than fit: every slot at the smallest size
+            assert d == int(1080 * ab.SIZES[-1]) and 60 <= len(centres) < 500
+            n = len(centres)
+        assert len(centres) == n and len(set(centres)) == n, n
+        assert last is None or d <= last
+        last = d
+        for cx, cy in centres:                      # every face sits wholly inside one of the zones
+            assert any(l * 1080 <= cx - d / 2 and cx + d / 2 <= r * 1080 and t * 607 <= cy - d / 2
+                       and cy + d / 2 <= b * 607 for l, t, r, b in zones)
+        for i, a in enumerate(centres):             # and no two overlap
+            for b2 in centres[i + 1:]:
+                assert (a[0] - b2[0]) ** 2 + (a[1] - b2[1]) ** 2 >= d * d
+    assert ab.zones_for("someone_elses") == ab.DEFAULT_ZONES
+
+
+def test_banner_draws_on_the_original_and_leaves_it_alone(adv, tmp_path):
+    from PIL import Image
+    from lib.features import advent_banner as ab
+    orig = Image.new("RGB", (1080, 607), (10, 120, 200))
+    orig.save(tmp_path / "o.png")
+    base = ab.background(str(tmp_path / "o.png"))
+    img = ab.render([Image.new("RGB", (8, 8), (250, 0, 0))] * 3, base, "f3c8e1bd66496e61f9287e3e4ac4b4f0")
+    assert img.size == (1080, 607) and base.getpixel((5, 600)) == (10, 120, 200)
+    assert img.getpixel((5, 600)) == (10, 120, 200)              # away from the faces it's the original
+    d, centres = ab.layout(3, 1080, 607, ab.zones_for("f3c8e1bd66496e61f9287e3e4ac4b4f0"))
+    assert img.getpixel(centres[0])[0] > 200                      # a face in the best spot
+    assert ab.encode(img)[:4] == b"\x89PNG"
+    assert ab.background(None).size == (1920, 1080)               # no banner before: plain navy, 16:9
+
+
+def test_banner_day_ends_at_uk_midnight(adv):
+    from lib.features import advent_banner as ab
+    assert ab.day_end(5) == int(UK.localize(dt.datetime(2026, 12, 6)).timestamp())
+
+
+def test_banner_test_mode_never_touches_the_banner(adv, monkeypatch):
+    ab, guild, client = _banner_setup(adv, monkeypatch, live=False)
+    r = _run(adv.open_door(client, 42, 5))
+    assert r["outcome"] == "opened" and r["kind"] == "banner" and r["amount"] == 0
+    assert "Test mode" in r["text"] and r["data"]["banner"] == "test"
+    assert _run(ab.tick(client, now=_at(ab, 5, 12))) is None and guild.uploads == []
+
+
+def test_banner_open_pays_nothing_and_queues_the_face(adv, monkeypatch):
+    paid = []
+    monkeypatch.setattr(adv, "_pay", lambda *a: paid.append(a) or True)
+    ab, guild, client = _banner_setup(adv, monkeypatch)
+    r = _run(adv.open_door(client, 42, 5))
+    assert r["outcome"] == "opened" and r["kind"] == "banner" and paid == []
+    assert r["data"]["banner"] == "soon" and "server banner" in r["text"]
+    assert r["data"]["until"] == ab.day_end(5)
+    assert adv.reward_of(adv.load_state("live"), 42, 5)["at"] > 0
+    w = adv.view_for(42)["windows"][4]
+    assert w["kind"] == "banner" and w["banner"] == "soon" and w["until"] == ab.day_end(5)
+
+
+def test_banner_off_falls_back_to_ukp(adv, monkeypatch):
+    import config
+    paid = []
+    monkeypatch.setattr(adv, "_pay", lambda uid, amount, day: paid.append(amount) or True)
+    ab, guild, client = _banner_setup(adv, monkeypatch)
+    monkeypatch.setattr(config, "ADVENT_BANNER_ENABLED", False)
+    r = _run(adv.open_door(client, 42, 5))
+    assert len(paid) == 1 and "instead" in r["text"] and r["data"]["fallback"] == paid[0]
+    assert ab.faces(adv.load_state("live"), 5) == []
+
+
+def test_banner_saves_the_original_first_then_batches_updates(adv, monkeypatch):
+    monkeypatch.setattr(adv, "_pay", lambda *a: True)
+    ab, guild, client = _banner_setup(adv, monkeypatch)
+    noon = _at(ab, 5, 12)
+    assert _run(ab.tick(client, now=noon)) is None and guild.uploads == []       # nobody's opened it yet
+    _run(adv.open_door(client, 42, 5))
+    assert _run(ab.tick(client, now=noon)) == "set"
+    bs = ab.load()
+    orig = bs["original"]
+    assert orig["hash"] == "f3c8e1bd66496e61f9287e3e4ac4b4f0"
+    assert client.cdn == ["https://cdn.discordapp.com/banners/959493056242008184/f3c8e1bd66496e61f9287e3e4ac4b4f0.png?size=4096"]
+    with open(orig["path"], "rb") as f:
+        assert f.read() == _ORIG_PNG
+    assert len(guild.uploads) == 1 and guild.uploads[0][:4] == b"\x89PNG"
+    assert bs["shown"] == [42] and bs["set_hash"] == "ours1"
+    assert ab.status_for(42, 5, now=noon) == "on"
+    # nothing new: no upload
+    assert _run(ab.tick(client, now=noon + 600)) is None and len(guild.uploads) == 1
+    # a new face, but too soon after the last upload: waits for the next tick
+    _run(adv.open_door(client, 43, 5))
+    assert _run(ab.tick(client, now=noon + 60)) is None and len(guild.uploads) == 1
+    assert ab.status_for(43, 5, now=noon + 60) == "soon"
+    assert _run(ab.tick(client, now=noon + 300)) == "set" and len(guild.uploads) == 2
+    assert ab.load()["shown"] == [42, 43] and ab.load()["original"] == orig      # the original is never re-saved
+
+
+def test_banner_restores_the_original_at_midnight_even_after_a_restart(adv, monkeypatch):
+    import importlib
+    monkeypatch.setattr(adv, "_pay", lambda *a: True)
+    ab, guild, client = _banner_setup(adv, monkeypatch)
+    _run(adv.open_door(client, 42, 5))
+    _run(ab.tick(client, now=_at(ab, 5, 23, 50)))
+    assert _run(ab.tick(client, now=_at(ab, 5, 23, 59))) is None and len(guild.uploads) == 1   # still day 5
+    # a restart: a fresh module reads its state from disk
+    ab2 = importlib.reload(ab)
+    assert _run(ab2.tick(client, now=_at(ab, 6, 0, 0) + 20)) == "restored"
+    assert guild.uploads[-1] == _ORIG_PNG and len(guild.uploads) == 2
+    bs = ab2.load()
+    assert bs["restored"] and ab2.status_for(42, 5, now=_at(ab, 6, 9)) == "over"
+    assert _run(ab2.tick(client, now=_at(ab, 6, 0, 10))) is None and len(guild.uploads) == 2     # once
+
+
+def test_banner_switched_off_mid_day_goes_straight_back(adv, monkeypatch):
+    import config
+    monkeypatch.setattr(adv, "_pay", lambda *a: True)
+    ab, guild, client = _banner_setup(adv, monkeypatch)
+    _run(adv.open_door(client, 42, 5))
+    _run(ab.tick(client, now=_at(ab, 5, 12)))
+    monkeypatch.setattr(config, "ADVENT_BANNER_ENABLED", False)
+    assert _run(ab.tick(client, now=_at(ab, 5, 12, 5))) == "restored"
+    assert guild.uploads[-1] == _ORIG_PNG
+
+
+def test_banner_changed_by_hand_is_left_alone(adv, monkeypatch):
+    monkeypatch.setattr(adv, "_pay", lambda *a: True)
+    ab, guild, client = _banner_setup(adv, monkeypatch)
+    _run(adv.open_door(client, 42, 5))
+    _run(ab.tick(client, now=_at(ab, 5, 12)))
+    guild.banner = _Banner("someone_elses")
+    _run(adv.open_door(client, 43, 5))
+    assert _run(ab.tick(client, now=_at(ab, 5, 13))) is None and len(guild.uploads) == 1
+    assert _run(ab.tick(client, now=_at(ab, 6, 0, 1))) is None and len(guild.uploads) == 1
+    assert guild.banner.key == "someone_elses"
+
+
+def test_banner_upload_lost_mid_flight_still_restores(adv, monkeypatch):
+    monkeypatch.setattr(adv, "_pay", lambda *a: True)
+    ab, guild, client = _banner_setup(adv, monkeypatch)
+    _run(adv.open_door(client, 42, 5))
+    real_edit = guild.edit
+
+    async def edit_then_fail(banner=None, reason=None):
+        await real_edit(banner=banner, reason=reason)
+        raise RuntimeError("connection reset")
+
+    guild.edit = edit_then_fail
+    assert _run(ab.tick(client, now=_at(ab, 5, 12))) is None
+    guild.edit = real_edit
+    assert _run(ab.tick(client, now=_at(ab, 6, 0, 1))) == "restored"
+    assert guild.uploads[-1] == _ORIG_PNG
+
+
+def test_stats_counts_banner_faces(adv, monkeypatch):
+    import config
+    st = _stats_mod(adv, monkeypatch)
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {5: "banner"})
+    state = {"opens": {"1": {"5": 0}, "2": {"5": 0}, "3": {"5": 60}},
+             "rewards": {"1": {"5": {"kind": "banner"}}, "2": {"5": {"kind": "banner"}},
+                         "3": {"5": {"kind": "banner", "fallback": 60}}}}
+    s = st.day_stats(state, 5)
+    assert s["kind"] == "banner" and s["banner"] == 2 and s["fallbacks"] == 1 and s["paid"] == 60
+    assert "**2** faces on the server banner" in st.stats_text(s, {})
+
+
+# --- Shutcoins or UKPence (door 8) --------------------------------------------
+
+def _choice_setup(adv, monkeypatch, live):
+    import config
+    from lib.economy import economy_manager
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {8: "choice"})
+    monkeypatch.setattr(config, "ADVENT_MODE", "live" if live else "test")
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 8)
+    paid = {"ukp": [], "shutcoins": []}
+    monkeypatch.setattr(adv, "_pay", lambda uid, amount, day: paid["ukp"].append((uid, amount)) or True)
+    monkeypatch.setattr(economy_manager, "add_shutcoins",
+                        lambda uid, n, reason="": paid["shutcoins"].append((uid, n)))
+    guild = _Guild(555)
+    guild.members[42] = _Member(42)
+    return guild, paid
+
+
+def test_choice_opens_with_nothing_paid_until_picked(adv, monkeypatch):
+    guild, paid = _choice_setup(adv, monkeypatch, live=True)
+    r = _run(adv.open_door(_client(guild), 42, 8))
+    assert r["outcome"] == "opened" and r["kind"] == "choice" and r["amount"] == 0
+    assert r["data"]["picked"] is None and "1 to 5 Shutcoins" in r["text"]
+    assert paid == {"ukp": [], "shutcoins": []}
+    assert adv.view_for(42)["windows"][7]["picked"] is None
+
+
+def test_choice_shutcoins_live_pays_one_to_five_once(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild, paid = _choice_setup(adv, monkeypatch, live=True)
+    _run(adv.open_door(_client(guild), 42, 8))
+    c = _run(advent_rewards.choose(_client(guild), 42, 8, "shutcoins"))
+    assert c["picked"] == "shutcoins" and 1 <= c["amount"] <= 5
+    assert paid["shutcoins"] == [(42, c["amount"])] and paid["ukp"] == []
+    with pytest.raises(advent_rewards.ChoiceError):
+        _run(advent_rewards.choose(_client(guild), 42, 8, "ukp"))
+    assert paid["ukp"] == []
+    w = adv.view_for(42)["windows"][7]
+    assert w["picked"] == "shutcoins" and w["shutcoins"] == c["amount"]
+    again = _run(adv.open_door(_client(guild), 42, 8))
+    assert again["outcome"] == "already" and again["data"]["picked"] == "shutcoins"
+
+
+def test_choice_ukp_live_pays_fifty_to_hundred(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild, paid = _choice_setup(adv, monkeypatch, live=True)
+    _run(adv.open_door(_client(guild), 42, 8))
+    c = _run(advent_rewards.choose(_client(guild), 42, 8, "ukp"))
+    assert 50 <= c["amount"] <= 100 and paid["ukp"] == [(42, c["amount"])] and paid["shutcoins"] == []
+    assert adv.opened(adv.load_state("live"), 42)[8] == c["amount"]
+    assert adv.view_for(42)["windows"][7]["amount"] == c["amount"]
+
+
+def test_choice_failed_payment_leaves_the_pick_open(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild, paid = _choice_setup(adv, monkeypatch, live=True)
+    _run(adv.open_door(_client(guild), 42, 8))
+    monkeypatch.setattr(adv, "_pay", lambda *a: False)
+    with pytest.raises(advent_rewards.ChoiceError):
+        _run(advent_rewards.choose(_client(guild), 42, 8, "ukp"))
+    assert adv.reward_of(adv.load_state("live"), 42, 8).get("picked") is None
+    c = _run(advent_rewards.choose(_client(guild), 42, 8, "shutcoins"))
+    assert c["picked"] == "shutcoins"
+
+
+def test_choice_test_mode_pays_nothing(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild, paid = _choice_setup(adv, monkeypatch, live=False)
+    _run(adv.open_door(_client(guild), 42, 8))
+    c = _run(advent_rewards.choose(_client(guild), 42, 8, "shutcoins"))
+    assert c["test"] and "Test mode" in c["text"] and paid == {"ukp": [], "shutcoins": []}
+
+
+def test_choice_needs_a_choice_door(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild, paid = _choice_setup(adv, monkeypatch, live=True)
+    with pytest.raises(advent_rewards.ChoiceError):
+        _run(advent_rewards.choose(_client(guild), 42, 8, "ukp"))       # not opened
+    _run(adv.open_door(_client(guild), 42, 8))
+    with pytest.raises(advent_rewards.ChoiceError):
+        _run(advent_rewards.choose(_client(guild), 42, 8, "both"))
+
+
+def test_api_choose(adv, monkeypatch):
+    from lib.activities import advent_web
+    guild, paid = _choice_setup(adv, monkeypatch, live=False)
+    app = _api(adv, monkeypatch, guild)
+    _call(advent_web.open_window, _Req(app, 42, {"day": 8}))
+    assert _call(advent_web.choose, _Req(app, 42, {"day": 8, "pick": "gold"}))[0] == 400
+    status, body = _call(advent_web.choose, _Req(app, 42, {"day": 8, "pick": "ukp"}))
+    assert status == 200 and body["choice"]["picked"] == "ukp"
+    assert {w["day"]: w for w in body["advent"]["windows"]}[8]["picked"] == "ukp"
+    assert _call(advent_web.choose, _Req(app, 42, {"day": 8, "pick": "ukp"}))[0] == 422
+
+
+def test_stats_counts_choices(adv, monkeypatch):
+    import config
+    st = _stats_mod(adv, monkeypatch)
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {8: "choice"})
+    state = {"opens": {"1": {"8": 0}, "2": {"8": 80}, "3": {"8": 0}},
+             "rewards": {"1": {"8": {"kind": "choice", "picked": "shutcoins", "shutcoins": 4}},
+                         "2": {"8": {"kind": "choice", "picked": "ukp", "amount": 80}},
+                         "3": {"8": {"kind": "choice"}}}}
+    s = st.day_stats(state, 8)
+    assert s["picked_shutcoins"] == 1 and s["shutcoins"] == 4 and s["picked_ukp"] == 1 and s["paid"] == 80
+    assert s["unpicked"] == 1 and "haven't picked yet" in st.stats_text(s, {})
+
+
+# --- a festive colour role per door (door 2 Holly and Ivy, door 10 its own) ----------------------
+
+def test_festive_role_is_per_door_with_its_name_and_colours(adv, monkeypatch):
+    import config
+    from lib.features import advent_rewards
+    paid = []
+    monkeypatch.setattr(adv, "_pay", lambda *a: paid.append(a) or True)
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {2: "holly_ivy", 10: "holly_ivy"})
+    monkeypatch.setattr(config, "ADVENT_HOLLY_IVY_ROLE", 555)
+    monkeypatch.setattr(config, "ADVENT_FESTIVE_ROLES", {2: 555, 10: 777})
+    monkeypatch.setattr(config, "ADVENT_MODE", "live")
+    guild = _Guild(555)
+    guild.role = SimpleNamespace(id=555, name="Holly and Ivy", colour=SimpleNamespace(value=0x2F8A3C),
+                                 secondary_colour=SimpleNamespace(value=0xC8102E), tertiary_colour=None)
+    frost = SimpleNamespace(id=777, name="Frost", colour=SimpleNamespace(value=0xCFD8E6), secondary_colour=None,
+                            tertiary_colour=None)
+    guild.get_role = lambda rid: {555: guild.role, 777: frost}.get(rid)
+    guild.members[42] = _Member(42)
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 10)
+    r = _run(adv.open_door(_client(guild), 42, 10))
+    assert guild.members[42].roles == [frost] and "Frost" in r["text"] and paid == []
+    assert r["data"]["role_name"] == "Frost" and r["data"]["role_colours"] == ["#cfd8e6"]
+    assert adv.load_state("live")["expiries"][0]["role_id"] == 777
+    w = adv.view_for(42)["windows"][9]
+    assert w["roleName"] == "Frost" and w["roleColours"] == ["#cfd8e6"]
+    again = _run(adv.open_door(_client(guild), 42, 10))
+    assert again["text"] == "This one gave you the Frost role colour."
+    # a door listed with no role id yet gives no role: it pays UKPence instead, and nothing crashes
+    monkeypatch.setattr(config, "ADVENT_FESTIVE_ROLES", {2: 555, 10: None, 20: None})
+    assert advent_rewards._role_id(20) == 0 and advent_rewards._role_id(2) == 555 and advent_rewards._role_id(9) == 555
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {20: "holly_ivy"})
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 20)
+    r = _run(adv.open_door(_client(guild), 42, 20))
+    assert r["outcome"] == "opened" and len(paid) == 1 and "instead" in r["text"]
+    assert adv.view_for(42)["windows"][19]["fallback"] == paid[0][1] and "roleName" not in adv.view_for(42)["windows"][19]
+    assert advent_rewards.role_look(guild.role)["role_colours"] == ["#2f8a3c", "#c8102e"]
+
+
+def test_door_2_records_from_before_keep_working(adv, monkeypatch):
+    """A door 2 opened before per-door roles: no role name stored, the expiry as it was."""
+    from lib.features import advent_rewards
+    import config
+    monkeypatch.setattr(config, "ADVENT_MODE", "live")
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {2: "holly_ivy"})
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 4)
+    adv.save_state({"opens": {"42": {"2": 0}}, "rewards": {"42": {"2": {"kind": "holly_ivy", "until": 100}}},
+                    "expiries": [{"kind": "role", "at": 100.0, "user_id": 42, "role_id": 555, "guild_id": 1}]})
+    guild = _Guild(555)
+    guild.members[42] = _Member(42)
+    guild.members[42].roles.append(guild.role)
+    w = adv.view_for(42)["windows"][1]
+    assert w["roleName"] == "Holly and Ivy" and w["roleColours"] == [] and w["until"] == 100
+    r = _run(adv.open_door(_client(guild), 42, 2))
+    assert r["outcome"] == "already" and r["text"] == "This one gave you the Holly and Ivy role colour."
+    assert _run(advent_rewards.sweep_expiries(_client(guild), now=200)) == 1 and guild.members[42].roles == []
+
+
+def _gif(path, frames=6, size=(800, 450)):
+    from PIL import Image
+    ims = [Image.new("RGB", size, (20 * i, 40, 200 - 20 * i)) for i in range(frames)]
+    ims[0].save(path, save_all=True, append_images=ims[1:], duration=60, loop=0)
+
+
+def test_banner_animated_original_stays_animated_with_faces_on_every_frame(adv, tmp_path):
+    import shutil
+    from PIL import Image
+    from lib.features import advent_banner as ab
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg here")
+    _gif(tmp_path / "o.gif")
+    orig = {"path": str(tmp_path / "o.gif"), "hash": "a_test"}
+    raw, fmt = _run(ab.build([Image.new("RGB", (8, 8), (255, 255, 255))] * 2, orig))
+    assert fmt == "gif" and raw[:6] in (b"GIF89a", b"GIF87a") and len(raw) <= ab.max_bytes()
+    (tmp_path / "out.gif").write_bytes(raw)
+    with Image.open(tmp_path / "out.gif") as im:
+        assert im.size == (800, 450) and im.n_frames >= 4
+        d, centres = ab.layout(2, 800, 450, ab.DEFAULT_ZONES)
+        for i in (0, im.n_frames - 1):                     # the same face in the same place on each frame
+            im.seek(i)
+            assert min(im.convert("RGB").getpixel(centres[0])) > 200
+    with open(orig["path"], "rb") as f:
+        assert f.read(6) == b"GIF89a"                       # the original is left as it was
+
+
+def test_banner_animated_falls_back_to_a_still_when_it_cant_be_built(adv, tmp_path, monkeypatch):
+    from PIL import Image
+    from lib.features import advent_banner as ab
+    _gif(tmp_path / "o.gif")
+
+    async def no_ffmpeg(*a, **k):
+        return None
+
+    monkeypatch.setattr(ab, "encode_animated", no_ffmpeg)
+    raw, fmt = _run(ab.build([Image.new("RGB", (8, 8), (1, 2, 3))], {"path": str(tmp_path / "o.gif"), "hash": "a_x"}))
+    assert fmt == "png" and raw[:4] == b"\x89PNG"
+
+
+def test_banner_too_big_steps_down_the_ladder(adv, tmp_path, monkeypatch):
+    from PIL import Image
+    from lib.features import advent_banner as ab
+    _gif(tmp_path / "o.gif")
+    tried = []
+
+    async def fake(original, layer, out, fps, colours):
+        tried.append((fps, colours))
+        with open(out, "wb") as f:
+            f.write(b"GIF89a" + b"x" * (10 if len(tried) == 3 else 100))
+        return 16 if len(tried) == 3 else 106
+
+    monkeypatch.setattr(ab, "encode_animated", fake)
+    monkeypatch.setattr(ab, "max_bytes", lambda: 50)
+    raw, fmt = _run(ab.build([Image.new("RGB", (8, 8), (1, 2, 3))], {"path": str(tmp_path / "o.gif"), "hash": "a_x"}))
+    assert fmt == "gif" and tried == list(ab.GIF_LADDER[:3]) and len(raw) == 16
+
+
+def test_christmas_banner_faces_stay_in_what_phones_show(adv):
+    """Discord's phone app crops the banner to about 2.6:1 (y 80..370 of 450): every face stays in y 95..355."""
+    from lib.features import advent_banner as ab
+    zones = ab.zones_for("a_61313bcec6d92bfb6a8c5184985dd6f9")
+    for n in (1, 3, 16, 40, 80, 500):
+        d, centres = ab.layout(n, 800, 450, zones)
+        assert centres and d <= 56
+        assert all(95 <= cy - d / 2 and cy + d / 2 <= 355 and cx + d / 2 <= 0.92 * 800 for cx, cy in centres)
