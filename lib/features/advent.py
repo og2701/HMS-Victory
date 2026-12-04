@@ -3,7 +3,7 @@
 A member opens today's window once, in the UK Place Activities app (/advent, lib/activities/
 advent_web.py, a 3D calendar), and gets what's behind it: a random 50 to 100 UKPence prize, small
 amounts far likelier than big ones, or the day's reward from config.ADVENT_DOOR_REWARDS (the Holly
-and Ivy role colour for a couple of days, a gift to give another member, a Vic pass, a face on the server
+and Ivy role colour for a couple of days, a gift of UKPence or Shutcoins to give another member, a Vic pass, a face on the server
 banner for the day, or a choice of Shutcoins or UKPence; lib/features/advent_rewards.py). Everything is decided here, on the server; the page only draws it. A window can
 only be opened on its own day: earlier days stay shut and later ones stay locked. Opening every
 window from config.ADVENT_FIRST_DAY to the 25th earns the Christmas badge (or, with
@@ -179,9 +179,10 @@ def expected_prize() -> float:
 
 
 # What can be behind a door (config.ADVENT_DOOR_REWARDS maps day -> kind; lib/features/advent_rewards.py).
-DOOR_KINDS = ("ukp", "holly_ivy", "gift", "vic_pass", "banner", "choice")
+DOOR_KINDS = ("ukp", "holly_ivy", "gift", "vic_pass", "banner", "choice", "gift_shutcoins")
 PAYS_OPENER = {"ukp"}                    # the rolled prize goes to whoever opened it
 ROLLS_UKP = PAYS_OPENER | {"gift"}       # a gift rolls a prize too, but it goes to someone else
+GIFT_KINDS = {"gift", "gift_shutcoins"}  # the opener gives it to someone else; gift_shutcoins rolls Shutcoins on giving
 
 
 def door_kind(day: int) -> str:
@@ -232,7 +233,7 @@ def gift_error(giver_id: int, target) -> Optional[str]:
     if int(target.id) == int(giver_id):
         return "Nice try. The gift has to go to someone else."
     if getattr(target, "bot", False):
-        return "Bots don't need UKPence. Pick a person."
+        return "Bots don't need presents. Pick a person."
     if getattr(target, "guild", None) is None and not hasattr(target, "joined_at"):
         return "They need to be in the server."
     return None
@@ -553,7 +554,7 @@ def _reveal_embed(day: int, amount: int, outcome: str, info: Optional[dict], ext
         else:
             lines.append(f"**+{amount:,} UKPence** in your pocket.")
     elif is_test():
-        lines.append("-# 🧪 Test mode: no roles or UKPence change hands. This is what you'd get.")
+        lines.append("-# 🧪 Test mode: no roles, UKPence or Shutcoins change hands. This is what you'd get.")
     if reward_text:
         lines.append(reward_text)
     if not (info and info.get("png")):
@@ -682,7 +683,7 @@ async def open_window(interaction: discord.Interaction, day: int) -> None:
         asyncio.create_task(make_picture(day))
     extra = ("🏅 " if r["badge"] and "No badge" not in r["badge"] else "-# ") + r["badge"] if r["badge"] else ""
     await _send_reveal(interaction, day, r["amount"], r["outcome"], extra, r["kind"], r["text"])
-    if r["kind"] == "gift" and not r["data"].get("to"):
+    if r["kind"] in GIFT_KINDS and not r["data"].get("to"):
         await interaction.followup.send("🎁 Who's getting it?", view=GiftView(interaction.user.id, day),
                                         ephemeral=True)
     if r["kind"] == "choice" and not r["data"].get("picked"):
@@ -733,7 +734,7 @@ class GiftView(discord.ui.View):
             return
         note = " 🧪 Test mode, so nothing was paid." if g["test"] else ""
         await interaction.response.edit_message(
-            content=f"🎁 <@{target.id}> gets **{g['amount']:,} UKPence** from you.{note}", view=None)
+            content=f"🎁 <@{target.id}> gets **{advent_rewards.gift_words(g)}** from you.{note}", view=None)
         self.stop()
 
 
@@ -902,9 +903,11 @@ def view_for(user_id: int, now: Optional[dt.datetime] = None) -> dict:
             w.update(status="opened", kind=r.get("kind", "ukp"), amount=mine[day])
             if r.get("fallback"):
                 w["fallback"] = int(r["fallback"])
-            if r.get("kind") == "gift":
+            if r.get("kind") in GIFT_KINDS:
                 w["giftTo"] = str(r["to"]) if r.get("to") else None
                 w["giftToName"] = r.get("to_name")
+                if r.get("kind") == "gift_shutcoins" and r.get("to"):
+                    w["shutcoins"] = int(r.get("shutcoins") or 0)     # rolled when they gave it
             if r.get("until"):
                 w["until"] = int(r["until"])
             if r.get("kind") == "holly_ivy" and not r.get("fallback"):
