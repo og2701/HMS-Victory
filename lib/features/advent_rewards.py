@@ -15,6 +15,9 @@
              banner goes back up at midnight (lib/features/advent_banner.py: batched redraws, restore, state).
              No UKPence, unless the banner can't be done (ADVENT_BANNER_ENABLED off, no banner feature), when
              the door falls back to the usual prize.
+  gift_shutcoins
+             a gift like the one above, but the prize is ADVENT_GIFT_SHUTCOINS (1 to 5) Shutcoins, rolled when
+             the opener picks who gets it (nothing is rolled at opening). Same rules, announcement and DM.
   choice     the opener picks: ADVENT_CHOICE_SHUTCOINS (1 to 5) Shutcoins or the usual 50 to 100 UKPence,
              rolled when they pick (choose()). Paid once; until they pick it waits, any day.
 
@@ -82,6 +85,8 @@ async def grant(client, user_id: int, day: int, kind: str, amount: int, already:
         return await _holly_ivy(client, user_id, day, already)
     if kind == "gift":
         return _gift(user_id, day, amount)
+    if kind == "gift_shutcoins":
+        return _gift_shutcoins(user_id, day)
     if kind == "vic_pass":
         return await _vic_pass(client, user_id, day, already)
     if kind == "banner":
@@ -374,13 +379,45 @@ def _gift(user_id: int, day: int, amount: int) -> Grant:
                  data={"to": None, "amount": amount})
 
 
+def _gift_shutcoin_range() -> tuple:
+    low, high = getattr(config, "ADVENT_GIFT_SHUTCOINS", (1, 5))
+    return int(low), int(high)
+
+
+def shutcoin_words(n: int) -> str:
+    return f"{int(n):,} Shutcoin{'' if int(n) == 1 else 's'}"
+
+
+def gift_words(g: dict) -> str:
+    """What a sent gift was, for a message: '73 UKPence' or '3 Shutcoins'."""
+    if g.get("currency") == "shutcoins":
+        return shutcoin_words(g.get("amount") or 0)
+    return f"{int(g.get('amount') or 0):,} UKPence"
+
+
+def _gift_shutcoins(user_id: int, day: int) -> Grant:
+    r = adv.reward_of(adv.load_state(), user_id, day)
+    if r.get("to"):
+        n = int(r.get("shutcoins") or 0)
+        return Grant(f"You gave this one's {shutcoin_words(n)} away.",
+                     data={"to": str(r["to"]), "shutcoins": n, "currency": "shutcoins"})
+    low, high = _gift_shutcoin_range()
+    return Grant(f"{low} to {high} Shutcoins, but they aren't for you: pick a member and they're theirs.",
+                 data={"to": None, "currency": "shutcoins"})
+
+
 class GiftError(Exception):
     pass
 
 
-async def send_gift(client, giver_id: int, target, day: int) -> dict:
+async def send_gift(client, giver_id: int, target, day: int, rng=None) -> dict:
     """Give window `day`'s prize to `target` (a guild member). Pays once (live), records who got it and
-    announces it without pinging. Raises GiftError with a message to show."""
+    announces it without pinging. A gift door's prize is the UKPence rolled at opening; a gift_shutcoins
+    door's is 1 to 5 Shutcoins, rolled now. Raises GiftError with a message to show.
+
+    Returns {to, name, amount, currency ('ukp' or 'shutcoins'), shutcoins (for a Shutcoin gift), test}:
+    amount is the UKPence or the Shutcoins given."""
+    import random
     error = adv.gift_error(giver_id, target)
     if error:
         raise GiftError(error)
@@ -388,32 +425,51 @@ async def send_gift(client, giver_id: int, target, day: int) -> dict:
         state = adv.load_state()
         mine = adv.opened(state, giver_id)
         r = adv.reward_of(state, giver_id, day)
-        if day not in mine or r.get("kind") != "gift":
+        kind = r.get("kind")
+        if day not in mine or kind not in adv.GIFT_KINDS:
             raise GiftError("That window hasn't got a gift in it.")
         if r.get("to"):
             raise GiftError("You've already given this one away.")
-        amount = mine[day]
-        if not adv.is_test():
-            from lib.economy.economy_manager import add_bb
-            try:
-                paid = bool(add_bb(int(target.id), int(amount),
-                                   reason=f"Advent calendar gift from {giver_id}: window {day}"))
-            except Exception:
-                log.exception("advent: gift payout failed")
-                paid = False
-            if not paid:
-                raise GiftError("The bank couldn't cover that gift just now. Try again in a bit.")
-        adv.set_reward(state, giver_id, day, to=int(target.id), to_name=getattr(target, "display_name", None))
+        reason = f"Advent calendar gift from {giver_id}: window {day}"
+        extra = {}
+        if kind == "gift_shutcoins":
+            low, high = _gift_shutcoin_range()
+            amount = (rng or random.SystemRandom()).randint(low, high)
+            if not adv.is_test():
+                from lib.economy.economy_manager import add_shutcoins
+                try:
+                    add_shutcoins(int(target.id), int(amount), reason=reason)
+                except Exception:
+                    log.exception("advent: shutcoin gift payout failed")
+                    raise GiftError("The Shutcoins didn't go through just now. Try again in a bit.")
+            extra["shutcoins"] = amount
+        else:
+            amount = mine[day]
+            if not adv.is_test():
+                from lib.economy.economy_manager import add_bb
+                try:
+                    paid = bool(add_bb(int(target.id), int(amount), reason=reason))
+                except Exception:
+                    log.exception("advent: gift payout failed")
+                    paid = False
+                if not paid:
+                    raise GiftError("The bank couldn't cover that gift just now. Try again in a bit.")
+        adv.set_reward(state, giver_id, day, to=int(target.id), to_name=getattr(target, "display_name", None),
+                       **extra)
         adv.save_state(state)
-    log.info("advent[%s]: %s gave %s UKP to %s (window %s)", adv.mode(), giver_id, amount, target.id, day)
+    g = {"to": str(target.id), "name": getattr(target, "display_name", None), "amount": amount,
+         "currency": "shutcoins" if kind == "gift_shutcoins" else "ukp", "test": adv.is_test()}
+    if kind == "gift_shutcoins":
+        g["shutcoins"] = amount
+    what = gift_words(g)
+    log.info("advent[%s]: %s gave %s to %s (window %s)", adv.mode(), giver_id, what, target.id, day)
     if not adv.is_test():
-        await _announce_gift(client, giver_id, target, day, amount)
-        await _dm_gift(client, giver_id, target, day, amount)
-    return {"to": str(target.id), "name": getattr(target, "display_name", None), "amount": amount,
-            "test": adv.is_test()}
+        await _announce_gift(client, giver_id, target, day, what)
+        await _dm_gift(client, giver_id, target, day, what)
+    return g
 
 
-async def _announce_gift(client, giver_id: int, target, day: int, amount: int) -> None:
+async def _announce_gift(client, giver_id: int, target, day: int, what: str) -> None:
     cid = int(getattr(config, "ADVENT_GIFT_ANNOUNCE_CHANNEL", 0) or 0)
     if not cid or client is None:
         return
@@ -425,19 +481,19 @@ async def _announce_gift(client, giver_id: int, target, day: int, amount: int) -
     name = discord.utils.escape_markdown(getattr(giver, "display_name", "Someone"))
     try:
         await ch.send(f"🎁 **{name}** opened advent window {day} and gave it to <@{target.id}>: "
-                      f"**{amount:,} UKPence**. Merry Christmas.", allowed_mentions=NO_PINGS)
+                      f"**{what}**. Merry Christmas.", allowed_mentions=NO_PINGS)
     except discord.HTTPException:
         log.exception("advent: could not announce a gift")
 
 
-async def _dm_gift(client, giver_id: int, target, day: int, amount: int) -> None:
+async def _dm_gift(client, giver_id: int, target, day: int, what: str) -> None:
     """Tell the person who got the gift, by DM. Closed DMs or a failure just get logged."""
     guild = _guild(client) if client is not None else None
     giver = guild.get_member(int(giver_id)) if guild else None
     name = discord.utils.escape_markdown(getattr(giver, "display_name", "Someone"))
     try:
         await target.send(f"🎁 **{name}** opened window {day} of the advent calendar and gave the prize to you: "
-                          f"**{amount:,} UKPence**. It's already in your balance. Merry Christmas.",
+                          f"**{what}**. It's already in your balance. Merry Christmas.",
                           allowed_mentions=NO_PINGS)
     except (discord.HTTPException, AttributeError):
         log.info("advent: couldn't DM gift to %s", getattr(target, "id", target))

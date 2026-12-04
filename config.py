@@ -935,17 +935,18 @@ ADVENT_DIR = os.path.join(JSON_DATA_DIR, "advent")    # gitignored: pictures, ca
 # What's behind each door (lib/features/advent_rewards.py): ukp (a 1-500 prize), holly_ivy (the Holly and Ivy role
 # colour for ADVENT_HOLLY_IVY_DAYS), gift (the rolled prize goes to a member the opener picks) or vic_pass (a one-time
 # pass to switch Vic on in ADVENT_VIC_PASS_CHANNEL, the persona pass from lib/features/persona_control.py), banner
-# (their face on the server banner for the day) or choice (Shutcoins or UKPence, their pick). A day missing from the
+# (their face on the server banner for the day), choice (Shutcoins or UKPence, their pick) or gift_shutcoins (a gift
+# like door 4's, but of ADVENT_GIFT_SHUTCOINS Shutcoins, rolled when they pick who gets it). A day missing from the
 # table is ukp. Oggers, 2 and 4 Dec 2026.
 ADVENT_DOOR_REWARDS = {1: "ukp", 2: "holly_ivy", 3: "ukp", 4: "gift", 5: "banner", 6: "vic_pass", 7: "ukp", 8: "choice",
-                       10: "holly_ivy", 20: "holly_ivy"}
+                       9: "gift_shutcoins", 10: "holly_ivy", 20: "holly_ivy"}
 ADVENT_HOLLY_IVY_ROLE = 1577398677842960444           # the bot's role must sit above it (it's at position 79)
 # holly_ivy doors give a colour role for ADVENT_HOLLY_IVY_DAYS: each door's own role here, else ADVENT_HOLLY_IVY_ROLE.
 # Its name and colours come from the server. A None id gives no role, and the door pays UKPence instead. The bot's
 # role must sit above each of them.
 ADVENT_FESTIVE_ROLES = {
     2: 1577398677842960444,                           # Holly and Ivy
-    10: 1578365168763801620,                          # Candy Cane (E0202E to FFC4CC)
+    10: 1578365168763801620,                          # Candy Cane (FF0000 to FFFFFF)
     20: 1578365169732558889,                          # Tinsel (E8B830 to B4BEC8)
 }
 ADVENT_HOLLY_IVY_DAYS = 2
@@ -962,6 +963,9 @@ ADVENT_BANNER_EVERY_MINS = 5                          # at most one banner uploa
 ADVENT_BANNER_MAX_BYTES = 9_400_000                   # uploads stay under this (Discord took 9.5MB, refused 33MB)
 # choice: the opener picks Shutcoins (this many, at random) or the usual 50 to 100 UKPence
 ADVENT_CHOICE_SHUTCOINS = (1, 5)
+# gift_shutcoins: this many Shutcoins (at random, rolled when the opener picks who gets them) go to that member.
+# Oggers, 4 Dec 2026: "9 - gifting again but for 1-5 shutcoins"
+ADVENT_GIFT_SHUTCOINS = (1, 5)
 # A stats card at 23:55 UK each day, 1 to 25 Dec (lib/features/advent_stats.py): how many and who opened that day's
 # door (no pings), what was behind it, UKPence paid out, and how many different people have opened one so far.
 # Live opens only; each day posts once. Oggers, 1 Dec 2026. 0 disables.
