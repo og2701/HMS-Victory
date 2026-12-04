@@ -7,6 +7,7 @@ rolls a prize or keeps the truth itself.
   GET  /advent              the calendar as this member sees it (advent.view_for)
   POST /advent/open         {day}: open a window; answers {result, advent}
   POST /advent/gift         {day, to}: give a gift door's prize to a member
+  POST /advent/choose       {day, pick: shutcoins|ukp}: a choice door's pick
   GET  /advent/people?q=    members to give it to (not you, not bots)
   POST /advent/test         {act: day|real|reset, day}: operators in test mode only
 
@@ -128,6 +129,26 @@ async def gift(request):
     return _json({"gift": sent, "advent": advent.view_for(uid)})
 
 
+async def choose(request):
+    from lib.activities import server
+    from lib.features import advent_rewards
+    uid, err = _who(request)
+    if err is not None:
+        return err
+    body = await _body(request)
+    day, pick = _day(body), str(body.get("pick") or "")
+    if day is None or pick not in advent_rewards.CHOICES:
+        return _error("Pick Shutcoins or UKPence.", 400)
+    try:
+        picked = await advent_rewards.choose(request.app[server.CLIENT], uid, day, pick)
+    except advent_rewards.ChoiceError as e:
+        return _error(str(e), 422)
+    except Exception:
+        log.error("advent choose failed", exc_info=True)
+        return _error("Something went wrong. Your pick's still open; try again.", 500)
+    return _json({"choice": picked, "advent": advent.view_for(uid)})
+
+
 async def people(request):
     from lib.activities import duel, server
     uid, err = _who(request)
@@ -156,4 +177,5 @@ def add_routes(app: web.Application, prefix: str) -> None:
     app.router.add_get(f"{prefix}/advent/people", people)
     app.router.add_post(f"{prefix}/advent/open", open_window)
     app.router.add_post(f"{prefix}/advent/gift", gift)
+    app.router.add_post(f"{prefix}/advent/choose", choose)
     app.router.add_post(f"{prefix}/advent/test", test)
