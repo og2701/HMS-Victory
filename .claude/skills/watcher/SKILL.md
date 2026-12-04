@@ -159,6 +159,13 @@ python3 <scripts>/board.py show | R -
    ACK and typing on. Decide that first thing on waking and run `R dismiss.py <id> [<id> ...] <channel>` on those
    hits straight away: it takes the ACK off and ends their typing (a batch's shared loop only stops once every hit in
    it is dismissed or answered, so a real request beside them keeps its typing). Don't react to them either.
+   **Stopping the typing is not enough:** `typing_indicator.py stop` leaves the ACK on the message, so a hit you've
+   decided to leave alone always goes through `dismiss.py`, never a bare typing stop (Oggers, 4 Dec 2026: ACKs sat on
+   Hadidas's "Shame" and "Not the worst job ever" for hours after Vic chose not to answer).
+   **Before ending any turn that handled hits, run `R stray_acks.py <channel>`** for each channel the hits came from.
+   It lists every message there still wearing Vic's ACK and prints the `dismiss.py` line that clears them; pass
+   `--keep <id> ...` for jobs a worker is still on. Anything else it lists is a stray: dismiss it (or react, if it was
+   for Vic) before the turn ends.
    Answered one hit of a batch but still working on another? `R typing_indicator.py start <channel> <request_id>`
    turns typing back on. It gives up by itself after 10 minutes. `R typing_indicator.py stop` (no id) clears every
    loop and alias if one is ever orphaned.
