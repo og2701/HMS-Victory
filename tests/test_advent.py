@@ -1312,3 +1312,61 @@ def test_door_2_records_from_before_keep_working(adv, monkeypatch):
     r = _run(adv.open_door(_client(guild), 42, 2))
     assert r["outcome"] == "already" and r["text"] == "This one gave you the Holly and Ivy role colour."
     assert _run(advent_rewards.sweep_expiries(_client(guild), now=200)) == 1 and guild.members[42].roles == []
+
+
+def _gif(path, frames=6, size=(800, 450)):
+    from PIL import Image
+    ims = [Image.new("RGB", size, (20 * i, 40, 200 - 20 * i)) for i in range(frames)]
+    ims[0].save(path, save_all=True, append_images=ims[1:], duration=60, loop=0)
+
+
+def test_banner_animated_original_stays_animated_with_faces_on_every_frame(adv, tmp_path):
+    import shutil
+    from PIL import Image
+    from lib.features import advent_banner as ab
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg here")
+    _gif(tmp_path / "o.gif")
+    orig = {"path": str(tmp_path / "o.gif"), "hash": "a_test"}
+    raw, fmt = _run(ab.build([Image.new("RGB", (8, 8), (255, 255, 255))] * 2, orig))
+    assert fmt == "gif" and raw[:6] in (b"GIF89a", b"GIF87a") and len(raw) <= ab.max_bytes()
+    (tmp_path / "out.gif").write_bytes(raw)
+    with Image.open(tmp_path / "out.gif") as im:
+        assert im.size == (800, 450) and im.n_frames >= 4
+        d, centres = ab.layout(2, 800, 450, ab.DEFAULT_ZONES)
+        for i in (0, im.n_frames - 1):                     # the same face in the same place on each frame
+            im.seek(i)
+            assert min(im.convert("RGB").getpixel(centres[0])) > 200
+    with open(orig["path"], "rb") as f:
+        assert f.read(6) == b"GIF89a"                       # the original is left as it was
+
+
+def test_banner_animated_falls_back_to_a_still_when_it_cant_be_built(adv, tmp_path, monkeypatch):
+    from PIL import Image
+    from lib.features import advent_banner as ab
+    _gif(tmp_path / "o.gif")
+
+    async def no_ffmpeg(*a, **k):
+        return None
+
+    monkeypatch.setattr(ab, "encode_animated", no_ffmpeg)
+    raw, fmt = _run(ab.build([Image.new("RGB", (8, 8), (1, 2, 3))], {"path": str(tmp_path / "o.gif"), "hash": "a_x"}))
+    assert fmt == "png" and raw[:4] == b"\x89PNG"
+
+
+def test_banner_too_big_steps_down_the_ladder(adv, tmp_path, monkeypatch):
+    from PIL import Image
+    from lib.features import advent_banner as ab
+    _gif(tmp_path / "o.gif")
+    tried = []
+
+    async def fake(original, layer, out, fps, colours):
+        tried.append((fps, colours))
+        with open(out, "wb") as f:
+            f.write(b"GIF89a" + b"x" * (10 if len(tried) == 3 else 100))
+        return 16 if len(tried) == 3 else 106
+
+    monkeypatch.setattr(ab, "encode_animated", fake)
+    monkeypatch.setattr(ab, "max_bytes", lambda: 50)
+    raw, fmt = _run(ab.build([Image.new("RGB", (8, 8), (1, 2, 3))], {"path": str(tmp_path / "o.gif"), "hash": "a_x"}))
+    assert fmt == "gif" and tried == list(ab.GIF_LADDER[:3]) and len(raw) == 16
