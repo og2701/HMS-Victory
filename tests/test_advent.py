@@ -1370,3 +1370,13 @@ def test_banner_too_big_steps_down_the_ladder(adv, tmp_path, monkeypatch):
     monkeypatch.setattr(ab, "max_bytes", lambda: 50)
     raw, fmt = _run(ab.build([Image.new("RGB", (8, 8), (1, 2, 3))], {"path": str(tmp_path / "o.gif"), "hash": "a_x"}))
     assert fmt == "gif" and tried == list(ab.GIF_LADDER[:3]) and len(raw) == 16
+
+
+def test_christmas_banner_faces_stay_in_what_phones_show(adv):
+    """Discord's phone app crops the banner to about 2.6:1 (y 80..370 of 450): every face stays in y 95..355."""
+    from lib.features import advent_banner as ab
+    zones = ab.zones_for("a_61313bcec6d92bfb6a8c5184985dd6f9")
+    for n in (1, 3, 16, 40, 80, 500):
+        d, centres = ab.layout(n, 800, 450, zones)
+        assert centres and d <= 56
+        assert all(95 <= cy - d / 2 and cy + d / 2 <= 355 and cx + d / 2 <= 0.92 * 800 for cx, cy in centres)
