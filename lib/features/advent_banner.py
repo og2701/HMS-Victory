@@ -140,16 +140,16 @@ ZONES_BY_HASH = {
     # the animated Christmas banner (800x450, 4 Dec 2026): the guard hugging the tree on the left, the moon, two
     # snowmen in the middle, Big Ben on the right, and a sleigh that flies across the top and down to the right
     "a_61313bcec6d92bfb6a8c5184985dd6f9": [
-        (0.560, 0.150, 0.845, 0.305),      # inside the wheel, above the swimmers
-        (0.560, 0.000, 0.900, 0.130),      # sky between the moon and Big Ben
-        (0.470, 0.905, 0.925, 1.000),      # the snow under the snowmen
-        (0.428, 0.320, 0.500, 0.560),      # the red cross between the tree's scarf and the snowmen
-        (0.180, 0.905, 0.390, 1.000),      # the snow under the tree
+        # Discord's phone app crops this to about 2.6:1, showing only y 80..370 of 450 (Oggers' screenshot,
+        # 4 Dec 2026), so every zone sits inside y 95..355 and short of the right edge
+        (0.555, 0.215, 0.860, 0.530),      # the Eye and its swimmers, the middle of the banner
+        (0.430, 0.310, 0.500, 0.560),      # the red cross between the tree's scarf and the Eye, under the moon
+        (0.865, 0.360, 0.910, 0.580),      # the flag between the Eye and Big Ben
     ],
 }
 # any other banner: a strip along the top (past the server name's corner) and one along the bottom
 DEFAULT_ZONES = [(0.24, 0.02, 0.98, 0.16), (0.02, 0.84, 0.98, 0.98), (0.02, 0.18, 0.12, 0.82), (0.88, 0.18, 0.98, 0.82)]
-SIZES = (0.090, 0.080, 0.070, 0.062, 0.055, 0.048, 0.042, 0.037, 0.032, 0.028, 0.024, 0.021)  # face width, of banner
+SIZES = (0.070, 0.062, 0.055, 0.048, 0.042, 0.037, 0.032, 0.028, 0.024, 0.021)  # face width, of banner
 
 
 def zones_for(key: Optional[str]) -> list:
