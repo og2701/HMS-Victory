@@ -47,7 +47,9 @@ STAFF_ROLE_IDS = {ROLES.MINISTER, ROLES.CABINET, ROLES.BORDER_FORCE}
 # What screening catches with no brief written, quoted in the prompt and in the armed
 # notice from this one place - staff reading the notice need the same words the model got.
 PERMANENT_FLOOR = (
-    "Hate speech or slurs of any kind, including racial, ethnic, national and sexual slurs.",
+    "Hate speech or slurs of any kind, including racial, ethnic, national and sexual slurs."
+    " Banter nicknames for other nations (argies, yanks, frogs, krauts, aussies) and slagging"
+    " off Argentina are not slurs here: this server does not care about that.",
     "Threats, or wishing death or serious harm on a real person; celebrating a tragedy.",
     "Sexual content aimed at a member, and any sexual content involving minors.",
     "Doxxing, or posting someone's personal information.",
@@ -751,6 +753,8 @@ CALIBRATION EXAMPLES:
     member asking whether they are welcome after being asked about their religion, not
     hate speech. Read a reply against the message it answers before calling it a floor
     breach, and never flag someone for asking if they belong.
+16. "named my cat Argentina in honour of us cake walking the argies": fine. Mocking
+    Argentina and calling them argies is banter this server shrugs at, not a national slur.
 
 REMEMBER:
 - You are matching behaviour against a brief, not judging whether you like someone.
