@@ -284,7 +284,7 @@ def test_reward_table_in_config_is_valid():
     table = config.ADVENT_DOOR_REWARDS
     assert table[1] == "ukp" and table[2] == "holly_ivy" and table[3] == "ukp" and table[4] == "gift"
     assert table[6] == "vic_pass" and table[10] == "holly_ivy"
-    assert table[5] == "banner" and advent.door_kind(7) == "ukp" and table[8] == "choice"
+    assert table[5] == "banner" and advent.door_kind(7) == "gift" and advent.door_kind(11) == "ukp" and table[8] == "choice"
     assert table[9] == "gift_shutcoins" and config.ADVENT_GIFT_SHUTCOINS == (1, 5)
     assert config.ADVENT_FESTIVE_ROLES == {2: 1577398677842960444, 10: 1578365168763801620, 20: 1578365169732558889}
     assert config.ADVENT_FESTIVE_ROLES[2] == config.ADVENT_HOLLY_IVY_ROLE      # door 2's role is unchanged
