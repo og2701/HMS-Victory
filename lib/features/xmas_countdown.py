@@ -1,8 +1,8 @@
 """Christmas countdown: a card in #general at 00:00 and 12:00 UK every day until Christmas Day (Oggers, Dec 2026).
 
-Each post is the knitted card from xmas_countdown_card (the sleeps left till Christmas Day) and one short line. The
-midnight post also says that day's advent door is open, while the calendar is live and open to everyone. Christmas
-Day gets one Merry Christmas card at midnight and nothing after it.
+Each post is the knitted GIF from xmas_countdown_card (the sleeps left till Christmas Day, then "open door N /advent"
+knitted in over it while the advent calendar is live and open to everyone) and one short line. Christmas Day gets one
+Merry Christmas card at midnight and nothing after it.
 
 How it runs: tick() every minute from the scheduler (lib/bot/scheduled_tasks.py). It works out the latest slot
 (00:00 or 12:00 UK, 1 to 24 December, plus 00:00 on the 25th) and posts it if it's less than LATE_LIMIT old and later
@@ -91,8 +91,8 @@ def due_slot(now: Optional[dt.datetime] = None, last: Optional[str] = None) -> O
 
 
 def door_open(day: dt.date) -> bool:
-    """Whether the midnight post mentions the advent door: the calendar is on, live, open to everyone, and it's one
-    of its days. Read from the advent config only; nothing here changes the calendar."""
+    """Whether the card reminds people about the advent door: the calendar is on, live, open to everyone, and it's
+    one of its days. Read from the advent config only; nothing here changes the calendar."""
     if not getattr(config, "ADVENT_ENABLED", False) or getattr(config, "ADVENT_MODE", "test") != "live":
         return False
     if getattr(config, "ADVENT_ALLOWED_USERS", None):
@@ -100,13 +100,9 @@ def door_open(day: dt.date) -> bool:
     return day.month == 12 and day.year == int(getattr(config, "ADVENT_YEAR", day.year)) and 1 <= day.day <= 25
 
 
-def card_line(day: dt.date, hour: int) -> Optional[str]:
-    """The small line on the card under "till Christmas"."""
-    if hour == 0 and door_open(day):
-        return "The last advent door is open" if day.day == 25 else f"Door {day.day} of the advent calendar is open"
-    if sleeps_left(day) == 1:
-        return "It’s Christmas Eve"
-    return None
+def reminder_door(day: dt.date) -> Optional[int]:
+    """The door the card's /advent reminder names (today's), or None for no reminder."""
+    return day.day if door_open(day) else None
 
 
 def message_text(day: dt.date) -> str:
@@ -160,14 +156,14 @@ async def tick(client, now: Optional[dt.datetime] = None) -> Optional[str]:
             log.warning("xmas countdown: channel %s not found", channel_id())
             return None
         from lib.features import xmas_countdown_card as card
-        png = await card.png(sleeps_left(day), card_line(day, hour))
+        gif = await card.gif(sleeps_left(day), reminder_door(day))
         # don't post it if the slot went stale while drawing (or the flag was switched off meanwhile)
         if not enabled() or due_slot(now, load_last()) != slot:
             return None
         kwargs = {"content": message_text(day), "allowed_mentions": NO_PINGS}
-        if png:
+        if gif:
             import io
-            kwargs["file"] = discord.File(io.BytesIO(png), filename=f"christmas_countdown_{day.isoformat()}.png")
+            kwargs["file"] = discord.File(io.BytesIO(gif), filename=f"christmas_countdown_{day.isoformat()}.gif")
         try:
             await ch.send(**kwargs)
         except discord.HTTPException:
