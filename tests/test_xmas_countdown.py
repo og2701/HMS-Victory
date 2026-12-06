@@ -56,16 +56,16 @@ def test_slots_midnight_and_noon_until_christmas_day():
     assert xc.due_slot(utc(2026, 12, 6, 0, 0, 30)) == (dt.date(2026, 12, 6), 0)
     assert xc.due_slot(utc(2026, 12, 6, 12, 1)) == (dt.date(2026, 12, 6), 12)
     assert xc.due_slot(utc(2026, 12, 24, 12, 0)) == (dt.date(2026, 12, 24), 12)
-    assert xc.due_slot(utc(2026, 12, 25, 0, 2)) == (dt.date(2026, 12, 25), 0)
-    assert xc.due_slot(utc(2026, 12, 25, 12, 2)) is None          # one post on Christmas Day
+    assert xc.due_slot(utc(2026, 12, 25, 0, 2)) is None            # nothing on Christmas Day
+    assert xc.due_slot(utc(2026, 12, 25, 12, 2)) is None
     assert xc.due_slot(utc(2026, 12, 26, 0, 2)) is None           # nothing after it
     assert xc.due_slot(utc(2026, 11, 30, 12, 2)) is None
 
 
 def test_every_slot_in_december():
     slots = [(d, h) for d in range(1, 32) for h in range(24) if xc.is_slot(dt.date(2026, 12, d), h)]
-    assert len(slots) == 24 * 2 + 1
-    assert slots[-1] == (25, 0)
+    assert len(slots) == 24 * 2
+    assert slots[-1] == (24, 12)
 
 
 def test_late_only_within_half_an_hour():
