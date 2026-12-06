@@ -738,6 +738,14 @@ def _register_client_jobs(client, scheduler):
                      args=[client], id="advent_stats", name="Advent calendar: post the day's stats",
                      coalesce=True, max_instances=1, misfire_grace_time=1800)
 
+    # Christmas countdown in #general at 00:00 and 12:00 UK until Christmas Day. A tick every minute rather than a cron
+    # at the slot, so a bot that was down at the slot still posts within half an hour of it; the last slot posted is
+    # kept on disk, so a restart never posts one twice. XMAS_COUNTDOWN_ENABLED is read at run time.
+    from lib.features.xmas_countdown import tick as xmas_countdown_tick
+    _add_process_job(scheduler, xmas_countdown_tick, IntervalTrigger(minutes=1), args=[client],
+                     id="xmas_countdown", name="Christmas countdown card", coalesce=True, max_instances=1,
+                     next_run_time=discord.utils.utcnow() + timedelta(seconds=40))
+
     _register_pending_scheduled_predictions(client, scheduler)
 
 
