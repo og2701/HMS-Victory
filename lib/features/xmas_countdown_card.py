@@ -2,20 +2,22 @@
 
 The banner is a Christmas jumper: a knitted Union Jack in green, red and cream with a cream band across the middle
 that says Merry Christmas in blocky knitted letters. This card is the same jumper counting down. The flag fills the
-card, the band carries the banner's trim (green pairs, a red row, red drops), and the sleeps left are knitted into
-the band in red in the banner's two-stitch letter style, with the words beside them in Lilita One (the UK Place
-advent page's heading face). On Christmas Day the band says 25 and Merry Christmas.
+card, the band carries the banner's trim (green pairs, a red row, red drops), and everything in the band is knitted:
+the sleeps left as a big number in the banner's two-stitch letter style, and the words beside it in a stitch font
+made to match. On Christmas Day the band says 25 and Merry Christmas.
+
+It's an animated GIF (Oggers, 6 Dec 2026: "make it a gif with a reminder to do /advent coming in"): the countdown
+holds, then the band is knitted over row by row with "open door N" and a big "/advent", holds, and knits back. With
+no reminder (the calendar is off) it's a single frame.
 
 The stitches are the banner's own: data/xmas/stitch_{red,cream,green}.png are the median 12px stitch of each colour
-cut from the banner's knit, so nothing is fetched and the VM needs no copy of the banner. The knit is drawn with
-Pillow at 24px a stitch, the words go on top as HTML, and lib/core/image_processing.screenshot_html photographs it
-(like the Countdown and heist cards) as a 1488x840 PNG.
+cut from the banner's knit, so nothing is fetched and the VM needs no copy of the banner. Drawn with Pillow alone,
+1536x864, 128 by 72 stitches.
 """
 
 from __future__ import annotations
 
-import base64
-import html
+import asyncio
 import io
 import logging
 from functools import lru_cache
@@ -25,15 +27,19 @@ from typing import Optional
 log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
-FONTS = ROOT / "data" / "fonts"
 STITCHES = ROOT / "data" / "xmas"
 
-S = 24                  # px a stitch on the card
-COLS, ROWS = 62, 35     # 1488x840
-BAND_TOP, BAND_END = 8, 27
-NUM_TOP = BAND_TOP + 4  # the number's first row, 12 rows tall
+S = 12                    # px a stitch: the banner's own stitch size
+COLS, ROWS = 128, 72      # 1536x864
+BAND_TOP, BAND_END = 11, 61
+INNER_TOP, INNER_END = BAND_TOP + 3, BAND_END - 3   # the band inside its trims: rows 14..57
 
-# The banner's lettering: 8 stitches wide, 12 tall, strokes two stitches thick.
+HOLD_MS = 4000            # each side holds this long
+ROW_MS = 45               # one frame per KNIT_STEP rows while the band is knitted over
+KNIT_STEP = 2
+
+# Digits in the banner's lettering: 8 stitches wide, 12 tall, strokes two stitches thick (drawn twice the size for
+# the number).
 DIGITS = {
     "0": [".XXXXXX.", "XXXXXXXX", "XX....XX", "XX....XX", "XX....XX", "XX....XX", "XX....XX", "XX....XX", "XX....XX", "XX....XX", "XXXXXXXX", ".XXXXXX."],
     "1": ["...XX...", "..XXX...", ".XXXX...", "XX.XX...", "...XX...", "...XX...", "...XX...", "...XX...", "...XX...", "...XX...", "XXXXXXXX", "XXXXXXXX"],
@@ -46,37 +52,75 @@ DIGITS = {
     "8": [".XXXXXX.", "XXXXXXXX", "XX....XX", "XX....XX", "XX....XX", ".XXXXXX.", ".XXXXXX.", "XX....XX", "XX....XX", "XX....XX", "XXXXXXXX", ".XXXXXX."],
     "9": [".XXXXXX.", "XXXXXXXX", "XX....XX", "XX....XX", "XX....XX", "XXXXXXXX", ".XXXXXXX", "......XX", "......XX", "......XX", "XXXXXXXX", ".XXXXXX."],
 }
-DIGIT_W, DIGIT_GAP = 8, 2
 
-_CSS = """
-@font-face{font-family:'Lilita';src:url('file://%(fonts)s/LilitaOne.woff2') format('woff2')}
-@font-face{font-family:'XSans';src:url('file://%(fonts)s/Archivo.ttf') format('truetype');font-weight:100 900}
-*{margin:0;padding:0;box-sizing:border-box} html,body{background:transparent}
-.card{width:%(w)dpx;height:%(h)dpx;position:relative;overflow:hidden;background:#F3E7C8 center/cover no-repeat}
-.words{position:absolute;left:%(left)dpx;top:%(top)dpx;height:%(tall)dpx;display:flex;flex-direction:column;justify-content:center;
- color:#A8121C;font-family:Lilita,sans-serif;font-weight:400;line-height:.95}
-.words b{display:block;font-weight:400;font-size:128px}
-.words span{display:block;font-size:84px}
-.words p{font-family:XSans,sans-serif;font-weight:700;font-size:36px;line-height:1.2;margin-top:22px;color:#6E0C14}
-"""
+# The stitch font for words, same strokes: (rows above the baseline, rows below it). Capitals and tall letters are 11
+# rows, small letters 8, and p and y hang 2 below. Digits are the ones above.
+_X = ["XXXXX.", "XXXXXX", "XX..XX", "XX..XX", "XX..XX", "XX..XX", "XX..XX", "XX..XX"]   # n, and the body of h
+GLYPHS = {
+    "a": ["XXXXX.", "XXXXXX", "....XX", ".XXXXX", "XXXXXX", "XX..XX", "XXXXXX", ".XXXXX"],
+    "d": ["....XX", "....XX", "....XX", ".XXXXX", "XXXXXX", "XX..XX", "XX..XX", "XX..XX", "XX..XX", "XXXXXX", ".XXXXX"],
+    "e": [".XXXX.", "XXXXXX", "XX..XX", "XXXXXX", "XXXXXX", "XX....", "XXXXXX", ".XXXXX"],
+    "h": ["XX....", "XX....", "XX...."] + _X,
+    "i": ["XX", "XX", "..", "XX", "XX", "XX", "XX", "XX", "XX", "XX", "XX"],
+    "l": ["XX"] * 11,
+    "m": ["XXXXXXXXX.", "XXXXXXXXXX"] + ["XX..XX..XX"] * 6,
+    "n": _X,
+    "o": [".XXXX.", "XXXXXX", "XX..XX", "XX..XX", "XX..XX", "XX..XX", "XXXXXX", ".XXXX."],
+    "p": ["XXXXX.", "XXXXXX", "XX..XX", "XX..XX", "XX..XX", "XXXXXX", "XXXXX.", "XX....", "XX....", "XX...."],
+    "r": ["XX.XXX", "XXXXXX", "XXX...", "XX....", "XX....", "XX....", "XX....", "XX...."],
+    "s": [".XXXXX", "XXXXXX", "XX....", "XXXXX.", ".XXXXX", "....XX", "XXXXXX", "XXXXX."],
+    "t": [".XX..", ".XX..", ".XX..", "XXXXX", "XXXXX", ".XX..", ".XX..", ".XX..", ".XX..", ".XXXX", "..XXX"],
+    "v": ["XX..XX", "XX..XX", "XX..XX", "XX..XX", "XX..XX", ".XXXX.", ".XXXX.", "..XX.."],
+    "y": ["XX..XX", "XX..XX", "XX..XX", "XX..XX", "XX..XX", "XXXXXX", ".XXXXX", "....XX", "....XX", "XXXXX."],
+    "C": [".XXXXX", "XXXXXX", "XX....", "XX....", "XX....", "XX....", "XX....", "XX....", "XX....", "XXXXXX", ".XXXXX"],
+    "M": ["XXX....XXX", "XXXX..XXXX", "XX.XXXX.XX", "XX..XX..XX"] + ["XX......XX"] * 7,
+    "/": ["....XX", "....XX", "...XX.", "...XX.", "..XX..", "..XX..", "..XX..", ".XX...", ".XX...", "XX....", "XX...."],
+}
+DESCENDERS = {"p": 2, "y": 2}
+DESC_ROWS = 2
+GAP, SPACE = 2, 2
 
 
-def _e(text: str) -> str:
-    return html.escape(text or "", quote=True)
+def _glyph(ch: str) -> tuple[list[str], int]:
+    """(rows, rows below the baseline)."""
+    if ch in DIGITS:
+        return DIGITS[ch], 0
+    return GLYPHS[ch], DESCENDERS.get(ch, 0)
+
+
+def text_width(text: str, scale: int = 1) -> int:
+    w = 0
+    for i, ch in enumerate(text):
+        w += SPACE if ch == " " else len(_glyph(ch)[0][0])
+        if i < len(text) - 1:
+            w += GAP
+    return w * scale
+
+
+def _put(g: list, text: str, left: int, baseline: int, colour: str, scale: int = 1) -> None:
+    """Knit `text` with its baseline under row `baseline - 1` (rows of a scaled glyph scale with it)."""
+    x = left
+    for i, ch in enumerate(text):
+        if ch == " ":
+            x += (SPACE + GAP) * scale
+            continue
+        rows, below = _glyph(ch)
+        top = baseline - (len(rows) - below) * scale
+        for j, row in enumerate(rows):
+            for k, px in enumerate(row):
+                if px != "X":
+                    continue
+                for dy in range(scale):
+                    for dx in range(scale):
+                        yy, xx = top + j * scale + dy, x + k * scale + dx
+                        if 0 <= yy < ROWS and 0 <= xx < COLS:
+                            g[yy][xx] = colour
+        x += (len(rows[0]) + GAP) * scale
 
 
 # ---------------------------------------------------------------------------
 # The knit
 # ---------------------------------------------------------------------------
-
-def number_width(text: str) -> int:
-    return len(text) * (DIGIT_W + DIGIT_GAP) - DIGIT_GAP
-
-
-def number_left(text: str) -> int:
-    """Where the number starts: a lone digit sits a little further in so the band doesn't look lopsided."""
-    return 8 if len(text) > 1 else 11
-
 
 def _trim(g: list, y: int, flip: bool = False) -> None:
     """The banner band's edge: green pairs on cream, a red row, red drops (mirrored for the bottom edge)."""
@@ -86,8 +130,8 @@ def _trim(g: list, y: int, flip: bool = False) -> None:
             g[y + j][i] = f(i)
 
 
-def knit_grid(number: str) -> list[list[str]]:
-    """The card as stitches, one colour letter each (r red, c cream, g green), rows top to bottom."""
+def _jumper() -> list[list[str]]:
+    """The flag with an empty band, one colour letter a stitch (r red, c cream, g green)."""
     g = [["g"] * COLS for _ in range(ROWS)]
     cx, cy, k = (COLS - 1) / 2, (ROWS - 1) / 2, ROWS / COLS
     norm = (1 + k * k) ** .5
@@ -95,24 +139,51 @@ def knit_grid(number: str) -> list[list[str]]:
         for x in range(COLS):
             dx, dy = x - cx, y - cy
             d = min(abs(dy - k * dx), abs(dy + k * dx)) / norm
-            if d < 3.4:
+            if d < 5.5:
                 g[y][x] = "c"
-            if d < 1.6:
+            if d < 2.6:
                 g[y][x] = "r"
-            if abs(dx) < 6 or abs(dy) < 6:
+            if abs(dx) < 10 or abs(dy) < 10:
                 g[y][x] = "c"
-            if abs(dx) < 3.6 or abs(dy) < 3.6:
+            if abs(dx) < 6 or abs(dy) < 6:
                 g[y][x] = "r"
     for y in range(BAND_TOP, BAND_END):
         g[y] = ["c"] * COLS
     _trim(g, BAND_TOP)
     _trim(g, BAND_END - 3, flip=True)
-    x0 = number_left(number)
-    for n, ch in enumerate(number):
-        for j, row in enumerate(DIGITS[ch]):
-            for i, px in enumerate(row):
-                if px == "X":
-                    g[NUM_TOP + j][x0 + n * (DIGIT_W + DIGIT_GAP) + i] = "r"
+    return g
+
+
+def words_for(sleeps: int) -> tuple[str, str, str]:
+    """(number, first line, second line) for the countdown side."""
+    if sleeps <= 0:
+        return "25", "Merry", "Christmas"
+    return str(int(sleeps)), ("sleep till" if sleeps == 1 else "sleeps till"), "Christmas"
+
+
+def countdown_grid(sleeps: int) -> list[list[str]]:
+    """The countdown side: the number knitted big, the words beside it, both sitting on one baseline."""
+    g = _jumper()
+    number, first, second = words_for(sleeps)
+    nw = text_width(number, 2)
+    ww = max(text_width(first), text_width(second))
+    left = (COLS - (nw + 7 + ww)) // 2
+    base = INNER_TOP + (INNER_END - INNER_TOP + 27) // 2 + 1      # the words stand 3 rows taller than the number
+    _put(g, number, left, base, "r", scale=2)
+    _put(g, second, left + nw + 7, base, "r")
+    _put(g, first, left + nw + 7, base - 11 - DESC_ROWS - 3, "r")
+    return g
+
+
+def reminder_grid(door: int) -> list[list[str]]:
+    """The reminder side: "open door N" over a big green /advent, both centred."""
+    g = _jumper()
+    line = f"open door {int(door)}"
+    big = "/advent"
+    block = 11 + DESC_ROWS + 3 + 22                              # line, its descender, a gap, /advent at twice size
+    top = INNER_TOP + (INNER_END - INNER_TOP - block + 1) // 2
+    _put(g, line, (COLS - text_width(line)) // 2, top + 11, "r")
+    _put(g, big, (COLS - text_width(big, 2)) // 2, top + 11 + DESC_ROWS + 3 + 22, "g", scale=2)
     return g
 
 
@@ -122,49 +193,60 @@ def _tiles() -> dict:
     out = {}
     for key, name in (("r", "red"), ("c", "cream"), ("g", "green")):
         with Image.open(STITCHES / f"stitch_{name}.png") as im:
-            out[key] = im.convert("RGB").resize((S, S), Image.BICUBIC)
+            out[key] = im.convert("RGB").resize((S, S), Image.BICUBIC) if im.size != (S, S) else im.convert("RGB")
     return out
 
 
-def knit_png(number: str) -> bytes:
+def knit(g: list[list[str]]):
     from PIL import Image
     tiles = _tiles()
-    g = knit_grid(number)
     im = Image.new("RGB", (COLS * S, ROWS * S))
     for y, row in enumerate(g):
         for x, c in enumerate(row):
             im.paste(tiles[c], (x * S, y * S))
+    return im
+
+
+# ---------------------------------------------------------------------------
+# The GIF
+# ---------------------------------------------------------------------------
+
+def gif_bytes(sleeps: int, door: Optional[int] = None) -> bytes:
+    """The card as a GIF: the countdown, and with `door` the reminder knitted in and back out, looping."""
+    from PIL import Image
+    a = knit(countdown_grid(sleeps))
+    if door is None:
+        frames, durations = [a.quantize(colors=64, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)], [HOLD_MS]
+    else:
+        b = knit(reminder_grid(door))
+        both = Image.new("RGB", (a.width, a.height * 2))
+        both.paste(a, (0, 0))
+        both.paste(b, (0, a.height))
+        pal = both.quantize(colors=64, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        pa = a.quantize(palette=pal, dither=Image.Dither.NONE)
+        pb = b.quantize(palette=pal, dither=Image.Dither.NONE)
+
+        def sweep(src, dst):
+            # the band is knitted over a couple of rows at a time, top to bottom, inside its trims
+            out = []
+            for r in range(INNER_TOP + KNIT_STEP, INNER_END + 1, KNIT_STEP):
+                f = src.copy()
+                f.paste(dst.crop((0, INNER_TOP * S, dst.width, r * S)), (0, INNER_TOP * S))
+                out.append(f)
+            return out
+
+        there, back = sweep(pa, pb), sweep(pb, pa)
+        frames = [pa] + there[:-1] + [pb] + back[:-1]
+        durations = [HOLD_MS] + [ROW_MS] * (len(there) - 1) + [HOLD_MS] + [ROW_MS] * (len(back) - 1)
     buf = io.BytesIO()
-    im.save(buf, "PNG", optimize=True)
+    frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, disposal=1,
+                   optimize=False)
     return buf.getvalue()
 
 
-# ---------------------------------------------------------------------------
-# The card
-# ---------------------------------------------------------------------------
-
-def page(sleeps: int, line: Optional[str] = None) -> str:
-    """The card for `sleeps` sleeps left (0 is Christmas Day). `line` is the small line under the words (the advent
-    door, Christmas Eve), or None."""
-    if sleeps <= 0:
-        number, big, small = "25", "Merry", "Christmas"
-    else:
-        number, big, small = str(int(sleeps)), ("sleep" if sleeps == 1 else "sleeps"), "till Christmas"
-    css = _CSS % {"fonts": FONTS, "w": COLS * S, "h": ROWS * S, "top": NUM_TOP * S, "tall": 12 * S,
-                  "left": (number_left(number) + number_width(number) + 3) * S}
-    knit = base64.b64encode(knit_png(number)).decode()
-    sub = f"<p>{_e(line)}</p>" if line else ""
-    return (f"<!doctype html><html><head><meta charset='utf-8'><style>{css}</style></head><body>"
-            f'<div class="card" style="background-image:url(data:image/png;base64,{knit})">'
-            f'<div class="words"><b>{_e(big)}</b><span>{_e(small)}</span>{sub}</div></div></body></html>')
-
-
-async def png(sleeps: int, line: Optional[str] = None) -> Optional[bytes]:
+async def gif(sleeps: int, door: Optional[int] = None) -> Optional[bytes]:
     try:
-        from lib.core.image_processing import screenshot_html
-        buf = await screenshot_html(page(sleeps, line), size=(COLS * S + 100, ROWS * S + 100), apply_trim=False,
-                                    element_selector=".card")
-        return buf.getvalue()
+        return await asyncio.get_running_loop().run_in_executor(None, gif_bytes, sleeps, door)
     except Exception:
         log.warning("xmas countdown: couldn't draw the card", exc_info=True)
         return None

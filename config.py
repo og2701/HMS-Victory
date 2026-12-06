@@ -977,9 +977,9 @@ ADVENT_ALLOWED_USERS = []  # open to everyone (Oggers, 1 Dec 2026: "get it live"
 # in ADVENT_TEST/LIVE_CHANNEL, and with it the nightly AI picture for each window.
 ADVENT_POST_GRID = False
 
-# Christmas countdown (lib/features/xmas_countdown.py): a knitted card like the December banner in #general at 00:00
-# and 12:00 UK, 1 to 24 Dec, saying how many sleeps are left, and a Merry Christmas card at 00:00 on the 25th. The
-# midnight post says that day's advent door is open. Each slot posts once (data/json/xmas_countdown.json), and a slot
+# Christmas countdown (lib/features/xmas_countdown.py): a knitted GIF like the December banner in #general at 00:00
+# and 12:00 UK, 1 to 24 Dec, saying how many sleeps are left, and a Merry Christmas card at 00:00 on the 25th. While
+# the advent calendar is live, "open door N /advent" is knitted in over it and back out. Each slot posts once (data/json/xmas_countdown.json), and a slot
 # missed while the bot was down posts late only within 30 minutes. Oggers, 6 Dec 2026.
 XMAS_COUNTDOWN_ENABLED = True
 XMAS_COUNTDOWN_CHANNEL = CHANNELS.GENERAL

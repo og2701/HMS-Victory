@@ -87,35 +87,57 @@ def test_no_double_post_of_a_slot():
 # Words
 # ---------------------------------------------------------------------------
 
-def test_lines(monkeypatch):
+def test_words_and_reminder(monkeypatch):
     monkeypatch.setattr(config, "ADVENT_ENABLED", True, raising=False)
     monkeypatch.setattr(config, "ADVENT_MODE", "live", raising=False)
     monkeypatch.setattr(config, "ADVENT_ALLOWED_USERS", [], raising=False)
     monkeypatch.setattr(config, "ADVENT_YEAR", 2026, raising=False)
     d6 = dt.date(2026, 12, 6)
-    assert xc.card_line(d6, 0) == "Door 6 of the advent calendar is open"
-    assert xc.card_line(d6, 12) is None
-    assert xc.card_line(dt.date(2026, 12, 24), 12) == "It’s Christmas Eve"
-    assert xc.card_line(dt.date(2026, 12, 25), 0) == "The last advent door is open"
+    assert xc.reminder_door(d6) == 6
+    assert xc.reminder_door(dt.date(2026, 12, 25)) == 25
     assert xc.message_text(d6) == "19 sleeps till Christmas 🎄"
     assert xc.message_text(dt.date(2026, 12, 24)) == "1 sleep till Christmas 🎄"
     assert xc.message_text(dt.date(2026, 12, 25)).startswith("Merry Christmas")
-    # the door isn't mentioned while the calendar is off or still being tried out
+    # no reminder while the calendar is off or still being tried out
     monkeypatch.setattr(config, "ADVENT_ALLOWED_USERS", [1], raising=False)
-    assert xc.card_line(d6, 0) is None
+    assert xc.reminder_door(d6) is None
     monkeypatch.setattr(config, "ADVENT_ALLOWED_USERS", [], raising=False)
     monkeypatch.setattr(config, "ADVENT_ENABLED", False, raising=False)
-    assert xc.card_line(d6, 0) is None
+    assert xc.reminder_door(d6) is None
 
 
-def test_card_page():
-    assert "till Christmas" in card.page(19, "Door 6 of the advent calendar is open")
-    assert ">sleep<" in card.page(1)
-    assert "Merry" in card.page(0)
-    assert len(card.knit_grid("19")) == card.ROWS and all(len(r) == card.COLS for r in card.knit_grid("25"))
-    # the number fits inside the band, short of the words
-    for n in ("1", "9", "19", "24", "25"):
-        assert card.number_left(n) + card.number_width(n) < card.COLS // 2
+def _stitched(g):
+    return {(y, x) for y, row in enumerate(g) for x, c in enumerate(row)
+            if card.INNER_TOP <= y < card.INNER_END and c != "c"}
+
+
+def test_card_knit_fits_the_band():
+    assert card.words_for(19) == ("19", "sleeps till", "Christmas")
+    assert card.words_for(1) == ("1", "sleep till", "Christmas")
+    assert card.words_for(0) == ("25", "Merry", "Christmas")
+    for sleeps in (24, 19, 9, 1, 0):
+        g = card.countdown_grid(sleeps)
+        assert len(g) == card.ROWS and all(len(r) == card.COLS for r in g)
+        knitted = _stitched(g)
+        assert knitted, sleeps
+        # nothing written over the trims or off the sides
+        assert min(x for _, x in knitted) >= 2 and max(x for _, x in knitted) <= card.COLS - 3
+        assert min(y for y, _ in knitted) >= card.INNER_TOP + 2 and max(y for y, _ in knitted) <= card.INNER_END - 3
+    for door in (1, 6, 24, 25):
+        knitted = _stitched(card.reminder_grid(door))
+        assert min(x for _, x in knitted) >= 2 and max(x for _, x in knitted) <= card.COLS - 3
+        assert min(y for y, _ in knitted) >= card.INNER_TOP + 1 and max(y for y, _ in knitted) <= card.INNER_END - 2
+
+
+def test_gif_frames():
+    from io import BytesIO
+    from PIL import Image
+    with Image.open(BytesIO(card.gif_bytes(19, 6))) as im:
+        assert im.format == "GIF" and im.size == (card.COLS * card.S, card.ROWS * card.S)
+        assert im.n_frames > 10 and im.info.get("loop") == 0
+    with Image.open(BytesIO(card.gif_bytes(19, None))) as im:
+        assert im.n_frames == 1
+    assert len(card.gif_bytes(0, 25)) < 5_000_000
 
 
 # ---------------------------------------------------------------------------
@@ -135,13 +157,14 @@ def test_tick_posts_once_and_survives_restart(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "XMAS_COUNTDOWN_ENABLED", True, raising=False)
     monkeypatch.setattr(config, "XMAS_COUNTDOWN_CHANNEL", 123, raising=False)
     client, ch = _client()
-    with patch.object(card, "png", AsyncMock(return_value=b"\x89PNG")):
+    with patch.object(card, "gif", AsyncMock(return_value=b"GIF89a")):
         assert asyncio.run(xc.tick(client, utc(2026, 12, 6, 0, 0, 40))) == "2026-12-06 00:00"
         assert asyncio.run(xc.tick(client, utc(2026, 12, 6, 0, 1, 40))) is None
         assert asyncio.run(xc.tick(client, utc(2026, 12, 6, 0, 20))) is None    # a "restart": state comes from disk
         assert ch.send.await_count == 1
         kwargs = ch.send.await_args.kwargs
         assert kwargs["content"] == "19 sleeps till Christmas 🎄"
+        assert kwargs["file"].filename == "christmas_countdown_2026-12-06.gif"
         assert kwargs["allowed_mentions"].everyone is False and kwargs["allowed_mentions"].users is False
         assert asyncio.run(xc.tick(client, utc(2026, 12, 6, 12, 0, 40))) == "2026-12-06 12:00"
         assert ch.send.await_count == 2
@@ -152,7 +175,7 @@ def test_tick_skips_when_off_or_too_late(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "JSON_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(config, "XMAS_COUNTDOWN_CHANNEL", 123, raising=False)
     client, ch = _client()
-    with patch.object(card, "png", AsyncMock(return_value=b"\x89PNG")):
+    with patch.object(card, "gif", AsyncMock(return_value=b"GIF89a")):
         monkeypatch.setattr(config, "XMAS_COUNTDOWN_ENABLED", False, raising=False)
         assert asyncio.run(xc.tick(client, utc(2026, 12, 6, 0, 1))) is None
         monkeypatch.setattr(config, "XMAS_COUNTDOWN_ENABLED", True, raising=False)
@@ -167,7 +190,7 @@ def test_failed_send_is_retried_within_the_window(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "XMAS_COUNTDOWN_CHANNEL", 123, raising=False)
     client, ch = _client()
     ch.send.side_effect = [discord.HTTPException(MagicMock(status=500), "boom"), None]
-    with patch.object(card, "png", AsyncMock(return_value=None)):         # no card: the line still goes
+    with patch.object(card, "gif", AsyncMock(return_value=None)):         # no card: the line still goes
         assert asyncio.run(xc.tick(client, utc(2026, 12, 24, 0, 0, 40))) is None
         assert xc.load_last() is None
         assert asyncio.run(xc.tick(client, utc(2026, 12, 24, 0, 1, 40))) == "2026-12-24 00:00"
