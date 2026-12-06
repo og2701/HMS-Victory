@@ -1,11 +1,11 @@
-"""Christmas countdown: a card in #general at 00:00 and 12:00 UK every day until Christmas Day (Oggers, Dec 2026).
+"""Christmas countdown: a card in #general at 00:00 and 12:00 UK every day up to Christmas Eve (Oggers, Dec 2026).
 
 Each post is the knitted GIF from xmas_countdown_card (the sleeps left till Christmas Day, then "open door N /advent"
-knitted in over it while the advent calendar is live and open to everyone) and one short line. Christmas Day gets one
-Merry Christmas card at midnight and nothing after it.
+knitted in over it while the advent calendar is live and open to everyone) and one short line. Nothing is posted on
+Christmas Day itself (Oggers).
 
 How it runs: tick() every minute from the scheduler (lib/bot/scheduled_tasks.py). It works out the latest slot
-(00:00 or 12:00 UK, 1 to 24 December, plus 00:00 on the 25th) and posts it if it's less than LATE_LIMIT old and later
+(00:00 or 12:00 UK, 1 to 24 December; nothing on the 25th) and posts it if it's less than LATE_LIMIT old and later
 than the last slot posted. The last slot posted is kept in data/json/xmas_countdown.json, so a restart never posts a
 slot twice, and a bot that was down at a slot posts it late only within LATE_LIMIT, otherwise skips it.
 XMAS_COUNTDOWN_ENABLED and XMAS_COUNTDOWN_CHANNEL are read at run time.
@@ -65,10 +65,8 @@ def sleeps_left(day: dt.date) -> int:
 
 
 def is_slot(day: dt.date, hour: int) -> bool:
-    """A slot that gets a post: 00:00 and 12:00 on 1 to 24 December, and 00:00 on Christmas Day."""
-    if day.month != 12 or hour not in SLOT_HOURS:
-        return False
-    return day.day <= 24 or (day.day == 25 and hour == 0)
+    """A slot that gets a post: 00:00 and 12:00 on 1 to 24 December. Nothing on Christmas Day (Oggers)."""
+    return day.month == 12 and hour in SLOT_HOURS and day.day <= 24
 
 
 def slot_key(day: dt.date, hour: int) -> str:
