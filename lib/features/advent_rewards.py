@@ -21,8 +21,9 @@
   museum     the Ghost of Christmas Past: the opener's own most-reacted message of the year (public channels only),
              hung in a gallery as a framed picture with a museum label (lib/features/advent_museum.py). The message
              is picked and kept at opening; the picture is drawn in the background and cached, and the activity
-             fetches it from /advent/museum/<day>. No UKPence, unless they have nothing to hang, when the door
-             pays the usual prize. Test mode picks and draws it too (it changes nothing).
+             fetches it from /advent/museum/<day>. Text-only messages, and not from announcement channels.
+             No UKPence. With nothing to hang, the door says so and pays nothing. Test mode picks and draws
+             it too (it changes nothing).
   snowball   the opener throws ADVENT_SNOWBALLS (2) snowballs at members they pick (not themself, not a bot, not
              someone already frosted). Each one hit wears ADVENT_FROST_ROLE (Frost) until midnight UK, kept in
              the state file's expiries and swept like the festive roles. Each hit is announced (no pings) in
@@ -320,6 +321,11 @@ def _museum_text(s: dict) -> str:
             f"{n:,} reaction{'' if n == 1 else 's'}{where} on {s.get('date')}.")
 
 
+def _museum_empty_text() -> str:
+    return (f"The Ghost of Christmas Past went through everything you said in {adv.year()} and found no message "
+            "with a reaction on it. Your frame stays empty this year.")
+
+
 def museum_draw(client, user_id: int, ex: dict, day: int):
     """Draw (or fetch the cached) picture in the background, so it's ready when the page asks."""
     from lib.features import advent_museum as am
@@ -337,15 +343,19 @@ async def _museum(client, user_id: int, day: int, already: bool) -> Grant:
     r = adv.reward_of(adv.load_state(), user_id, day)
     if r.get("fallback"):
         return Grant(f"This one gave you {int(r['fallback']):,} UKPence.")
+    if r.get("empty"):
+        return Grant(_museum_empty_text(), data={"empty": True})
     ex = r.get("exhibit")
     if not ex:
         ex = await am.find_exhibit(client, user_id, adv.year())
         if ex is None:
+            # Nothing to hang: the door says so, and pays nothing (Owen, 7 Dec 2026). Kept, so it isn't looked for twice.
             log.info("advent: nothing of %s's to hang (window %s)", user_id, day)
-            if already:
-                return Grant(f"The Ghost of Christmas Past couldn't find a message of yours from {adv.year()} "
-                             "with a reaction on it.")
-            return Grant("", ok=False)          # the usual prize instead (open_door's fall back)
+            async with adv._open_lock:
+                state = adv.load_state()
+                adv.set_reward(state, user_id, day, empty=True)
+                adv.save_state(state)
+            return Grant(_museum_empty_text(), data={"empty": True})
         ex["channel"] = am.channel_name(client, ex["channel_id"])
         async with adv._open_lock:
             state = adv.load_state()

@@ -972,6 +972,8 @@ def view_for(user_id: int, now: Optional[dt.datetime] = None) -> dict:
             if r.get("kind") == "museum" and r.get("exhibit") and not r.get("fallback"):
                 from lib.features.advent_museum import summary
                 w["exhibit"] = summary(r["exhibit"], r["exhibit"].get("channel"))   # the picture: /advent/museum/<day>
+            if r.get("kind") == "museum" and r.get("empty"):
+                w["empty"] = True                                                   # nothing of theirs had a reaction
             if r.get("kind") == "snowball" and not r.get("fallback"):
                 from lib.features.advent_rewards import snowball_view
                 w.update(snowball_view(r))
