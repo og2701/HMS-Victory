@@ -1,6 +1,6 @@
 """Advent door 8, the Ghost of Christmas Past (lib/features/advent_museum.py): picking a member's most-reacted message
 of the year from the chronicle, keeping it to public channels, the framed picture's HTML, and the door itself (no
-UKPence unless there's nothing to hang, test mode, the activity's picture route, the stats card)."""
+no UKPence, an empty frame said in words when there's nothing to hang, test mode, the activity's picture route, the stats card)."""
 
 import os
 import sqlite3
@@ -148,6 +148,11 @@ def test_public_channel_keeps_out_staff_rooms_private_threads_and_nsfw(am):
     assert not am.public_channel(client, 503)                   # private thread
     assert not am.public_channel(client, 505)                   # a thread in a staff room
     assert not am.public_channel(client, 999)                   # unknown (or an archived thread): skipped
+    guild.channels[506] = _Chan(506, name="📢｜minor-announcements")
+    guild.channels[507] = _Chan(507)
+    guild.channels[507].type = discord.ChannelType.news
+    guild.channels[508] = SimpleNamespace(id=508, type=discord.ChannelType.public_thread, parent=guild.channels[506])
+    assert not am.public_channel(client, 506) and not am.public_channel(client, 507) and not am.public_channel(client, 508)
     assert not am.public_channel(None, 500)
 
 
@@ -261,25 +266,27 @@ def test_scale_up_keeps_hard_pixels(am):
     assert am._scale_up(b"not a png") == b"not a png"
 
 
-def test_find_exhibit_skips_what_cant_be_hung_and_takes_a_gif_link(am, monkeypatch):
+def test_only_text_posts_are_hung(db, am, monkeypatch):
     from types import SimpleNamespace
+    assert am.text_only({"content": "hello", "attachments": []})
+    assert am.text_only({"content": "look https://x.y/z", "attachments": []}) and am.text_only({"content": "😂"})
+    for no in ({"content": "", "attachments": []}, {"content": "hi", "attachments": [{"filename": "a.png"}]},
+               {"content": "hi", "stickers": True}, {"content": "https://tenor.com/x"},
+               {"content": "https://a.b/c\nhttps://d.e/f"}):
+        assert not am.text_only(no)
     general = _Chan(500, name="general")
     guild = _museum_guild([general])
-    blank = {"message_id": 1, "channel_id": 500, "ts": T2026, "total": 9, "content": "", "attachments": [], "emojis": []}
-    link = {"message_id": 2, "channel_id": 500, "ts": T2026, "total": 5, "content": "https://tenor.com/x", "attachments": [],
-            "emojis": []}
-    monkeypatch.setattr(am, "ranked", lambda conn, uid, year: [blank, link])
+    first = {"message_id": 1, "channel_id": 500, "ts": T2026, "total": 9, "content": "words", "attachments": [], "emojis": []}
+    second = dict(first, message_id=2, total=5)
+    monkeypatch.setattr(am, "ranked", lambda conn, uid, year: [first, second])
 
-    async def fetch_message(mid):
-        if mid == 1:
-            return SimpleNamespace(content="", attachments=[], reactions=[], stickers=[], embeds=[])
-        gif = SimpleNamespace(type="gifv", url="https://tenor.com/x", thumbnail=SimpleNamespace(proxy_url="https://img/x.png", url=None))
-        return SimpleNamespace(content="https://tenor.com/x", attachments=[], reactions=[], stickers=[], embeds=[gif])
+    async def fetch_message(mid):                              # the first one has had a picture added since
+        pics = [SimpleNamespace(url="u", filename="a.png", content_type="image/png", width=1, height=1)] if mid == 1 else []
+        return SimpleNamespace(content="words", attachments=pics, reactions=[], stickers=[])
 
     general.fetch_message = fetch_message
     got = _run(am.find_exhibit(_client(guild), ME, 2026, conn_factory=lambda: SimpleNamespace(close=lambda: None)))
-    assert got["message_id"] == 2 and got["content"] == ""
-    assert got["attachments"] == [{"url": "https://img/x.png", "filename": "gif.gif", "content_type": "image/gif", "gif": True}]
+    assert got["message_id"] == 2
 
 
 def test_curator_note_is_steady_and_fits_the_message(am):
@@ -358,14 +365,15 @@ def test_museum_live_pays_nothing_and_hangs_the_message_once(adv, monkeypatch):
     assert again["outcome"] == "already" and again["text"] == r["text"] and found == [(ME, 2026)] and paid == []
 
 
-def test_museum_with_nothing_to_hang_pays_the_usual_prize(adv, monkeypatch):
+def test_museum_with_nothing_to_hang_says_so_and_pays_nothing(adv, monkeypatch):
     guild, paid, found, drawn = _museum_setup(adv, monkeypatch, exhibit=False)
     r = _run(adv.open_door(_client(guild), ME, 8))
-    assert len(paid) == 1 and 50 <= paid[0][1] <= 100 and "instead" in r["text"] and drawn == []
+    assert r["outcome"] == "opened" and paid == [] and drawn == [] and r["data"] == {"empty": True}
+    assert "found no message with a reaction" in r["text"] and "UKPence" not in r["text"]
     w = adv.view_for(ME)["windows"][7]
-    assert w["fallback"] == paid[0][1] and "exhibit" not in w
+    assert w["kind"] == "museum" and w["empty"] is True and "exhibit" not in w and "fallback" not in w
     again = _run(adv.open_door(_client(guild), ME, 8))
-    assert again["text"] == f"This one gave you {paid[0][1]:,} UKPence." and len(paid) == 1
+    assert again["outcome"] == "already" and again["text"] == r["text"] and paid == [] and len(found) == 1
 
 
 def test_museum_test_mode_shows_it_and_pays_nothing(adv, monkeypatch):
@@ -375,7 +383,7 @@ def test_museum_test_mode_shows_it_and_pays_nothing(adv, monkeypatch):
     guild, paid, found, drawn = _museum_setup(adv, monkeypatch, live=False, exhibit=False)
     adv.save_state({})
     r = _run(adv.open_door(_client(guild), ME, 8))
-    assert paid == [] and "you'd have got" in r["text"]
+    assert paid == [] and "found no message with a reaction" in r["text"] and r["data"] == {"empty": True}
 
 
 class _PicReq(_Req):

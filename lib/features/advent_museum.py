@@ -2,8 +2,10 @@
 the year in a gallery, framed, with a museum label beside it.
 
   find_exhibit   picks the message: the opener's own, from the calendar year, in a channel everyone can see,
-                 not deleted, most reactions in total (the chronicle, cross-checked with Discord's own counts).
-                 None when they have nothing with a reaction, and the door pays UKPence instead.
+                 not deleted, text only (no pictures, voice notes, files, stickers or bare links), most reactions
+                 in total (the chronicle, cross-checked with Discord's own counts).
+                 Announcement channels don't count. None when they have nothing with a reaction, and the door
+                 says so (it pays nothing).
   render_png     draws it as pixel art: build_html lays the room out on a 400 x 270 grid in three pixel typefaces,
                  headless Chrome (screenshot_html) draws that 1:1, and each pixel is then scaled up to a hard-edged
                  4 x 4 block. The PNG is cached in ADVENT_DIR/museum, so each exhibit is drawn once.
@@ -114,6 +116,8 @@ def ranked(conn: sqlite3.Connection, user_id: int, year: int, limit: int = CANDI
             r = rows.get(mid)
             if r is None or int(r[6]) != int(user_id) or r[7] or r[8] or not (lo <= int(r[5]) < hi):
                 continue
+            if not text_only({"content": r[3], "attachments": _attachments(r[4])}):
+                continue                               # only words are hung (Owen, 7 Dec 2026)
             emojis = sorted(({"emoji": meta[k][0], "id": meta[k][1], "animated": bool(meta[k][2]), "n": n}
                              for k, n in per[mid].items() if n > 0), key=lambda e: -e["n"])
             out.append({"message_id": mid, "channel_id": r[1], "parent_id": r[2], "content": r[3] or "",
@@ -122,6 +126,17 @@ def ranked(conn: sqlite3.Connection, user_id: int, year: int, limit: int = CANDI
             if len(out) >= limit:
                 return out
     return out
+
+
+_ONLY_LINKS = re.compile(r"(?:https?://\S+\s*)+")
+
+
+def text_only(ex: dict) -> bool:
+    """Words and nothing else: no picture, voice note, file or sticker, and not just a link (a GIF by another name)."""
+    text = (ex.get("content") or "").strip()
+    if not text or ex.get("attachments") or ex.get("stickers"):
+        return False
+    return not _ONLY_LINKS.fullmatch(text)
 
 
 def _attachments(raw) -> list[dict]:
@@ -139,7 +154,8 @@ def is_image(att: dict) -> bool:
 
 
 def public_channel(client, channel_id: int, parent_id: Optional[int] = None) -> bool:
-    """Everyone in the server can read it: not a staff room, not a private thread, not age-restricted. A thread the
+    """Everyone in the server can read it: not a staff room, not a private thread, not age-restricted, and not an
+    announcement channel. A thread the
     cache doesn't hold (archived) can't be vouched for, so it's skipped and the next message is tried."""
     guild = client.get_guild(config.GUILD_ID) if client is not None else None
     if guild is None:
@@ -160,7 +176,18 @@ def public_channel(client, channel_id: int, parent_id: Optional[int] = None) -> 
             return False
     except Exception:
         pass
+    if is_announcements(ch):
+        return False                                    # staff notices aren't anyone's own finest hour (Owen, 7 Dec 2026)
     return bool(ch.permissions_for(guild.default_role).view_channel)
+
+
+def is_announcements(ch) -> bool:
+    """An announcement channel: Discord's own kind, the server's two by id, or anything named like one."""
+    import discord
+    known = {getattr(config.CHANNELS, "ANNOUNCEMENTS", 0), getattr(config.CHANNELS, "MINOR_ANNOUNCEMENTS", 0)}
+    if getattr(ch, "type", None) == discord.ChannelType.news or getattr(ch, "id", None) in known:
+        return True
+    return "announcement" in str(getattr(ch, "name", "") or "").lower()
 
 
 async def find_exhibit(client, user_id: int, year: int, conn_factory: Callable = connect) -> Optional[dict]:
@@ -184,8 +211,8 @@ async def find_exhibit(client, user_id: int, year: int, conn_factory: Callable =
         if fresh is False:
             continue                                   # gone from Discord since: try the next one
         shown = fresh or cand
-        if not (shown.get("content") or "").strip() and not shown.get("attachments"):
-            continue                                   # a poll, a forward, a moving sticker: nothing to hang
+        if not text_only(shown):
+            continue                                   # edited into a picture post, a sticker, a bare link
         return shown
     return None
 
@@ -210,20 +237,7 @@ async def _refresh(client, cand: dict):
                            "width": a.width, "height": a.height,
                            "spoiler": bool(getattr(a, "is_spoiler", lambda: False)())}
                           for a in msg.attachments]
-    # A sticker, or a GIF posted as a link, is the picture when there's no other.
-    for st in getattr(msg, "stickers", None) or []:
-        url = getattr(st, "url", None)
-        if url and "lottie" not in str(getattr(st, "format", "")).lower():
-            out["attachments"].append({"url": str(url), "filename": "sticker.png", "content_type": "image/png",
-                                       "sticker": True})
-    for em in getattr(msg, "embeds", None) or []:
-        thumb = getattr(em, "thumbnail", None)
-        url = getattr(thumb, "proxy_url", None) or getattr(thumb, "url", None)
-        if getattr(em, "type", None) in ("gifv", "image") and url:
-            out["attachments"].append({"url": str(url), "filename": "gif.gif", "content_type": "image/gif", "gif": True})
-            if out["content"].strip() == str(getattr(em, "url", "") or ""):
-                out["content"] = ""                    # the link was the whole message: show the GIF, not its address
-            break
+    out["stickers"] = bool(getattr(msg, "stickers", None))
     live = []
     for r in msg.reactions:
         e = r.emoji
