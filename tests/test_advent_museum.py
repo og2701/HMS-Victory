@@ -223,6 +223,65 @@ def test_build_html_with_a_picture_and_a_lost_one(am):
     assert am.curator_note(_ex(am, attachments=pic, content="", image_lost=True)).startswith("The original image")
 
 
+def test_build_html_is_pixel_art_on_the_grid(am):
+    page = am.build_html(_ex(am), name="Piggy", avatar="data:x", channel="general")
+    assert 'id="wall" width="400" height="270"' in page and "font-family:'Tiny'" in page
+    assert "fonts.googleapis" not in page and "border-radius" not in page and "gradient" not in page
+    assert (am.GRID_W * am.SCALE, am.GRID_H * am.SCALE) == (1600, 1080)
+
+
+def test_build_html_other_things_a_message_can_be(am):
+    pic = {"filename": "a.png", "content_type": "image/png", "url": "https://x/a.png"}
+    covered = am.build_html(_ex(am, attachments=[dict(pic, spoiler=True)]), name="A", avatar="x", channel="g",
+                            image="data:image/jpeg;secret")
+    assert "behind a curtain" in covered and "data:image/jpeg;secret" not in covered
+    two = am.build_html(_ex(am, attachments=[pic, pic]), name="A", avatar="x", channel="g", image="data:i", image_size=(800, 400))
+    assert 'class="more">+1<' in two and "Text and images on Discord" in two and "width:152px;height:76px" in two
+    film = _ex(am, content="", attachments=[{"filename": "Gulp.mp4", "content_type": "video/mp4"}])
+    page = am.build_html(film, name="A", avatar="x", channel="g")
+    assert "Gulp.mp4" in page and 'class="play"' in page and "Video on Discord" in page
+    assert am.curator_note(film).startswith("A moving picture")
+    assert am.medium(_ex(am, content="", attachments=[dict(pic, gif=True)])) == "GIF on Discord"
+    assert am.medium(_ex(am, content="", attachments=[dict(pic, sticker=True)])) == "Sticker on Discord"
+    assert 'class="jumbo"' in am.build_html(_ex(am, content="😂😂"), name="A", avatar="x", channel="g")
+    assert 'class="jumbo"' not in am.build_html(_ex(am, content="42"), name="A", avatar="x", channel="g")
+    assert "plainface" in am.build_html(_ex(am), name="Привет", avatar="x", channel="g")
+
+
+def test_scale_up_keeps_hard_pixels(am):
+    import io
+    from PIL import Image
+    small = Image.new("RGB", (am.GRID_W, am.GRID_H), (10, 20, 30))
+    small.putpixel((1, 0), (200, 0, 0))
+    buf = io.BytesIO()
+    small.save(buf, format="PNG")
+    big = Image.open(io.BytesIO(am._scale_up(buf.getvalue())))
+    assert big.size == (1600, 1080)
+    assert big.getpixel((4, 0)) == (200, 0, 0) and big.getpixel((7, 3)) == (200, 0, 0) and big.getpixel((8, 0)) == (10, 20, 30)
+    assert am._scale_up(b"not a png") == b"not a png"
+
+
+def test_find_exhibit_skips_what_cant_be_hung_and_takes_a_gif_link(am, monkeypatch):
+    from types import SimpleNamespace
+    general = _Chan(500, name="general")
+    guild = _museum_guild([general])
+    blank = {"message_id": 1, "channel_id": 500, "ts": T2026, "total": 9, "content": "", "attachments": [], "emojis": []}
+    link = {"message_id": 2, "channel_id": 500, "ts": T2026, "total": 5, "content": "https://tenor.com/x", "attachments": [],
+            "emojis": []}
+    monkeypatch.setattr(am, "ranked", lambda conn, uid, year: [blank, link])
+
+    async def fetch_message(mid):
+        if mid == 1:
+            return SimpleNamespace(content="", attachments=[], reactions=[], stickers=[], embeds=[])
+        gif = SimpleNamespace(type="gifv", url="https://tenor.com/x", thumbnail=SimpleNamespace(proxy_url="https://img/x.png", url=None))
+        return SimpleNamespace(content="https://tenor.com/x", attachments=[], reactions=[], stickers=[], embeds=[gif])
+
+    general.fetch_message = fetch_message
+    got = _run(am.find_exhibit(_client(guild), ME, 2026, conn_factory=lambda: SimpleNamespace(close=lambda: None)))
+    assert got["message_id"] == 2 and got["content"] == ""
+    assert got["attachments"] == [{"url": "https://img/x.png", "filename": "gif.gif", "content_type": "image/gif", "gif": True}]
+
+
 def test_curator_note_is_steady_and_fits_the_message(am):
     ex = _ex(am, content="Can i get six reacts")
     assert am.curator_note(ex) == am.curator_note(ex)

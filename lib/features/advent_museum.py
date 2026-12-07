@@ -4,8 +4,9 @@ the year in a gallery, framed, with a museum label beside it.
   find_exhibit   picks the message: the opener's own, from the calendar year, in a channel everyone can see,
                  not deleted, most reactions in total (the chronicle, cross-checked with Discord's own counts).
                  None when they have nothing with a reaction, and the door pays UKPence instead.
-  render_png     draws it (templates via build_html, headless Chrome via screenshot_html) and caches the PNG in
-                 ADVENT_DIR/museum, so each exhibit is drawn once.
+  render_png     draws it as pixel art: build_html lays the room out on a 400 x 270 grid in three pixel typefaces,
+                 headless Chrome (screenshot_html) draws that 1:1, and each pixel is then scaled up to a hard-edged
+                 4 x 4 block. The PNG is cached in ADVENT_DIR/museum, so each exhibit is drawn once.
 
 The chronicle is read through its own read-only connection (never the recorder's shared one), by indexes only:
 reactions(author_id, ts) for the reactions on their messages, reaction_counts by message id, messages by id.
@@ -39,8 +40,8 @@ LINE_LIMIT = 9
 TOP_EMOJIS = 4                 # reactions listed on the label
 # Reactions left off the label (they still count): it hangs in a gallery.
 UNHUNG = {"\U0001F346", "\U0001F351", "\U0001F4A6", "\U0001F595", "\U0001F51E"}
-W, H = 800, 540                # the design size; drawn at ZOOM for a crisp image
-ZOOM = 2
+GRID_W, GRID_H = 400, 270      # the pixel-art grid: the page is drawn 1:1 on it
+SCALE = 4                      # ...and each grid pixel becomes SCALE x SCALE in the PNG (1600 x 1080)
 
 
 # ---------------------------------------------------------------------------
@@ -182,7 +183,10 @@ async def find_exhibit(client, user_id: int, year: int, conn_factory: Callable =
         fresh = await _refresh(client, cand)
         if fresh is False:
             continue                                   # gone from Discord since: try the next one
-        return fresh or cand
+        shown = fresh or cand
+        if not (shown.get("content") or "").strip() and not shown.get("attachments"):
+            continue                                   # a poll, a forward, a moving sticker: nothing to hang
+        return shown
     return None
 
 
@@ -203,7 +207,23 @@ async def _refresh(client, cand: dict):
     out = dict(cand)
     out["content"] = msg.content or ""
     out["attachments"] = [{"url": a.url, "filename": a.filename, "content_type": a.content_type,
-                           "width": a.width, "height": a.height} for a in msg.attachments]
+                           "width": a.width, "height": a.height,
+                           "spoiler": bool(getattr(a, "is_spoiler", lambda: False)())}
+                          for a in msg.attachments]
+    # A sticker, or a GIF posted as a link, is the picture when there's no other.
+    for st in getattr(msg, "stickers", None) or []:
+        url = getattr(st, "url", None)
+        if url and "lottie" not in str(getattr(st, "format", "")).lower():
+            out["attachments"].append({"url": str(url), "filename": "sticker.png", "content_type": "image/png",
+                                       "sticker": True})
+    for em in getattr(msg, "embeds", None) or []:
+        thumb = getattr(em, "thumbnail", None)
+        url = getattr(thumb, "proxy_url", None) or getattr(thumb, "url", None)
+        if getattr(em, "type", None) in ("gifv", "image") and url:
+            out["attachments"].append({"url": str(url), "filename": "gif.gif", "content_type": "image/gif", "gif": True})
+            if out["content"].strip() == str(getattr(em, "url", "") or ""):
+                out["content"] = ""                    # the link was the whole message: show the GIF, not its address
+            break
     live = []
     for r in msg.reactions:
         e = r.emoji
@@ -251,11 +271,17 @@ def curator_note(ex: dict) -> str:
     pics = [a for a in ex.get("attachments") or [] if is_image(a)]
     n = int(ex.get("total") or 0)
     pick = int(ex["message_id"])
+    others = [a for a in ex.get("attachments") or [] if not is_image(a)]
     notes = []
-    if pics and ex.get("image_lost"):
+    if pics and pics[0].get("spoiler"):
+        notes.append("The artist asked that it be kept covered. It drew a crowd anyway.")
+    elif pics and ex.get("image_lost"):
         notes.append("The original image has not survived. Its reputation has.")
     elif pics and not text:
         notes.append("The artist let the picture do the talking. It was heard.")
+    elif others and not text:
+        notes.append("A moving picture, which a frame can't show. You had to be there."
+                     if _kind(others[0]) == "video" else "The work itself is kept in the archive. Its reception is on record.")
     if "react" in text.lower():
         notes.append(("The artist asked for reactions. Unusually, the public obliged.",
                       f"Commissioned by the artist, who asked for reactions. The public delivered {n:,}.")[pick % 2])
@@ -278,17 +304,34 @@ def curator_note(ex: dict) -> str:
     return notes[pick % len(notes)]
 
 
+def _kind(att: dict) -> str:
+    """What an attachment is, in a word for the label."""
+    ct = str(att.get("content_type") or "")
+    name = str(att.get("filename") or "").lower()
+    if att.get("sticker"):
+        return "sticker"
+    if att.get("gif") or ct == "image/gif" or name.endswith(".gif"):
+        return "GIF"
+    if is_image(att):
+        return "image"
+    if ct.startswith("video/") or name.endswith((".mp4", ".mov", ".webm")):
+        return "video"
+    if ct.startswith("audio/") or name.endswith((".mp3", ".ogg", ".wav", ".m4a")):
+        return "sound"
+    return "attachment"
+
+
 def medium(ex: dict) -> str:
     text = bool((ex.get("content") or "").strip())
-    pics = any(is_image(a) for a in ex.get("attachments") or [])
-    other = any(not is_image(a) for a in ex.get("attachments") or [])
-    if pics and text:
-        return "Text and image on Discord"
-    if pics:
-        return "Image on Discord"
-    if other and text:
-        return "Text and attachment on Discord"
-    return "Text on Discord"
+    atts = ex.get("attachments") or []
+    pics = [a for a in atts if is_image(a)]
+    shown = pics or atts
+    if not shown:
+        return "Text on Discord"
+    noun = _kind(shown[0])
+    if pics and len(pics) > 1 and noun == "image":
+        noun = "images"
+    return f"Text and {noun} on Discord" if text else f"{noun[0].upper()}{noun[1:]} on Discord"
 
 
 def nice_date(ts: int) -> str:
@@ -417,176 +460,461 @@ def _emoji_html(e: dict) -> str:
     return f'<span class="uemoji">{esc(e.get("emoji") or "")}</span>'
 
 
+def _fonts_css() -> str:
+    """The three pixel fonts, inlined (data/fonts, all OFL) so the page needs no network for its type."""
+    global _FONTS_CSS
+    if _FONTS_CSS is None:
+        root = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "fonts")
+        out = []
+        for family, name in (("Jacquard", "Jacquard12.ttf"), ("Jersey", "Jersey10.ttf"), ("Tiny", "Tiny5.ttf")):
+            try:
+                with open(os.path.join(root, name), "rb") as f:
+                    b64 = base64.b64encode(f.read()).decode()
+                out.append(f"@font-face{{font-family:'{family}';src:url(data:font/ttf;base64,{b64}) format('truetype');}}")
+            except OSError:
+                log.warning("advent museum: font %s is missing", name)
+        _FONTS_CSS = "\n".join(out)
+    return _FONTS_CSS
+
+
+_FONTS_CSS: Optional[str] = None
+
+
+def _pixel_circle(d: int) -> str:
+    """A CSS clip-path polygon for a circle of diameter d with stepped (not smoothed) edges."""
+    r = d / 2
+    spans = []
+    for y in range(d):
+        w = int((r * r - (y + 0.5 - r) ** 2) ** 0.5 + 0.5)
+        spans.append((int(r) - w, int(r) + w))
+    pts = []
+    for y, (lo, _) in enumerate(spans):
+        pts += [(lo, y), (lo, y + 1)]
+    for y in range(d - 1, -1, -1):
+        hi = spans[y][1]
+        pts += [(hi, y + 1), (hi, y)]
+    return "polygon(" + ",".join(f"{x}px {y}px" for x, y in pts) + ")"
+
+
+_EMOJI_ONLY = re.compile(
+    "^(?:[\U0001F000-\U0001FAFF\u2600-\u27BF\u2190-\u21FF\u2B00-\u2BFF\u2300-\u23FF\u00A9\u00AE\u203C\u2049\u2122\u2139\u3030\u303D\u3297\u3299]"
+    "|[\uFE0F\u200D\u20E3\U000E0020-\U000E007F]|[#*0-9]\uFE0F?\u20E3|\\s)+$")
+
+
+def _only_emoji(text: str) -> bool:
+    """Nothing but a few emoji: Discord draws those big, and so does the frame."""
+    t = (text or "").strip()
+    return bool(t) and len(t) <= 24 and bool(_EMOJI_ONLY.match(t)) and not t.isdigit()
+
+
+def _large_face_has(text: str) -> bool:
+    """Whether Jersey 10 (Latin only) can set this. Greek, Cyrillic and the like go in Tiny5, which has them."""
+    return not any(0x0370 <= ord(ch) <= 0x1FFF for ch in text or "")
+
+
+def _fit(size, max_w: int, max_h: int) -> Optional[tuple[int, int]]:
+    """A picture's whole-pixel size on the grid, kept inside max_w x max_h."""
+    try:
+        w, h = int(size[0]), int(size[1])
+    except (TypeError, ValueError, IndexError):
+        return None
+    if w <= 0 or h <= 0:
+        return None
+    k = min(max_w / w, max_h / h)
+    return max(1, round(w * k)), max(1, round(h * k))
+
+
 def build_html(ex: dict, *, name: str, avatar: str, channel: str, door: int = 8,
                name_of: Callable = lambda kind, i: None, image: Optional[str] = None,
-               member_since: Optional[int] = None) -> str:
-    """The gallery wall. `image` is the message's picture as a data URI (or URL), when there is one to show."""
+               member_since: Optional[int] = None, image_size=None) -> str:
+    """The gallery wall, as a GRID_W x GRID_H page where one CSS pixel is one pixel of the pixel art (render_png
+    draws it at 1:1 and scales it up). `image` is the message's picture as a data URI (or URL), when there is one
+    to show, and `image_size` its (width, height) when known."""
     when = dt.datetime.fromtimestamp(int(ex["ts"]), UK)
-    stamp = when.strftime("%d/%m/%Y %H:%M")
+    day, hm = when.strftime("%d/%m/%Y"), when.strftime("%H:%M")
     text = clip(ex.get("content") or "")
     body = format_content(text, name_of) if text else ""
     pics = [a for a in ex.get("attachments") or [] if is_image(a)]
-    picture = ""
-    if image:
-        picture = f'<img class="pic" src="{esc(image)}">'
+    lines = text.count("\n") + 1 if text else 0
+    # A long message is set in the small face, and so is one in a script the large face can't draw.
+    small = len(text) > 150 or lines >= 5 or not _large_face_has(text) or (bool(pics) and (len(text) > 40 or lines > 2))
+    big_emoji = _only_emoji(text) or body.startswith('<div class="jumbo">')
+    others = [a for a in ex.get("attachments") or [] if not is_image(a)]
+    picture, fit = "", None
+    if pics and pics[0].get("spoiler"):
+        picture = '<div class="lost">Kept behind a curtain. The artist marked it a spoiler.</div>'
+    elif image:
+        fit = _fit(image_size, 192, 94 if not text else 60 if big_emoji else 68 if small else 76)
+        dims = f' style="width:{fit[0]}px;height:{fit[1]}px"' if fit else ""
+        picture = f'<img class="pic" src="{esc(image)}"{dims}>'
+        if len(pics) > 1:                                      # one frame, one picture: the rest are counted
+            picture = f'<div class="hung">{picture}<span class="more">+{len(pics) - 1}</span></div>'
     elif pics:
         picture = '<div class="lost">The picture that hung here has not survived.</div>'
-    size = "long" if len(text) > 200 or text.count("\n") >= 4 else "mid" if len(text) > 90 or "\n" in text else ""
+    elif others:
+        mark = '<span class="play"></span>' if _kind(others[0]) == "video" else ""
+        picture = f'<div class="file">{mark}<span class="fn">{esc(others[0].get("filename") or "attachment")}</span></div>'
+    wide = bool(picture) or small or len(text) > 56 or lines >= 3
     n = int(ex.get("total") or 0)
     tops = [e for e in ex.get("emojis") or [] if e.get("id") or e.get("emoji") not in UNHUNG][:TOP_EMOJIS]
     reacts = "".join(f'<span class="r">{_emoji_html(e)}<span class="rn">{int(e["n"]):,}</span></span>' for e in tops)
     since = f"Member since {member_since}" if member_since else "Member of UK Place"
-    return _TEMPLATE.format(
-        W=W, H=H, ZOOM=ZOOM, door=door, year=when.year,
-        name=esc(name), avatar=esc(avatar), stamp=esc(stamp), channel=esc(channel),
-        body=body, picture=picture, body_cls=size,
-        work_cls=" ".join(c for c in ("has-pic" if picture else "", "wide" if size == "long" or picture else "") if c),
-        label_top=170,
-        date=esc(nice_date(ex["ts"])), medium=esc(medium(ex)), n=f"{n:,}", reacts_word="reaction" if n == 1 else "reactions",
-        reacts=reacts, note=esc(curator_note(ex)), since=esc(since),
-        accession=f"{when.year}.{door}.{int(ex['message_id']) % 10000:04d}",
-    )
-
-
-_TEMPLATE = """<!doctype html>
+    work_cls = " ".join(c for c in ("work", "has-pic" if picture else "", "wide" if wide else "") if c)
+    work_style = ""
+    if image and fit and len(text) <= 40:                      # a tall picture gets a narrower frame, not a bare wall
+        work_style = f' style="width:{max(150, fit[0] + 13)}px"'
+    if big_emoji and not body.startswith('<div class="jumbo">'):
+        body = f'<div class="jumbo">{body}</div>'
+    name_cls = "" if _large_face_has(name) else " plainface"
+    body_cls = " ".join(c for c in ("body", "small" if small else "", "short" if picture and not big_emoji else "") if c)
+    body_html = f'<div class="{body_cls}">{body}</div>' if body else ""
+    accession = f"{when.year}.{door}.{int(ex['message_id']) % 10000:04d}"
+    reacts_word = "reaction" if n == 1 else "reactions"
+    css = _CSS.replace("/*FONTS*/", _fonts_css()).replace("/*CIRCLE*/", _pixel_circle(24))
+    return f"""<!doctype html>
 <html><head><meta charset="utf-8">
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Libre+Caslon+Display&family=Libre+Caslon+Text:ital,wght@0,400;1,400&family=Hanken+Grotesk:wght@400;500;600&family=Noto+Sans+Symbols+2&display=swap');
-:root {{
-  --wall: #2f4437;          /* Victorian gallery green */
-  --skirting: #1c2a21;
-  --gilt: #c29d55;
-  --gilt-hi: #ead196;
-  --gilt-lo: #7a5a26;
-  --mount: #ece6d8;
-  --label: #f3efe6;
-  --ink: #26241f;
-  --ink-soft: #5d584d;
-  --lettering: #d8cdb2;
-  --velvet: #7c1d24;
-  --brass: #b8924f;
-  --holly: #1f4a2c;
-  --berry: #b3202a;
-  --chat: #313338;
-  --chat-text: #dbdee1;
-  --chat-faint: #949ba4;
-}}
-* {{ box-sizing: border-box; margin: 0; padding: 0; }}
-html, body {{ background: var(--wall); }}
-body {{ zoom: {ZOOM}; -webkit-font-smoothing: antialiased; }}
-.room {{ position: relative; z-index: 0; width: {W}px; height: {H}px; overflow: hidden; background: var(--wall);
-  font-family: 'Hanken Grotesk', 'Noto Sans Symbols 2', sans-serif; color: var(--ink); }}
-.lettering {{ position: absolute; right: 36px; top: 34px; text-align: right; color: var(--lettering); }}
-.lettering .t {{ font-family: 'Libre Caslon Display', serif; font-size: 31px; letter-spacing: -0.01em; line-height: 1.04; }}
-.lettering .s {{ margin-top: 8px; font-size: 13px; opacity: 0.72; }}
-.skirting {{ position: absolute; left: 0; right: 0; bottom: 0; height: 34px; background: var(--skirting); border-top: 3px solid #3c5446; }}
-.hang {{ position: absolute; left: 36px; top: 96px; bottom: 96px; width: 470px; display: flex; align-items: center; justify-content: center; }}
-/* the one picture light: its glow on the wall */
-.wash {{ position: absolute; z-index: -1; left: 50%; top: -250px; width: 640px; height: 500px; margin-left: -320px;
-  background: radial-gradient(closest-side, rgba(255,236,196,0.17), rgba(255,236,196,0.06) 60%, rgba(255,236,196,0)); }}
-.frame {{ position: relative; padding: 14px; background:
-  linear-gradient(135deg, var(--gilt-lo), var(--gilt-hi) 22%, var(--gilt) 45%, var(--gilt-hi) 70%, var(--gilt-lo));
-  box-shadow: 0 18px 30px rgba(0,0,0,0.45), 0 3px 6px rgba(0,0,0,0.4); }}
-.frame::after {{ content: ""; position: absolute; inset: 6px; border: 2px solid rgba(90,64,22,0.55);
-  box-shadow: inset 0 0 0 1px rgba(255,236,180,0.35); pointer-events: none; }}
-.light {{ position: absolute; left: 50%; top: -30px; width: 120px; margin-left: -60px; height: 30px; }}
-.light .arm {{ position: absolute; left: 57px; top: 8px; width: 6px; height: 22px; background: #8c6d35; }}
-.light .hood {{ position: absolute; left: 0; top: 0; width: 120px; height: 12px; border-radius: 6px 6px 10px 10px;
-  background: linear-gradient(#d9b874, #8c6d35); box-shadow: 0 2px 3px rgba(0,0,0,0.35); }}
-.holly {{ position: absolute; left: -26px; top: -22px; width: 82px; height: 68px; }}
-.mount {{ background: var(--mount); padding: 26px 28px; box-shadow: inset 0 2px 5px rgba(0,0,0,0.35); }}
-.work {{ width: 370px; min-height: 124px; background: var(--chat); padding: 14px 16px 16px; display: flex; gap: 12px; }}
-.work.wide {{ width: 400px; }}
-.avatar {{ width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0; object-fit: cover; background: #5865f2; }}
-.msg {{ min-width: 0; flex: 1; }}
-.head {{ display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }}
-.who {{ color: #f2f3f5; font-weight: 600; font-size: 16px; overflow: hidden; text-overflow: ellipsis; max-width: 190px; }}
-.when {{ color: var(--chat-faint); font-size: 11px; }}
-.body {{ margin-top: 4px; color: var(--chat-text); font-size: 20px; line-height: 1.35; overflow-wrap: anywhere;
-  max-height: 240px; overflow: hidden; }}
-.body.mid {{ font-size: 16px; line-height: 1.4; }}
-.body.long {{ font-size: 14px; line-height: 1.42; }}
-.has-pic .body {{ font-size: 15px; max-height: 64px; }}
-.body .h1 {{ font-size: 1.4em; font-weight: 600; color: #f2f3f5; line-height: 1.25; margin: 2px 0; }}
-.body .h2 {{ font-size: 1.22em; font-weight: 600; color: #f2f3f5; line-height: 1.25; margin: 2px 0; }}
-.body .h3 {{ font-size: 1.1em; font-weight: 600; color: #f2f3f5; }}
-.body .sub {{ font-size: 0.8em; color: var(--chat-faint); }}
-.body .quote {{ border-left: 3px solid #4e5058; padding-left: 9px; }}
-.body strong {{ color: #f2f3f5; font-weight: 600; }}
-.body code {{ background: #2b2d31; border-radius: 3px; padding: 0 3px; font-size: 0.88em; }}
-.body .mention {{ background: rgba(88,101,242,0.3); color: #c9cdfb; border-radius: 3px; padding: 0 2px; font-weight: 500; }}
-.body .link {{ color: #00a8fc; }}
-.body .spoiler {{ background: #1e1f22; color: #1e1f22; border-radius: 3px; }}
-.cemoji {{ width: 1.3em; height: 1.3em; vertical-align: -0.3em; object-fit: contain; }}
-.jumbo .cemoji, .jumbo img.emoji {{ width: 52px; height: 52px; }}
-img.emoji {{ width: 1.2em; height: 1.2em; vertical-align: -0.22em; }}
-.pic {{ display: block; margin-top: 8px; max-width: 100%; max-height: 230px; border-radius: 6px; object-fit: contain; }}
-.lost {{ margin-top: 8px; padding: 16px 12px; border: 1px dashed #4e5058; border-radius: 6px; color: var(--chat-faint);
-  font-size: 13px; font-style: italic; }}
-.label {{ position: absolute; left: 556px; top: {label_top}px; width: 214px; background: var(--label); padding: 15px 16px 13px;
-  box-shadow: 0 5px 10px rgba(0,0,0,0.3), 0 1px 2px rgba(0,0,0,0.3); }}
-.label .artist {{ font-weight: 600; font-size: 19px; line-height: 1.15; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }}
-.label .life {{ font-size: 13px; color: var(--ink-soft); margin-top: 2px; }}
-.label .title {{ margin-top: 11px; font-family: 'Libre Caslon Text', serif; font-style: italic; font-size: 16px; line-height: 1.25; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }}
-.label .title span {{ font-style: normal; }}
-.label .medium {{ font-size: 13px; color: var(--ink-soft); margin-top: 2px; }}
-.label .count {{ margin-top: 11px; font-size: 14px; font-weight: 600; }}
-.label .reacts {{ margin-top: 4px; display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 14px; }}
-.label .r {{ display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }}
-.label .rn {{ font-variant-numeric: tabular-nums; color: var(--ink-soft); }}
-.label img.emoji, .label .cemoji {{ width: 18px; height: 18px; vertical-align: -3px; }}
-.label .note {{ margin-top: 11px; font-size: 14px; line-height: 1.38; }}
-.label .acc {{ margin-top: 10px; font-size: 11px; color: var(--ink-soft); }}
-.rope {{ position: absolute; left: 0; bottom: 0; width: 540px; height: 90px; }}
+{css}
 </style></head>
 <body>
 <div class="room">
-  <div class="lettering"><div class="t">The Ghost of<br>Christmas Past</div><div class="s">Window {door}. The UK Place collection, {year}</div></div>
-  <div class="hang"><div class="frame">
-    <div class="wash"></div>
-    <div class="light"><div class="arm"></div><div class="hood"></div></div>
-    <div class="mount"><div class="work {work_cls}">
-      <img class="avatar" src="{avatar}">
+  <canvas id="wall" width="{GRID_W}" height="{GRID_H}"></canvas>
+  <div class="lettering"><div class="t">The Ghost of<br>Christmas Past</div><div class="s">Window {door}. UK Place, {when.year}</div></div>
+  <div class="frame" id="frame"><div class="mount"><div class="{work_cls}"{work_style}>
+    <div class="row">
+      <img class="avatar" src="{esc(avatar)}">
       <div class="msg">
-        <div class="head"><span class="who">{name}</span><span class="when">{stamp}</span></div>
-        <div class="body {body_cls}">{body}</div>
-        {picture}
+        <div class="head"><span class="who{name_cls}">{esc(name)}</span><span class="when">{esc(day)} {esc(hm)}</span></div>
+        {body_html}
       </div>
-    </div></div>
-    <svg class="holly" viewBox="0 0 96 80">
-      <path d="M48 44 C38 30 22 22 4 24 C9 27 8 31 4 33 C10 34 11 38 8 41 C14 41 16 45 14 49 C20 47 24 50 24 54 C30 50 40 48 48 44 Z" fill="var(--holly)"/>
-      <path d="M48 44 C38 30 22 22 4 24" fill="none" stroke="#2f6a40" stroke-width="1.2"/>
-      <path d="M50 42 C56 28 70 16 88 12 C84 17 86 20 90 23 C84 25 83 29 86 33 C80 32 77 36 78 40 C72 38 68 41 67 45 C62 41 56 41 50 42 Z" fill="#245534"/>
-      <path d="M50 42 C56 28 70 16 88 12" fill="none" stroke="#357a4a" stroke-width="1.2"/>
-      <circle cx="44" cy="47" r="5.5" fill="var(--berry)"/><circle cx="53" cy="48" r="5.5" fill="var(--berry)"/><circle cx="48" cy="55" r="5.5" fill="var(--berry)"/>
-      <circle cx="42.5" cy="45.5" r="1.6" fill="rgba(255,255,255,0.5)"/><circle cx="51.5" cy="46.5" r="1.6" fill="rgba(255,255,255,0.5)"/><circle cx="46.5" cy="53.5" r="1.6" fill="rgba(255,255,255,0.5)"/>
-    </svg>
-  </div></div>
-  <div class="label">
-    <div class="artist">{name}</div>
-    <div class="life">{since}</div>
-    <div class="title">Message in #{channel}, <span>{year}</span></div>
-    <div class="medium">{medium}</div>
-    <div class="count">{n} {reacts_word}</div>
+    </div>
+    {picture}
+  </div></div></div>
+  <div class="label" id="label">
+    <div class="artist{name_cls}">{esc(name)}</div>
+    <div class="life">{esc(since)}</div>
+    <div class="title">Message in #{esc(channel)}, {when.year}</div>
+    <div class="medium">{esc(medium(ex))}</div>
+    <div class="count">{n:,} {reacts_word}</div>
     <div class="reacts">{reacts}</div>
-    <div class="note">{note}</div>
+    <div class="note">{esc(curator_note(ex))}</div>
     <div class="acc">Gift of the artist. {accession}</div>
   </div>
-  <div class="skirting"></div>
-  <svg class="rope" viewBox="0 0 540 90">
-    <path d="M 34 34 Q 270 96 506 34" fill="none" stroke="#4a1015" stroke-width="11" stroke-linecap="round"/>
-    <path d="M 34 34 Q 270 96 506 34" fill="none" stroke="var(--velvet)" stroke-width="7.5" stroke-linecap="round"/>
-    <path d="M 34 32 Q 270 92 506 32" fill="none" stroke="rgba(255,190,190,0.18)" stroke-width="1.6"/>
-    <rect x="27" y="28" width="14" height="70" fill="var(--brass)"/><rect x="499" y="28" width="14" height="70" fill="var(--brass)"/>
-    <circle cx="34" cy="24" r="10" fill="var(--brass)"/><circle cx="506" cy="24" r="10" fill="var(--brass)"/>
-    <circle cx="31" cy="21" r="3.5" fill="rgba(255,240,200,0.45)"/><circle cx="503" cy="21" r="3.5" fill="rgba(255,240,200,0.45)"/>
-  </svg>
+  <canvas id="front" width="{GRID_W}" height="{GRID_H}"></canvas>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@twemoji/api@15.1.0/dist/twemoji.min.js" crossorigin="anonymous"></script>
 <script>if (window.twemoji) twemoji.parse(document.body, {{folder: 'svg', ext: '.svg'}});</script>
+<script>
+{_JS}
+</script>
 </body></html>
+"""
+
+
+# Everything is on a 400 x 270 grid. Type is three pixel faces at the size where one font unit is one grid pixel:
+# Jacquard 12 (21px) for the lettering on the wall, Jersey 10 (18.667px) for names and the message, Tiny5 (8px) for
+# the small print. Line heights keep each baseline on a whole pixel. Nothing is smoothed, rounded or blurred.
+_CSS = """
+/*FONTS*/
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: #3a0f16; }
+body { font-synthesis: none; -webkit-font-smoothing: none; }
+.room { position: relative; width: 400px; height: 270px; overflow: hidden; background: #5a1a23;
+  font-family: 'Tiny', sans-serif; font-size: 8px; line-height: 9px; color: #2a221c; }
+canvas { position: absolute; left: 0; top: 0; }
+#front { z-index: 5; }
+.big { font-family: 'Jersey', 'Tiny', sans-serif; font-size: 18.6667px; line-height: 12px; }
+.lettering { position: absolute; right: 10px; top: 13px; text-align: right; color: #f0d68a; text-shadow: 1px 1px 0 #2b0a10; }
+.lettering .t { font-family: 'Jacquard', 'Jersey', serif; font-size: 21px; line-height: 17px; }
+.lettering .s { margin-top: 5px; color: #dcb6a2; }
+
+.frame { position: absolute; left: 14px; top: 50px; padding: 11px; }
+.mount { background: #e9e0c8; padding: 9px 10px; box-shadow: inset 1px 1px 0 #a99c7c, inset 2px 2px 0 #cfc4a6; }
+.work { width: 170px; min-height: 40px; background: #313338; padding: 6px 7px 6px 6px;
+  box-shadow: -1px -1px 0 #a99c7c, 1px 1px 0 #fffbea; }
+.work.wide { width: 206px; }
+.row { display: flex; gap: 6px; }
+.avatar { width: 24px; height: 24px; flex-shrink: 0; object-fit: cover; background: #5865f2; clip-path: /*CIRCLE*/; }
+.msg { min-width: 0; flex: 1; }
+.head { display: flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+.who { font-family: 'Jersey', 'Tiny', sans-serif; font-size: 18.6667px; line-height: 12px; color: #f2f3f5;
+  overflow: hidden; text-overflow: ellipsis; max-width: 96px; padding-bottom: 3px; margin-bottom: -3px; }
+.wide .who { max-width: 118px; }
+.head.stack { display: block; }
+.head.stack .who { display: block; max-width: 100%; }
+.head.stack .when { display: block; }
+.when { color: #949ba4; }
+.body { margin-top: 1px; color: #dbdee1; font-family: 'Jersey', 'Tiny', sans-serif; font-size: 18.6667px; line-height: 14px;
+  overflow-wrap: anywhere; max-height: 98px; overflow: hidden; position: relative; }
+.body.small { font-family: 'Tiny', sans-serif; font-size: 8px; line-height: 9px; max-height: 99px; }
+.body.short { max-height: 28px; }
+.body.small.short { max-height: 36px; }
+.body .h1, .body .h2, .body .h3 { font-family: 'Jersey', 'Tiny', sans-serif; font-size: 18.6667px; line-height: 14px; color: #ffffff; }
+.body .sub { font-family: 'Tiny', sans-serif; font-size: 8px; color: #949ba4; }
+.body .quote { border-left: 2px solid #4e5058; padding-left: 4px; }
+.body strong { font-weight: normal; color: #ffffff; }
+.body.small strong { text-shadow: 1px 0 0 #ffffff; letter-spacing: 1px; }
+.body em { font-style: normal; }
+.body u { text-decoration-thickness: 1px; text-underline-offset: 1px; }
+.body s { text-decoration-thickness: 1px; }
+.body code { font-family: inherit; background: #1e1f22; padding: 0 2px; }
+.body .mention { background: #3c4270; color: #c9cdfb; padding: 0 1px; }
+.body .link { color: #4fb4ff; }
+.body .spoiler { background: #111214; color: #111214; }
+.cemoji, img.emoji { width: 11px; height: 11px; vertical-align: -2px; object-fit: contain; }
+.body.small .cemoji, .body.small img.emoji { width: 8px; height: 8px; vertical-align: -1px; }
+.jumbo { line-height: 34px; }
+.jumbo .cemoji, .jumbo img.emoji { width: 32px; height: 32px; vertical-align: -9px; }
+.pic { display: block; margin-top: 5px; max-width: 192px; max-height: 92px; }
+.hung { position: relative; width: fit-content; margin-top: 5px; }
+.hung .pic { margin-top: 0; }
+.more { position: absolute; right: 2px; bottom: 2px; background: #111214; color: #f2f3f5; padding: 1px 3px 1px 2px; }
+.file { margin-top: 5px; display: flex; align-items: center; gap: 6px; background: #2b2d31; box-shadow: 0 0 0 1px #1e1f22;
+  padding: 7px 7px; color: #dbdee1; }
+.file .fn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.play { flex-shrink: 0; width: 4px; height: 7px; background: #f2f3f5;
+  clip-path: polygon(0 0, 1px 0, 1px 1px, 2px 1px, 2px 2px, 3px 2px, 3px 3px, 4px 3px, 4px 4px, 3px 4px, 3px 5px, 2px 5px, 2px 6px, 1px 6px, 1px 7px, 0 7px); }
+.lost { margin-top: 5px; padding: 9px 6px; border: 1px dashed #5d6069; color: #949ba4; }
+
+.label { position: absolute; left: 274px; top: 70px; width: 116px; background: #f3ecd8; padding: 7px 8px 6px;
+  box-shadow: inset -1px -1px 0 #cdbf9f, inset 1px 1px 0 #fffaea; }
+.label .artist { font-family: 'Jersey', 'Tiny', sans-serif; font-size: 18.6667px; line-height: 12px; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: 1px; margin-bottom: 1px; }
+.plainface { font-family: 'Tiny', sans-serif !important; font-size: 8px !important; }
+.body.cut::after { content: '\\2026'; position: absolute; right: 0; bottom: 0; padding-left: 3px; background: #313338; color: #949ba4; }
+.label .life, .label .medium, .label .acc, .label .rn { color: #7a6d58; }
+.label .title { margin-top: 6px; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.label .count { margin-top: 6px; font-family: 'Jersey', 'Tiny', sans-serif; font-size: 18.6667px; line-height: 12px; }
+.label .reacts { margin-top: 3px; display: flex; flex-wrap: wrap; gap: 2px 6px; }
+.label .r { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.label img.emoji, .label .cemoji { width: 10px; height: 10px; vertical-align: 0; }
+.label .note { margin-top: 6px; }
+.label .acc { margin-top: 6px; }
+"""
+
+
+# The room is painted by hand on two canvases, one pixel at a time, once the frame and the label know their size:
+# damask wallpaper lit by the picture light (five reds, 4x4 ordered dither), the gilt frame, panelling and floor
+# behind the page; the lamp, the holly and the rope in front of it.
+_JS = r"""
+(function () {
+  var W = 400, H = 270, T = 11, WY = 224, FY = 259;
+  var RED = ['#2e080e', '#421018', '#561821', '#6a222a', '#7f2e32', '#96403d'];
+  var G0 = '#2e1c08', G1 = '#6e4a17', G2 = '#a97a26', G3 = '#d7a941', G4 = '#f6dd83';
+  var D0 = '#170d08', D1 = '#27170e', D2 = '#372114', D3 = '#4d301c';
+  var BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+  var DAMASK = [
+    '.......##.......',
+    '......#..#......',
+    '.....#.##.#.....',
+    '....#.####.#....',
+    '.....#.##.#.....',
+    '......#..#......',
+    '.......##.......',
+    '................',
+    '#..............#',
+    '.#............#.',
+    '#.#..........#.#',
+    '##.#........#.##',
+    '#.#..........#.#',
+    '.#............#.',
+    '#..............#',
+    '................'];
+  var LEAF = [
+    '.....o......o......o.....',
+    '....ogo....ogo....ogo....',
+    '...ogGgo..ogGgo..ogGgoo..',
+    '.oogGGGgoogGGGgoogGGGGgo.',
+    'ogGGGGGGGGGGGGGGGGGGGGGgo',
+    'ovvvvvvvvvvvvvvvvvvvvvGgo',
+    'oggggggggggggggggggggggo.',
+    '.ooggggoogggggooggggggo..',
+    '...oggo..ogggo..oggggo...',
+    '....ogo...ogo....ogo.....',
+    '.....o.....o......o......'];
+  var BERRY = [
+    '.ddd.',
+    'dwRrd',
+    'dRrrd',
+    'drrrd',
+    '.ddd.'];
+  var INK = {o: '#0d2614', g: '#1f5229', G: '#35793d', v: '#6fae5e', d: '#6b0d16', r: '#c0222d', R: '#e8555a', w: '#ffd9cf'};
+
+  var frame = document.getElementById('frame'), label = document.getElementById('label');
+  var wall = document.getElementById('wall').getContext('2d'), front = document.getElementById('front').getContext('2d');
+
+  function rgb(hex) { return [parseInt(hex.substr(1, 2), 16), parseInt(hex.substr(3, 2), 16), parseInt(hex.substr(5, 2), 16)]; }
+  function px(ctx, x, y, c) { ctx.fillStyle = c; ctx.fillRect(x, y, 1, 1); }
+  function box(ctx, x, y, w, h, c) { if (w > 0 && h > 0) { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); } }
+  function sprite(ctx, rows, x, y, flip, turn) {
+    for (var r = 0; r < rows.length; r++) for (var c = 0; c < rows[r].length; c++) {
+      var ch = rows[r][c];
+      if (ch === '.') continue;
+      var u = flip ? rows[r].length - 1 - c : c;
+      if (turn) px(ctx, x + r, y + u, INK[ch]); else px(ctx, x + u, y + r, INK[ch]);
+    }
+  }
+
+  function place() {
+    // whole pixels everywhere: an even height, then centred in the bay left of the label
+    var work = frame.querySelector('.work');
+    var who = frame.querySelector('.who'), head = frame.querySelector('.head');
+    head.classList.remove('stack');
+    if (who.scrollWidth > who.clientWidth) head.classList.add('stack');    // a long name: the date goes under it
+    var body = frame.querySelector('.body');
+    if (body) {                                                            // never cut a line of text in half
+      body.style.maxHeight = ''; body.classList.remove('cut');
+      var kids = body.children, last = kids.length ? kids[kids.length - 1] : null;
+      if (last && last.offsetTop + last.offsetHeight > body.clientHeight) {
+        var limit = body.clientHeight, keep = 0;
+        for (var i = 0; i < kids.length; i++) {
+          var k = kids[i], end = k.offsetTop + k.offsetHeight;
+          if (end <= limit) { keep = end; continue; }
+          var lh = parseFloat(getComputedStyle(k).lineHeight) || 9;
+          keep = Math.max(keep, k.offsetTop + Math.floor((limit - k.offsetTop) / lh) * lh);
+          break;
+        }
+        if (keep) body.style.maxHeight = keep + 'px';
+        body.classList.add('cut');
+      }
+    }
+    work.style.height = '';
+    if (work.offsetHeight % 2) work.style.height = (work.offsetHeight + 1) + 'px';
+    var fw = frame.offsetWidth, fh = frame.offsetHeight;
+    var fx = Math.round((8 + 266 - fw) / 2), fy = Math.max(30, Math.round((34 + 214 - fh) / 2));
+    frame.style.left = fx + 'px'; frame.style.top = fy + 'px';
+    var lh = label.offsetHeight;
+    var ly = Math.max(64, Math.min(Math.round((66 + 220 - lh) / 2), 262 - lh));
+    label.style.top = ly + 'px';
+    return {fx: fx, fy: fy, fw: fw, fh: fh, lx: label.offsetLeft, ly: ly, lw: label.offsetWidth, lh: lh};
+  }
+
+  function paintWall(g) {
+    var img = wall.createImageData(W, H), d = img.data;
+    var reds = RED.map(rgb), cx = g.fx + g.fw / 2, lampY = g.fy - 9;
+    function put(x, y, c) { var i = (y * W + x) * 4; d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255; }
+    var d0 = rgb(D0), d1 = rgb(D1), d2 = rgb(D2), d3 = rgb(D3);
+    var f0 = rgb('#24140b'), f1 = rgb('#5a3a20'), f2 = rgb('#6c4727'), f3 = rgb('#7d5530');
+    for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
+      if (y < 5) { put(x, y, y === 4 ? d0 : y === 1 ? d3 : d2); continue; }           // picture rail
+      if (y >= FY) {                                                                  // floorboards
+        var row = y - FY, c = f2;
+        if (row === 0) c = f0;
+        else if (row === 6) c = f1;
+        else if ((row < 6 && x % 46 === 17) || (row > 6 && x % 46 === 40)) c = f1;
+        else if (row === 1 || row === 7) c = f3;
+        put(x, y, c); continue;
+      }
+      if (y >= WY) {                                                                  // panelling
+        var r = y - WY, c2 = d2, m = x % 50;
+        if (r === 0) c2 = d3; else if (r === 3) c2 = d0;
+        else if (r >= FY - WY - 3) c2 = r === FY - WY - 3 ? d0 : d1;
+        else if (r >= 8 && r <= FY - WY - 8 && m >= 6 && m <= 43) {
+          if (r === 8 || m === 6) c2 = d0;
+          else if (r === FY - WY - 8 || m === 43) c2 = d3;
+          else c2 = d1;
+        }
+        put(x, y, c2); continue;
+      }
+      var v = 1.15, dy = y - lampY;
+      if (dy > 0) {                                                                   // the picture light's cone
+        var dx = (x - cx) / (34 + dy * 0.8), a = Math.max(0, 1 - dx * dx);
+        v += 3.6 * a * Math.sqrt(a) * Math.max(0, 1 - dy / 260);
+      }
+      var vx = (x - cx) / 230, vy = (y - 110) / 150;
+      v -= 0.8 * vx * vx + 0.6 * vy * vy;
+      if (y === 5 || y === 6) v -= 1;                                                 // under the rail
+      if (x >= g.fx + 3 && x < g.fx + g.fw + 4 && y >= g.fy + 4 && y < g.fy + g.fh + 6) v -= 1.5;    // cast shadows
+      if (x >= g.lx + 2 && x < g.lx + g.lw + 3 && y >= g.ly + 2 && y < g.ly + g.lh + 4) v -= 1.4;
+      var idx = Math.floor(v + (BAYER[y & 3][x & 3] + 0.5) / 16);
+      idx = Math.max(0, Math.min(4, idx));
+      if (DAMASK[y & 15][x & 15] === '#') idx += 1;
+      put(x, y, reds[idx]);
+    }
+    wall.putImageData(img, 0, 0);
+
+    // the gilt frame: eleven rings from the outer edge to the lip, lit from the top left
+    var lit = [G0, G3, G4, G3, G1, G2, G2, G2, G1, G2, G0], dim = [G0, G2, G2, G1, G0, G2, G2, G1, G0, G4, G1];
+    for (var i = 0; i < T; i++) {
+      var x0 = g.fx + i, y0 = g.fy + i, w = g.fw - 2 * i, h = g.fh - 2 * i;
+      box(wall, x0, y0, w, 1, lit[i]); box(wall, x0, y0, 1, h, lit[i]);
+      box(wall, x0, y0 + h - 1, w, 1, dim[i]); box(wall, x0 + w - 1, y0, 1, h, dim[i]);
+    }
+    for (var bx = g.fx + T + 2; bx < g.fx + g.fw - T - 2; bx += 4) {                   // the beading
+      [g.fy + 5, g.fy + g.fh - 7].forEach(function (by) {
+        px(wall, bx, by, G4); px(wall, bx + 1, by, G3); px(wall, bx, by + 1, G3); px(wall, bx + 1, by + 1, G1);
+      });
+    }
+    for (var by2 = g.fy + T + 2; by2 < g.fy + g.fh - T - 2; by2 += 4) {
+      [g.fx + 5, g.fx + g.fw - 7].forEach(function (bx2) {
+        px(wall, bx2, by2, G4); px(wall, bx2 + 1, by2, G3); px(wall, bx2, by2 + 1, G3); px(wall, bx2 + 1, by2 + 1, G1);
+      });
+    }
+    [[g.fx - 1, g.fy - 1], [g.fx + g.fw - T - 1, g.fy - 1], [g.fx - 1, g.fy + g.fh - T - 1], [g.fx + g.fw - T - 1, g.fy + g.fh - T - 1]]
+      .forEach(function (p) {                                                         // corner bosses
+        var S = T + 2, x = p[0], y = p[1];
+        box(wall, x, y, S, S, G0); box(wall, x + 1, y + 1, S - 2, S - 2, G2);
+        box(wall, x + 1, y + 1, S - 2, 1, G4); box(wall, x + 1, y + 1, 1, S - 2, G4);
+        box(wall, x + 1, y + S - 2, S - 2, 1, G1); box(wall, x + S - 2, y + 1, 1, S - 2, G1);
+        for (var k = 0; k < 4; k++) {                                                 // a cut diamond
+          box(wall, x + 6 - k, y + 3 + k, 1 + 2 * k, 1, k === 0 ? G4 : G3);
+          box(wall, x + 6 - k, y + 9 - k, 1 + 2 * k, 1, G1);
+          px(wall, x + 6 - k, y + 3 + k, G4);
+        }
+        box(wall, x + 3, y + 6, 7, 1, G3); px(wall, x + 3, y + 6, G4); px(wall, x + 9, y + 6, G1);
+        px(wall, x + 6, y + 6, G4);
+      });
+  }
+
+  function paintFront(g) {
+    front.clearRect(0, 0, W, H);
+    var cx = Math.round(g.fx + g.fw / 2);
+    // the picture light: a brass hood on an arm, and the strip of light under it
+    box(front, cx - 1, g.fy - 10, 2, 10, G2); box(front, cx - 1, g.fy - 10, 1, 10, G3);
+    box(front, cx - 3, g.fy - 1, 6, 2, G1); box(front, cx - 3, g.fy - 1, 6, 1, G3);
+    box(front, cx - 28, g.fy - 18, 56, 8, G0);
+    front.clearRect(cx - 28, g.fy - 18, 2, 1); front.clearRect(cx + 26, g.fy - 18, 2, 1);
+    front.clearRect(cx - 28, g.fy - 17, 1, 1); front.clearRect(cx + 27, g.fy - 17, 1, 1);
+    box(front, cx - 26, g.fy - 17, 52, 1, G4); box(front, cx - 27, g.fy - 16, 54, 1, G3);
+    box(front, cx - 27, g.fy - 15, 54, 2, G2); box(front, cx - 27, g.fy - 13, 54, 1, G1);
+    box(front, cx - 27, g.fy - 12, 54, 1, '#fff3bd'); px(front, cx - 27, g.fy - 12, G1); px(front, cx + 26, g.fy - 12, G1);
+    box(front, cx - 22, g.fy - 16, 6, 1, G4);
+    // holly on the corner: one leaf along the top, one down the side, three berries
+    sprite(front, LEAF, g.fx + 6, g.fy - 5, true, false);
+    sprite(front, LEAF, g.fx - 5, g.fy + 6, true, true);
+    sprite(front, BERRY, g.fx + 4, g.fy - 3, false, false);
+    sprite(front, BERRY, g.fx - 3, g.fy + 3, false, false);
+    sprite(front, BERRY, g.fx + 3, g.fy + 3, false, false);
+    // the rope: two brass posts on the floor, velvet hanging between them
+    var ax = 22, bx = 252, top = 214, ry = top + 8, sag = 15;
+    for (var x = ax + 2; x <= bx - 2; x++) {
+      var t = (x - ax) / (bx - ax) * 2 - 1, y = Math.round(ry + sag * (1 - t * t));
+      px(front, x, y - 1, '#c33a43'); px(front, x, y, '#9a1f2b'); px(front, x, y + 1, '#9a1f2b'); px(front, x, y + 2, '#5a0f18');
+      px(front, x, y + 3, '#170d08');
+      if (x % 5 === 0) { px(front, x, y, '#5a0f18'); px(front, x + 1, y + 1, '#5a0f18'); }
+    }
+    [ax, bx].forEach(function (p) {
+      box(front, p - 2, top + 5, 5, FY + 3 - top - 5, G2);
+      box(front, p - 2, top + 5, 1, FY + 3 - top - 5, G1); box(front, p - 1, top + 5, 1, FY + 3 - top - 5, G4);
+      box(front, p + 2, top + 5, 1, FY + 3 - top - 5, G1);
+      box(front, p - 3, top + 6, 7, 2, G1); box(front, p - 3, top + 6, 7, 1, G3);       // collar
+      box(front, p - 1, top - 2, 3, 7, G0); box(front, p - 2, top - 1, 5, 5, G0); box(front, p - 3, top, 7, 3, G0);  // finial: a ball
+      box(front, p - 1, top - 1, 3, 5, G2); box(front, p - 2, top, 5, 3, G2);
+      box(front, p - 1, top - 1, 2, 1, G3); box(front, p - 2, top, 1, 2, G3); box(front, p - 1, top, 2, 2, G4);
+      box(front, p + 1, top + 2, 2, 1, G1); box(front, p, top + 3, 2, 1, G1);
+      box(front, p - 5, FY + 3, 11, 2, G2); box(front, p - 5, FY + 3, 11, 1, G4);       // foot
+      box(front, p - 7, FY + 5, 15, 2, G1); box(front, p - 7, FY + 5, 15, 1, G3);
+      box(front, p - 7, FY + 7, 15, 1, '#24140b');
+    });
+  }
+
+  function draw() { var g = place(); paintWall(g); paintFront(g); }
+  draw();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(draw);
+  window.addEventListener('load', draw);
+  Array.prototype.forEach.call(document.images, function (im) { im.addEventListener('load', draw); im.addEventListener('error', draw); });
+})();
 """
 
 
@@ -605,32 +933,49 @@ def png_path(user_id: int, message_id: int) -> str:
 _render_locks: dict = {}
 
 
-async def _data_uri(client, url: str, max_side: int = 900) -> Optional[str]:
-    """A picture as a data URI, shrunk so the page stays small. None when it can't be fetched."""
+async def _data_uri(client, url: str, max_side: int = 600) -> tuple[Optional[str], Optional[tuple[int, int]]]:
+    """A picture as a data URI (shrunk so the page stays small) and its size. (None, None) when it can't be fetched."""
     session = getattr(client, "session", None)
     if session is None or not url:
-        return None
+        return None, None
     try:
         async with session.get(url) as resp:
             if resp.status != 200:
-                return None
+                return None, None
             raw = await resp.read()
     except Exception:
-        return None
+        return None, None
 
     def shrink():
         from PIL import Image
         with Image.open(io.BytesIO(raw)) as im:
             im.seek(0)
-            im = im.convert("RGB")
-            im.thumbnail((max_side, max_side))
+            im = im.convert("RGBA")
+            flat = Image.new("RGB", im.size, (49, 51, 56))         # see-through parts sit on the message's own grey
+            flat.paste(im, mask=im.split()[3])
+            flat.thumbnail((max_side, max_side))
             buf = io.BytesIO()
-            im.save(buf, format="JPEG", quality=86)
-            return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+            flat.save(buf, format="JPEG", quality=88)
+            return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode(), flat.size
     try:
         return await asyncio.to_thread(shrink)
     except Exception:
-        return None
+        return None, None
+
+
+def _scale_up(png: bytes, k: int = SCALE) -> bytes:
+    """Each grid pixel as a k x k block, nothing smoothed. The bytes come back untouched if they can't be read."""
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(png)) as im:
+            im = im.convert("RGB").crop((0, 0, GRID_W, GRID_H))
+            big = im.resize((GRID_W * k, GRID_H * k), Image.NEAREST)
+            buf = io.BytesIO()
+            big.save(buf, format="PNG", optimize=True)
+            return buf.getvalue()
+    except Exception:
+        log.exception("advent museum: couldn't scale the picture up")
+        return png
 
 
 def _namer(client):
@@ -665,17 +1010,17 @@ async def render_png(client, user_id: int, ex: dict, door: int = 8) -> bytes:
         from lib.core.image_processing import get_avatar_data_uri, screenshot_html
         avatar = await get_avatar_data_uri(client, avatar_url)
         channel = channel_name(client, ex["channel_id"]) or ex.get("channel") or "general"
-        image = None
+        image, image_size = None, None
         pics = [a for a in ex.get("attachments") or [] if is_image(a)]
-        if pics:
-            image = await _data_uri(client, pics[0].get("url"))
+        if pics and not pics[0].get("spoiler"):
+            image, image_size = await _data_uri(client, pics[0].get("url"))
             if image is None:
                 ex = dict(ex, image_lost=True)
         joined = getattr(member, "joined_at", None)
         page = build_html(ex, name=name, avatar=avatar, channel=channel, door=door, name_of=_namer(client),
-                          image=image, member_since=joined.year if joined else None)
-        buf = await screenshot_html(page, size=(int(W * ZOOM), int(H * ZOOM)), element_selector=".room")
-        data = buf.getvalue()
+                          image=image, image_size=image_size, member_since=joined.year if joined else None)
+        buf = await screenshot_html(page, size=(GRID_W * 2, GRID_H * 2), element_selector=".room")
+        data = await asyncio.to_thread(_scale_up, buf.getvalue())
         os.makedirs(_museum_dir(), exist_ok=True)
         tmp = path + ".tmp"
         with open(tmp, "wb") as f:
