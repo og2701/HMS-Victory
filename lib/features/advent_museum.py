@@ -271,51 +271,403 @@ def channel_name(client, channel_id: int) -> Optional[str]:
 # The label
 # ---------------------------------------------------------------------------
 
-LATE_HOURS = {0, 1, 2, 3, 4}
+# The curator's notes: short, dry lines for the label. Each rule below is something true of this message (what it
+# says, how it's written, when and where it was posted, how it was received) with a few ways of saying it. A note is
+# picked from the rules that fit, by the message's id, so the same message always gets the same line and two
+# people rarely get the same one. Lines stay under about 95 characters so the label holds them. Fields: {n}
+# reactions, {year}, {time}, {day}, {month}, {top} the leading emoji, {kinds} different emoji, {words}, {channel}.
+_LAUGHS = {"\U0001F602", "\U0001F923", "\U0001F606", "\U0001F480", "\U0001F62D", "\U0001F639", "\U0001F605"}
+_HEARTS = {"❤️", "❤", "♥️", "♥", "\U0001FA77", "\U0001F495", "\U0001F496", "\U0001F60D",
+           "\U0001F970", "\U0001F49C", "\U0001F499", "\U0001F49A", "\U0001F9E1", "\U0001F49B", "\U0001F90D"}
+_HYPE = {"\U0001F525", "\U0001F4AF", "\U0001F44F", "\U0001F64C", "\U0001F451", "\U0001F410", "⭐", "\U0001F31F"}
+_DOUBT = {"\U0001F928", "\U0001F914", "\U0001F440", "\U0001F9D0", "\U0001F62C", "\U0001F633", "\U0001F480"}
+_THUMBS = {"\U0001F44D", "\U0001F44E", "✅", "❌", "\U0001F44C"}
+_SOMBRE = {"\U0001F622", "\U0001F61E", "\U0001F97A", "\U0001FAC2", "\U0001F54A\ufe0f", "\U0001F494", "\U0001F614",
+           "\U0001F64F", "\U0001F625", "\U0001F63F", "\U0001F56F\ufe0f", "\U0001F5A4"}
+_SWEARS = re.compile(r"\b(fuck\w*|shit\w*|bollocks|bloody|wank\w*|twat\w*|arse\w*|bastard\w*|piss\w*|crap|bugger\w*|"
+                     r"knob\w*|tosser\w*|bellend\w*|git|sod)\b", re.I)
+
+NOTES = {
+    "asked": ["The artist asked for reactions. Unusually, the public obliged.",
+              "Commissioned by the artist, who asked for reactions. The public delivered {n}.",
+              "A rare case of the artist requesting reactions and receiving them.",
+              "The artist requested reactions. The archive records {n}, and no sign of shame.",
+              "Made to order: reactions were asked for, and reactions were supplied."],
+    "question": ["The work poses a question. The public answered in emoji.",
+                 "A question, put to the room. The room replied {n} times and settled nothing.",
+                 "Scholars note the question was never answered, only reacted to.",
+                 "The artist asked. {n} people responded without, strictly, answering."],
+    "small_hours": ["Posted at {time}, when the gallery should have been shut.",
+                    "Composed at {time}. The curators have chosen not to ask why.",
+                    "A nocturne. Dated {time}, when sensible members were asleep.",
+                    "Made at {time}, an hour the artist is understood to keep often.",
+                    "Timestamped {time}. Nothing good is posted then, and yet here it hangs."],
+    "early": ["Posted at {time}, before most of the server had found the kettle.",
+              "An early work, in the literal sense: {time}.",
+              "Made at {time}. The artist was up, and wanted everyone to know."],
+    "work_hours": ["Posted at {time} on a {day}, presumably on someone else's time.",
+                   "Made at {time} on a working {day}. The artist's employer is not credited.",
+                   "A {day} piece, dated {time}. Produced, we assume, between meetings.",
+                   "Composed during office hours. The gallery passes no comment."],
+    "weekend": ["A weekend piece, made on a {day} with nothing better to do.",
+                "Posted on a {day}. The artist's plans for the day are not recorded.",
+                "{day} work. Leisure, it turns out, suits the artist."],
+    "night_out": ["A {day} night piece. The artist was in, and it shows.",
+                  "Posted at {time} on a {day}, when others were out.",
+                  "{day} evening, {time}. The pub's loss was the gallery's gain."],
+    "laughs": ["Received, chiefly, with {top}. Critics consider this a compliment.",
+               "The public's verdict was {top}, given freely and at volume.",
+               "Met with {top}. The artist insists that was the intention.",
+               "Reviews were short. Most of them were {top}.",
+               "It got a laugh. The gallery has checked, and it was the intended kind."],
+    "hearts": ["Received with {top}. The gallery rarely sees this much sincerity.",
+               "A tender work. The public answered with {top} and meant it.",
+               "Unusually for this collection, people were nice about it.",
+               "Warmly received. The curators were not prepared for that."],
+    "hype": ["Received with {top}. The public does not hand those out lightly.",
+             "Acclaimed on arrival. The leading review reads, in full, {top}.",
+             "The crowd went {top}. The artist has mentioned it since.",
+             "An immediate hit, by the standards of the room."],
+    "doubt": ["The leading response was {top}. The artist calls it a success regardless.",
+              "Received with {top}, which the gallery records without comment.",
+              "A divisive work. The public's main contribution was {top}."],
+    "thumbs": ["The public voted on it. The leading mark was {top}.",
+               "Approved, in the main, by {top}. A committee could not have done better.",
+               "Judged rather than admired: the top response was {top}."],
+    "house_emoji": ["Received with :{top_name}:, one of the server's own. High praise, locally.",
+                    "The leading response was :{top_name}:, which only makes sense here.",
+                    "Honoured with :{top_name}:. Visitors from elsewhere will need it explained.",
+                    "Answered in the local dialect, chiefly :{top_name}:."],
+    "spelled": ["The public replied by spelling it out, one letter at a time.",
+                "Its admirers answered in letters. Someone went to real effort.",
+                "The reactions spell something. The gallery has chosen not to print it.",
+                "Reviewed in block capitals, a letter per reaction."],
+    "many_kinds": ["Drew {kinds} different emoji. The public could not agree on what it was.",
+                   "{kinds} kinds of reaction. Critics remain split {kinds} ways.",
+                   "A work open to interpretation: {kinds} different responses on record.",
+                   "The public threw everything at it. {kinds} sorts of emoji stuck."],
+    "one_kind": ["Every reaction was {top}. Rarely is the public so united.",
+                 "{n} reactions and one opinion: {top}.",
+                 "A unanimous reception. The vote was {top}, {n} times."],
+    "brief": ["Note the economy of means.",
+              "{words} words. The artist saw no need for more, and was right.",
+              "A minimalist piece. Everything inessential has been left out, along with much else.",
+              "Brevity, taken about as far as it goes.",
+              "Small enough to miss. {n} people did not."],
+    "one_word": ["A single word. The artist stands by it.",
+                 "One word, carefully chosen, or possibly not.",
+                 "The whole work is one word long. It got {n} reactions, which is {n} per word."],
+    "long": ["A major work. Few read it to the end; many reacted anyway.",
+             "At {words} words, the largest piece in the room. Benches are provided.",
+             "An epic. The public reacted, which is quicker than reading it.",
+             "Shown here in part. The rest is believed to go on in much the same way.",
+             "{words} words. The artist had a lot to say and did not stop to check."],
+    "shouted": ["Executed entirely in capitals. The artist wished to be heard.",
+                "A loud work. Visitors are asked to read it at a distance.",
+                "All capitals, all conviction.",
+                "The artist's caps lock key is thought to have been on throughout."],
+    "lowercase": ["Unpunctuated, as the artist intended. It has not been corrected.",
+                  "No capitals and no full stop. The piece simply ends.",
+                  "Written in one breath. Conservators were told to leave it alone.",
+                  "A free-flowing work, untroubled by grammar."],
+    "swearing": ["Contains strong language, which the gallery has decided is load-bearing.",
+                 "Robust in its vocabulary. Parental guidance is suggested.",
+                 "A frank piece. The language is the artist's own.",
+                 "Not suitable for the gift shop."],
+    "exclaimed": ["Note the punctuation, applied with some force.",
+                  "An excitable work. The exclamation marks are original.",
+                  "The artist felt strongly, and marked it accordingly."],
+    "ellipsis": ["It trails off. What came next is not recorded.",
+                 "The piece ends on three dots, and a great deal left unsaid.",
+                 "Unfinished, deliberately, the artist says."],
+    "mention": ["A portrait, of sorts: it names another member, who was not asked.",
+                "Addressed to someone in particular. Everyone else read it too.",
+                "The subject is named in the work. Their reaction is among the {n}.",
+                "A dedication piece. The dedicatee's feelings are not on record."],
+    "link": ["Mixed media: the work includes a link, which few are thought to have opened.",
+             "Includes a link. The reactions suggest the caption did the work.",
+             "The artist brought a source. The public reacted to the headline."],
+    "numbers": ["Includes figures, which the gallery has not audited.",
+                "A work with numbers in it. They have not been checked.",
+                "Statistical in places. Sources were not supplied."],
+    "only_emoji": ["A wordless piece. The public replied in kind.",
+                   "No words at all. {n} people understood it anyway.",
+                   "The artist said it with emoji, and was answered with emoji.",
+                   "Pure symbol. The meaning is left to the visitor."],
+    "laughing_at_self": ["The artist laughs within the work itself, to be safe.",
+                         "Includes its own laughter. The public's was added afterwards.",
+                         "The artist found it funny first. {n} others came round."],
+    "confession": ["A confessional work. The artist tells us more than was asked.",
+                   "First-person and unguarded. The gallery admires the nerve.",
+                   "Autobiography. The artist is the subject, and not flattered."],
+    "sorry": ["An apology, framed. Whether it was accepted is not recorded.",
+              "The artist says sorry in it. The public's response was {top}.",
+              "Contrition, as a medium."],
+    "family": ["A domestic scene. The family have not been told it hangs here.",
+               "The artist's relatives appear in the work, without a fee.",
+               "Family life, observed at close range."],
+    "food_drink": ["A still life, more or less. Refreshments are involved.",
+                   "On the theme of food and drink, where the artist is at their strongest.",
+                   "Concerns a meal or a drink. The server always turns out for those."],
+    "weather": ["A landscape, in that it mentions the weather.",
+                "In the great British tradition: a remark about the weather.",
+                "The weather features. It usually does."],
+    "economy": ["Concerns the server's economy, a subject that never fails to draw a crowd.",
+                "A work about money that does not exist. {n} people cared deeply.",
+                "On UKPence and its discontents.",
+                "Financial in theme. This is not investment advice."],
+    "vic": ["Vic is mentioned in the work. Vic has declined to comment on a work Vic is hanging.",
+            "The ship's bot appears in it. The gallery declares an interest.",
+            "Concerns Vic, who curated this, and has tried to stay impartial."],
+    "sport": ["A sporting piece. The result is not what the artist hoped.",
+              "On the subject of sport, about which the server is never calm.",
+              "Concerns a match. Feelings ran high, as the reactions show."],
+    "politics": ["A political work. The gallery takes no side and hung it anyway.",
+                 "On affairs of state. The public responded {n} times and nothing changed.",
+                 "Topical, at the time. The comment section is not on display."],
+    "blockbuster": ["{n} reactions. The gallery has had to widen the doors.",
+                    "A blockbuster. {n} people reacted, and there was a queue.",
+                    "Among the most-reacted works in the building, at {n}.",
+                    "{n} reactions. Timed tickets are advised."],
+    "popular": ["{n} reactions: a strong showing by any reasonable standard.",
+                "Well attended. {n} people stopped, which for this server is a crowd.",
+                "A popular piece. {n} visitors left a mark on it."],
+    "modest": ["A quiet success. {n} reactions, each one meant.",
+               "{n} reactions. Small, but the artist's best, and so it hangs.",
+               "A cult favourite, in that its following numbers {n}.",
+               "Not widely seen. Those who saw it reacted, all {n} of them."],
+    "single": ["One reaction. The identity of the admirer is known to the gallery.",
+               "Its entire reception was a single {top}. It was enough to hang it.",
+               "Seen by many, reacted to by one. That one is thanked."],
+    "december": ["A seasonal work, made in December and hung without delay.",
+                 "Recent. The paint, so to speak, is still wet.",
+                 "From this very month. History has not yet had its say."],
+    "january": ["An early work, from January, when the year still had promise.",
+                "Dated January. The artist peaked early and has been coasting since.",
+                "From the first weeks of {year}. Nothing since has topped it."],
+    "summer": ["A summer piece, from {month}. The light was better then.",
+               "Made in {month}, on what may have been the warm day.",
+               "From the artist's {month} period, generally thought their best."],
+    "autumn": ["An autumn work, from {month}. The evenings were drawing in.",
+               "Dated {month}. The clocks, like the artist, were about to go back.",
+               "From {month}, when there was little else to do."],
+    "spring": ["A spring piece, from {month}. The artist was full of ideas, and this was one.",
+               "Dated {month}. Things were looking up, briefly."],
+    "general_room": ["Hung in #{channel}, the busiest room in the building, and still noticed.",
+                     "It stood out in #{channel}, where very little does for long.",
+                     "Made in #{channel}, in front of everyone."],
+    "side_room": ["First shown in #{channel}, a room few visitors find.",
+                  "Found in #{channel}, of all places.",
+                  "From #{channel}. The gallery had to ask where that was.",
+                  "A #{channel} piece, brought out here for a wider audience."],
+    "memes": ["From #{channel}, where the competition is stiff and the standards are not.",
+              "It held its own in #{channel}. That is harder than it sounds."],
+    "casino": ["Made in #{channel}. The house, for once, did not win.",
+               "From the casino floor. The artist's balance at the time is not recorded."],
+    "general": ["Of everything the artist said in {year}, this is what {n} people stopped for.",
+                "Widely considered the artist's finest hour, at least by the artist.",
+                "On loan from the artist, who has not been asked whether they want it back.",
+                "The artist said a great deal in {year}. This is the part that landed.",
+                "Selected from a large body of work, most of it ignored.",
+                "The artist's most celebrated piece of {year}. The bar is where it is.",
+                "Posted on a {day} in {month}, and not bettered since.",
+                "Acquired for the collection at no cost, which seemed fair.",
+                "A career high. The artist is encouraged to keep posting all the same.",
+                "The gallery makes no claim that it is good. Only that it was the most reacted.",
+                "It took the artist a moment to write and the whole of {year} to top. They did not.",
+                "Regarded as a turning point, though nobody can say from what to what.",
+                "Shown as found. No restoration was attempted.",
+                "{n} people reacted. The artist has thanked none of them.",
+                "The artist's breakout work. What they broke out of is unclear.",
+                "Hung at eye level, so that it cannot be avoided.",
+                "Critics were divided. The reaction count was not.",
+                "Dated {day}, {time}. The artist has posted since, to less effect.",
+                "Believed to be sincere.",
+                "The label is longer than the thought that went into the work. It has {n} reactions.",
+                "Insured for a nominal sum.",
+                "Please do not touch the exhibit. It has been through enough."],
+}
+
+
+_AMBIENT = {"december", "january", "summer", "autumn", "spring", "general_room", "side_room", "popular", "modest"}
+
+
+def _note_rules(ex: dict) -> list[str]:
+    """The names of every rule in NOTES that is true of this message (never "general")."""
+    text = (ex.get("content") or "").strip()
+    low = text.lower()
+    bare = re.sub(r"<a?:\w+:\d+>|https?://\S+|<[@#][!&]?\d+>", " ", text)       # words only
+    words = len(bare.split())
+    letters = [c for c in bare if c.isalpha()]
+    emojis = ex.get("emojis") or []
+    top = emojis[0] if emojis else {}
+    top_e = top.get("emoji") if not top.get("id") else None
+    when = dt.datetime.fromtimestamp(int(ex["ts"]), UK)
+    n = int(ex.get("total") or 0)
+    channel = str(ex.get("channel") or "").lower()
+    out = []
+
+    def has(*needles):
+        return any(re.search(rf"\b{w}\b", low) for w in needles)
+
+    if "react" in low:
+        out.append("asked")
+    if text.endswith("?"):
+        out.append("question")
+    if when.hour < 5:
+        out.append("small_hours")
+    elif when.hour < 8:
+        out.append("early")
+    elif when.weekday() < 5 and 9 <= when.hour < 17:
+        out.append("work_hours")
+    if when.weekday() >= 5 and 8 <= when.hour < 20:
+        out.append("weekend")
+    if when.weekday() in (4, 5) and when.hour >= 20:
+        out.append("night_out")
+    if top_e in _LAUGHS:
+        out.append("laughs")
+    elif top_e in _HEARTS:
+        out.append("hearts")
+    elif top_e in _HYPE:
+        out.append("hype")
+    elif top_e in _DOUBT:
+        out.append("doubt")
+    elif top_e in _THUMBS:
+        out.append("thumbs")
+    elif top.get("id") and re.fullmatch(r"\w{2,24}", str(top.get("emoji") or "")):
+        out.append("house_emoji")
+    if sum(1 for e in emojis if not e.get("id") and re.fullmatch("[\U0001F1E6-\U0001F1FF]", str(e.get("emoji") or ""))) >= 3:
+        out.append("spelled")
+    if len(emojis) >= 8:
+        out.append("many_kinds")
+    if len(emojis) == 1 and n >= 4 and top_e:
+        out.append("one_kind")
+    if _only_emoji(text) or (text and not bare.strip() and "<" in text):
+        out.append("only_emoji")
+    elif words == 1:
+        out.append("one_word")
+    elif 0 < words <= 3:
+        out.append("brief")
+    if words >= 60:
+        out.append("long")
+    if len(letters) >= 6 and sum(c.isupper() for c in letters) / len(letters) > 0.8:
+        out.append("shouted")
+    if len(letters) >= 25 and not any(c.isupper() for c in letters) and not re.search(r"[.!?]", bare):
+        out.append("lowercase")
+    if _SWEARS.search(low):
+        out.append("swearing")
+    if text.count("!") >= 2:
+        out.append("exclaimed")
+    if re.search(r"\.\.\.|…", text):
+        out.append("ellipsis")
+    if re.search(r"<@!?\d+>", text):
+        out.append("mention")
+    if re.search(r"https?://", text):
+        out.append("link")
+    if re.search(r"\d+\s?%|£\s?\d|\b\d{3,}\b", bare):
+        out.append("numbers")
+    if has("lol", "lmao", "lmfao", "haha\\w*", "hehe\\w*", "rofl"):
+        out.append("laughing_at_self")
+    if re.match(r"(i|i'm|im|i've|ive|my)\b", low) and words >= 6:
+        out.append("confession")
+    if has("sorry", "apologies", "apologise", "my bad"):
+        out.append("sorry")
+    if has("mum", "mom", "dad", "nan", "gran", "grandad", "sister", "brother", "wife", "husband", "missus", "kids?"):
+        out.append("family")
+    if has("tea", "pint", "pints", "pub", "beer", "curry", "kebab", "greggs", "chips", "dinner", "breakfast", "biscuits?",
+           "pizza", "sausage roll", "roast", "takeaway", "spoons"):
+        out.append("food_drink")
+    if has("rain\\w*", "weather", "snow\\w*", "sunny", "heatwave", "freezing", "drizzle"):
+        out.append("weather")
+    if has("ukp", "ukpence", "shutcoins?", "bonds?", "casino", "jackpot", "tax"):
+        out.append("economy")
+    if has("vic", "victory"):
+        out.append("vic")
+    if has("football", "match", "england", "goal", "arsenal", "united", "city", "spurs", "liverpool", "chelsea", "villa",
+           "f1", "cricket", "rugby", "var", "penalt\\w+"):
+        out.append("sport")
+    if has("labour", "tory", "tories", "reform", "starmer", "farage", "election", "parliament", "mp", "government", "brexit"):
+        out.append("politics")
+    if n >= 50:
+        out.append("blockbuster")
+    elif n >= 20:
+        out.append("popular")
+    elif n == 1:
+        out.append("single")
+    elif n <= 4:
+        out.append("modest")
+    month = when.month
+    out.append({12: "december", 1: "january"}.get(month) or ("summer" if month in (6, 7, 8) else
+               "autumn" if month in (9, 10, 11) else "spring" if month in (3, 4, 5) else ""))
+    if channel:
+        if channel == "general":
+            out.append("general_room")
+        elif "meme" in channel:
+            out.append("memes")
+        elif "casino" in channel:
+            out.append("casino")
+        elif re.fullmatch(r"[\w -]{2,24}", channel):
+            out.append("side_room")
+    return [r for r in out if r in NOTES]
+
+
+def _note_fields(ex: dict) -> dict:
+    emojis = ex.get("emojis") or []
+    top = emojis[0] if emojis else {}
+    when = dt.datetime.fromtimestamp(int(ex["ts"]), UK)
+    bare = re.sub(r"<a?:\w+:\d+>|https?://\S+|<[@#][!&]?\d+>", " ", ex.get("content") or "")
+    fields = {"n": f"{int(ex.get('total') or 0):,}", "year": when.year, "day": when.strftime("%A"), "month": when.strftime("%B"),
+              "time": when.strftime("%I:%M %p").lstrip("0").lower(), "top": top.get("emoji") if not top.get("id") else "",
+              "top_name": top.get("emoji") or "", "kinds": len(emojis), "words": len(bare.split()),
+              "channel": ex.get("channel") or "general"}
+    return fields
+
+
+def curator_notes(ex: dict) -> list[str]:
+    """Every line that could go on this message's label, filled in."""
+    fields = _note_fields(ex)
+    out = []
+    for rule in _note_rules(ex) + ["general"]:
+        for line in NOTES[rule]:
+            if "{top}" in line and not fields["top"]:
+                continue                                   # the leading emoji is a server one: no glyph to print
+            out.append(line.format(**fields))
+    return out
 
 
 def curator_note(ex: dict) -> str:
-    """A short, dry line for the label, the same every time for the same message. Something about this message
-    when there is something to say, else a general line."""
+    """A short, dry line for the label, the same every time for the same message: a rule that fits it is picked by
+    the message's id (the general lines count as one rule, so they still turn up), then one of that rule's lines."""
     text = (ex.get("content") or "").strip()
-    words = len(text.split())
-    top = (ex.get("emojis") or [{}])[0]
-    top_e = top.get("emoji") if not top.get("id") else None
-    when = dt.datetime.fromtimestamp(int(ex["ts"]), UK)
     pics = [a for a in ex.get("attachments") or [] if is_image(a)]
-    n = int(ex.get("total") or 0)
-    pick = int(ex["message_id"])
     others = [a for a in ex.get("attachments") or [] if not is_image(a)]
-    notes = []
+    # Messages with something attached aren't hung any more, but an old cached exhibit can still be drawn.
     if pics and pics[0].get("spoiler"):
-        notes.append("The artist asked that it be kept covered. It drew a crowd anyway.")
-    elif pics and ex.get("image_lost"):
-        notes.append("The original image has not survived. Its reputation has.")
-    elif pics and not text:
-        notes.append("The artist let the picture do the talking. It was heard.")
-    elif others and not text:
-        notes.append("A moving picture, which a frame can't show. You had to be there."
-                     if _kind(others[0]) == "video" else "The work itself is kept in the archive. Its reception is on record.")
-    if "react" in text.lower():
-        notes.append(("The artist asked for reactions. Unusually, the public obliged.",
-                      f"Commissioned by the artist, who asked for reactions. The public delivered {n:,}.")[pick % 2])
-    if text.rstrip().endswith("?"):
-        notes.append("The work poses a question. The public answered in emoji.")
-    if when.hour in LATE_HOURS:
-        notes.append(f"Posted at {when.strftime('%I:%M %p').lstrip('0').lower()}, when the gallery should have been shut.")
-    if top_e in ("\U0001F62D", "\U0001F480", "\U0001F602", "\U0001F923"):
-        notes.append(f"Received, chiefly, with {top_e}. Critics consider this a compliment.")
-    if text and words <= 3 and not pics:
-        notes.append("Note the economy of means.")
-    if words >= 60:
-        notes.append("A major work. Few read it to the end; many reacted anyway.")
-    if not notes:
-        notes = [
-            f"Of everything the artist said in {when.year}, this is what {n:,} people stopped for.",
-            "Widely considered the artist's finest hour, at least by the artist.",
-            "On loan from the artist, who has not been asked whether they want it back.",
-        ]
-    return notes[pick % len(notes)]
+        return "The artist asked that it be kept covered. It drew a crowd anyway."
+    if pics and ex.get("image_lost"):
+        return "The original image has not survived. Its reputation has."
+    if pics and not text:
+        return "The artist let the picture do the talking. It was heard."
+    if others and not text:
+        return ("A moving picture, which a frame can't show. You had to be there." if _kind(others[0]) == "video"
+                else "The work itself is kept in the archive. Its reception is on record.")
+    emojis = ex.get("emojis") or []
+    sad = sum(int(e.get("n") or 0) for e in emojis[:3] if not e.get("id") and e.get("emoji") in _SOMBRE)
+    if sad and (emojis[0].get("emoji") in _SOMBRE or sad * 3 >= int(ex.get("total") or 0)):
+        return "Received with care. The gallery has nothing to add."      # bad news isn't material
+    import hashlib
+    seed = int(hashlib.md5(str(int(ex["message_id"])).encode()).hexdigest(), 16)
+    fields = _note_fields(ex)
+    fits = _note_rules(ex)
+    # What the message says and how it landed come first. The season, the room and a middling count are true of
+    # nearly everything, so together with the general lines they share a single turn.
+    slots = [[r] for r in fits if r not in _AMBIENT] + [[r for r in fits if r in _AMBIENT] + ["general"]]
+    for step in range(len(slots)):
+        slot = slots[(seed + step) % len(slots)]
+        lines = [ln for r in slot for ln in NOTES[r] if fields["top"] or "{top}" not in ln]
+        if lines:
+            return lines[(seed // 1009) % len(lines)].format(**fields)
+    return NOTES["general"][1]
 
 
 def _kind(att: dict) -> str:
