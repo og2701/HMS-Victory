@@ -27,7 +27,8 @@ NAME_CAP = 40            # names listed before "+N more"
 NAME_LEN = 32
 KIND_LABELS = {"ukp": "🪙 UKPence", "holly_ivy": "🌿 a festive role colour", "gift": "🎁 a gift to give away",
                "vic_pass": "🎟️ a pass to switch Vic on", "banner": "🖼️ their face on the server banner",
-               "choice": "🪙 Shutcoins or UKPence, their pick", "gift_shutcoins": "🎁 Shutcoins to give away"}
+               "choice": "🪙 Shutcoins or UKPence, their pick", "gift_shutcoins": "🎁 Shutcoins to give away",
+               "snowball": "❄️ snowballs to throw"}
 
 
 def stats_on() -> bool:
@@ -57,7 +58,7 @@ def days_to_post(state: dict, today: int) -> list[int]:
 def day_stats(state: dict, day: int) -> dict:
     """Who opened window `day` and what it paid, from a (live) state."""
     openers, paid, gifts_given, gifts_open, holly, fallbacks, passes, pending = [], 0, 0, 0, 0, 0, 0, 0
-    banner, picked_coins, picked_ukp, unpicked, shutcoins = 0, 0, 0, 0, 0
+    banner, picked_coins, picked_ukp, unpicked, shutcoins, frosted = 0, 0, 0, 0, 0, 0
     role_name = None
     kinds = set()
     for uid, mine in state.get("opens", {}).items():
@@ -97,6 +98,8 @@ def day_stats(state: dict, day: int) -> dict:
                 paid += amount
             else:
                 unpicked += 1
+        elif kind == "snowball":
+            frosted += len(r.get("hits") or [])
         elif kind == "vic_pass":
             if r.get("pass_id"):
                 passes += 1
@@ -111,7 +114,7 @@ def day_stats(state: dict, day: int) -> dict:
             "gifts_given": gifts_given, "gifts_open": gifts_open, "holly": holly, "fallbacks": fallbacks,
             "passes": passes, "passes_pending": pending, "banner": banner, "role_name": role_name,
             "picked_shutcoins": picked_coins, "picked_ukp": picked_ukp, "unpicked": unpicked, "shutcoins": shutcoins,
-            "unique": unique}
+            "frosted": frosted, "unique": unique}
 
 
 def _clean(name: str) -> str:
@@ -154,6 +157,11 @@ def stats_text(s: dict, names: dict, late: bool = False) -> str:
         if s["unpicked"]:
             bits.append(f"{s['unpicked']:,} haven't picked yet")
         lines.append(", ".join(bits) + ".")
+    elif s["kind"] == "snowball":
+        lines.append(f"**{s.get('frosted', 0):,}** snowball{'' if s.get('frosted') == 1 else 's'} hit, "
+                     "each one Frost until midnight.")
+        if s["paid"]:
+            lines.append(paid + ".")
     elif s["kind"] == "vic_pass":
         lines.append(f"Passes to switch Vic on given to **{s.get('passes', 0):,}**"
                      + (f", {s['passes_pending']:,} waiting on DMs being turned on." if s.get("passes_pending") else "."))
