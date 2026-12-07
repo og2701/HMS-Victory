@@ -435,3 +435,17 @@ def test_stats_counts_framed_messages(adv, monkeypatch):
     assert s["framed"] == 2 and s["paid"] == 77 and s["fallbacks"] == 1
     text = st.stats_text(s, {})
     assert "most-reacted message" in text and "**2** messages hung in the gallery" in text and "77 UKPence" in text
+
+
+def test_the_note_shows_a_server_emoji_as_the_emoji_itself(am):
+    top = {"emoji": "alexjonesconcern", "id": 1147094562255405076, "animated": False, "n": 7}
+    seen = 0
+    for mid in range(1392000000000000000, 1392000000000000300):
+        ex = {"message_id": mid, "channel_id": 1, "ts": 1783791780, "total": 9, "content": "who did that in the kitchen",
+              "attachments": [], "emojis": [top, {"emoji": "\U0001F602", "id": None, "animated": False, "n": 2}]}
+        html = am.note_html(ex)
+        if ":alexjonesconcern:" in am.curator_note(ex):
+            seen += 1
+            assert 'src="https://cdn.discordapp.com/emojis/1147094562255405076.png' in html
+            assert html.count(":alexjonesconcern:") == 1
+    assert seen

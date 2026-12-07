@@ -867,6 +867,18 @@ _EMOJI_ONLY = re.compile(
     "|[\uFE0F\u200D\u20E3\U000E0020-\U000E007F]|[#*0-9]\uFE0F?\u20E3|\\s)+$")
 
 
+def note_html(ex: dict) -> str:
+    """The curator's note for the label. Where it names the leading server emoji, the emoji itself is shown
+    (a plain one is already a glyph in the line, which the page draws as a picture like any other)."""
+    out = esc(curator_note(ex))
+    top = (ex.get("emojis") or [{}])[0]
+    if top.get("id") and top.get("emoji"):
+        # kept on one line with any full stop or comma after it, so a line never starts with the punctuation
+        out = re.sub(re.escape(f":{esc(top['emoji'])}:") + r"([.,]?)",
+                     lambda m: f'<span class="nw">{_emoji_html(top)}{m.group(1)}</span>', out)
+    return out
+
+
 def _only_emoji(text: str) -> bool:
     """Nothing but a few emoji: Discord draws those big, and so does the frame."""
     t = (text or "").strip()
@@ -963,7 +975,7 @@ def build_html(ex: dict, *, name: str, avatar: str, channel: str, door: int = 8,
     <div class="medium">{esc(medium(ex))}</div>
     <div class="count">{n:,} {reacts_word}</div>
     <div class="reacts">{reacts}</div>
-    <div class="note">{esc(curator_note(ex))}</div>
+    <div class="note">{note_html(ex)}</div>
     <div class="acc">Gift of the artist. {accession}</div>
   </div>
   <canvas id="front" width="{GRID_W}" height="{GRID_H}"></canvas>
@@ -1060,6 +1072,7 @@ canvas { image-rendering: pixelated; }
 .label .r { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
 .label img.emoji, .label .cemoji { width: 10px; height: 10px; vertical-align: 0; }
 .label .note { margin-top: 6px; }
+.label .note .nw { white-space: nowrap; }
 .label .acc { margin-top: 6px; }
 """
 
