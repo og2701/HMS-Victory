@@ -18,6 +18,11 @@
   gift_shutcoins
              a gift like the one above, but the prize is ADVENT_GIFT_SHUTCOINS (1 to 5) Shutcoins, rolled when
              the opener picks who gets it (nothing is rolled at opening). Same rules, announcement and DM.
+  museum     the Ghost of Christmas Past: the opener's own most-reacted message of the year (public channels only),
+             hung in a gallery as a framed picture with a museum label (lib/features/advent_museum.py). The message
+             is picked and kept at opening; the picture is drawn in the background and cached, and the activity
+             fetches it from /advent/museum/<day>. No UKPence, unless they have nothing to hang, when the door
+             pays the usual prize. Test mode picks and draws it too (it changes nothing).
   choice     the opener picks: ADVENT_CHOICE_SHUTCOINS (1 to 5) Shutcoins or the usual 50 to 100 UKPence,
              rolled when they pick (choose()). Paid once; until they pick it waits, any day.
 
@@ -93,6 +98,8 @@ async def grant(client, user_id: int, day: int, kind: str, amount: int, already:
         return await _banner(client, user_id, day, already)
     if kind == "choice":
         return _choice(user_id, day)
+    if kind == "museum":
+        return await _museum(client, user_id, day, already)
     return Grant("")
 
 
@@ -293,6 +300,57 @@ async def _banner(client, user_id: int, day: int, already: bool) -> Grant:
         ab.kick(client)
     status = ab.status_for(user_id, day)
     return Grant(BANNER_TEXT[status], data={"banner": status, "until": until})
+
+
+# ---------------------------------------------------------------------------
+# The Ghost of Christmas Past: their most-reacted message, framed
+# ---------------------------------------------------------------------------
+
+def _museum_text(s: dict) -> str:
+    n = int(s.get("total") or 0)
+    where = f" in #{s['channel']}" if s.get("channel") else ""
+    return (f"The Ghost of Christmas Past has hung your most-reacted message of {adv.year()} in the gallery: "
+            f"{n:,} reaction{'' if n == 1 else 's'}{where} on {s.get('date')}.")
+
+
+def museum_draw(client, user_id: int, ex: dict, day: int):
+    """Draw (or fetch the cached) picture in the background, so it's ready when the page asks."""
+    from lib.features import advent_museum as am
+
+    async def run():
+        try:
+            await am.render_png(client, user_id, ex, day)
+        except Exception:
+            log.exception("advent: museum picture failed for %s", user_id)
+    return asyncio.create_task(run())
+
+
+async def _museum(client, user_id: int, day: int, already: bool) -> Grant:
+    from lib.features import advent_museum as am
+    r = adv.reward_of(adv.load_state(), user_id, day)
+    if r.get("fallback"):
+        return Grant(f"This one gave you {int(r['fallback']):,} UKPence.")
+    ex = r.get("exhibit")
+    if not ex:
+        ex = await am.find_exhibit(client, user_id, adv.year())
+        if ex is None:
+            log.info("advent: nothing of %s's to hang (window %s)", user_id, day)
+            if already:
+                return Grant(f"The Ghost of Christmas Past couldn't find a message of yours from {adv.year()} "
+                             "with a reaction on it.")
+            return Grant("", ok=False)          # the usual prize instead (open_door's fall back)
+        ex["channel"] = am.channel_name(client, ex["channel_id"])
+        async with adv._open_lock:
+            state = adv.load_state()
+            adv.set_reward(state, user_id, day, exhibit=ex)
+            adv.save_state(state)
+        log.info("advent: museum %s for %s: message %s, %s reactions", day, user_id, ex["message_id"], ex["total"])
+    museum_draw(client, user_id, ex, day)
+    s = am.summary(ex, ex.get("channel"))
+    text = _museum_text(s)
+    if adv.is_test():
+        text += " Test mode, but there's nothing to pay here anyway."
+    return Grant(text, data={"exhibit": s})
 
 
 # ---------------------------------------------------------------------------

@@ -9,6 +9,7 @@ rolls a prize or keeps the truth itself.
   POST /advent/gift         {day, to}: give a gift door's prize to a member
   POST /advent/choose       {day, pick: shutcoins|ukp}: a choice door's pick
   GET  /advent/people?q=    members to give it to (not you, not bots)
+  GET  /advent/museum/<day> a museum door's picture (PNG): your own framed message, drawn once and cached
   POST /advent/test         {act: day|real|reset, day}: operators in test mode only
 
 Only ADVENT_ALLOWED_USERS get in while it's being tried out; anyone else gets a 403.
@@ -149,6 +150,30 @@ async def choose(request):
     return _json({"choice": picked, "advent": advent.view_for(uid)})
 
 
+async def museum(request):
+    """The framed message behind your museum door, as a PNG. Drawn on first ask (or by the open's background
+    task) and cached in ADVENT_DIR/museum."""
+    from lib.activities import server
+    from lib.features import advent_museum
+    uid, err = _who(request)
+    if err is not None:
+        return err
+    try:
+        day = int(request.match_info.get("day", ""))
+    except ValueError:
+        return _error("That window doesn't exist.", 400)
+    r = advent.reward_of(advent.load_state(), uid, day)
+    ex = r.get("exhibit")
+    if day not in advent.opened(advent.load_state(), uid) or r.get("kind") != "museum" or not ex or r.get("fallback"):
+        return _error("Nothing's hanging behind that window.", 404)
+    try:
+        png = await advent_museum.render_png(request.app[server.CLIENT], uid, ex, day)
+    except Exception:
+        log.error("advent museum picture failed", exc_info=True)
+        return _error("The picture's still being framed. Try again in a moment.", 503)
+    return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+
+
 async def people(request):
     from lib.activities import duel, server
     uid, err = _who(request)
@@ -175,6 +200,7 @@ async def test(request):
 def add_routes(app: web.Application, prefix: str) -> None:
     app.router.add_get(f"{prefix}/advent", state)
     app.router.add_get(f"{prefix}/advent/people", people)
+    app.router.add_get(f"{prefix}/advent/museum/{{day}}", museum)
     app.router.add_post(f"{prefix}/advent/open", open_window)
     app.router.add_post(f"{prefix}/advent/gift", gift)
     app.router.add_post(f"{prefix}/advent/choose", choose)

@@ -936,10 +936,13 @@ ADVENT_DIR = os.path.join(JSON_DATA_DIR, "advent")    # gitignored: pictures, ca
 # colour for ADVENT_HOLLY_IVY_DAYS), gift (the rolled prize goes to a member the opener picks) or vic_pass (a one-time
 # pass to switch Vic on in ADVENT_VIC_PASS_CHANNEL, the persona pass from lib/features/persona_control.py), banner
 # (their face on the server banner for the day), choice (Shutcoins or UKPence, their pick) or gift_shutcoins (a gift
-# like door 4's, but of ADVENT_GIFT_SHUTCOINS Shutcoins, rolled when they pick who gets it). A day missing from the
-# table is ukp. Oggers, 2, 4 and 5 Dec 2026 (door 7 gifts UKPence again, like door 4).
-ADVENT_DOOR_REWARDS = {1: "ukp", 2: "holly_ivy", 3: "ukp", 4: "gift", 5: "banner", 6: "vic_pass", 7: "gift", 8: "choice",
-                       9: "gift_shutcoins", 10: "holly_ivy", 20: "holly_ivy"}
+# like door 4's, but of ADVENT_GIFT_SHUTCOINS Shutcoins, rolled when they pick who gets it) or museum (the Ghost of
+# Christmas Past: their own most-reacted message of the year, framed in a gallery with a museum label,
+# lib/features/advent_museum.py; nothing to hang pays UKPence instead). A day missing from the table is ukp.
+# Oggers, 2, 4 and 5 Dec 2026 (door 7 gifts UKPence again, like door 4); 7 Dec 2026: door 8 is the museum, and its
+# choice moved to door 11.
+ADVENT_DOOR_REWARDS = {1: "ukp", 2: "holly_ivy", 3: "ukp", 4: "gift", 5: "banner", 6: "vic_pass", 7: "gift", 8: "museum",
+                       9: "gift_shutcoins", 10: "holly_ivy", 11: "choice", 20: "holly_ivy"}
 ADVENT_HOLLY_IVY_ROLE = 1577398677842960444           # the bot's role must sit above it (it's at position 79)
 # holly_ivy doors give a colour role for ADVENT_HOLLY_IVY_DAYS: each door's own role here, else ADVENT_HOLLY_IVY_ROLE.
 # Its name and colours come from the server. A None id gives no role, and the door pays UKPence instead. The bot's
