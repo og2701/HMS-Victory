@@ -284,7 +284,7 @@ def test_reward_table_in_config_is_valid():
     table = config.ADVENT_DOOR_REWARDS
     assert table[1] == "ukp" and table[2] == "holly_ivy" and table[3] == "ukp" and table[4] == "gift"
     assert table[6] == "vic_pass" and table[10] == "holly_ivy"
-    assert table[5] == "banner" and advent.door_kind(7) == "gift" and advent.door_kind(11) == "ukp" and table[8] == "choice"
+    assert table[5] == "banner" and advent.door_kind(7) == "gift" and advent.door_kind(11) == "choice" and table[8] == "museum"
     assert table[9] == "gift_shutcoins" and config.ADVENT_GIFT_SHUTCOINS == (1, 5)
     assert config.ADVENT_FESTIVE_ROLES == {2: 1577398677842960444, 10: 1578365168763801620, 20: 1578365169732558889}
     assert config.ADVENT_FESTIVE_ROLES[2] == config.ADVENT_HOLLY_IVY_ROLE      # door 2's role is unchanged
@@ -1536,3 +1536,169 @@ def test_stats_counts_coin_gifts(adv, monkeypatch):
     text = st.stats_text(s, {})
     assert "Shutcoins to give away" in text and "**2** gifts given (5 Shutcoins)" in text
     assert "1 not given yet" in text and "UKPence" not in text
+
+
+# --- snowball fight (door 15): two members hit, Frost until midnight UK ----------------------------
+
+def _snow_setup(adv, monkeypatch, live):
+    import config
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {15: "snowball"})
+    monkeypatch.setattr(config, "ADVENT_FROST_ROLE", 777)
+    monkeypatch.setattr(config, "ADVENT_SNOWBALLS", 2)
+    monkeypatch.setattr(config, "ADVENT_MODE", "live" if live else "test")
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 15)
+    guild = _Guild(777)
+    guild.role.name, guild.role.colour, guild.role.secondary_colour = "Frost", 0xFFFFFF, 0xA8D8F0
+    for uid in (42, 7, 8, 9):
+        guild.members[uid] = _Member(uid)
+    guild.members[99] = _Member(99, bot=True)
+    return guild
+
+
+def test_snowball_is_door_15_with_the_frost_role():
+    import config
+    from lib.features import advent
+    assert config.ADVENT_DOOR_REWARDS[15] == "snowball" and advent.door_kind(15) == "snowball"
+    assert config.ADVENT_FROST_ROLE == 1579555406664175782 and config.ADVENT_SNOWBALLS == 2
+    assert config.ADVENT_FROST_ROLE not in config.ADVENT_FESTIVE_ROLES.values()
+
+
+def test_snowball_opens_with_two_to_throw_and_pays_nothing(adv, monkeypatch):
+    paid = []
+    monkeypatch.setattr(adv, "_pay", lambda *a: paid.append(a) or True)
+    guild = _snow_setup(adv, monkeypatch, live=True)
+    r = _run(adv.open_door(_client(guild), 42, 15))
+    assert r["outcome"] == "opened" and r["kind"] == "snowball" and r["amount"] == 0 and paid == []
+    assert r["data"]["left"] == 2 and r["data"]["hits"] == [] and r["data"]["roleName"] == "Frost"
+    assert r["data"]["roleColours"] == ["#ffffff", "#a8d8f0"]
+    assert guild.members[42].roles == [] and adv.load_state("live")["expiries"] == []
+
+
+def test_snowball_live_frosts_two_until_uk_midnight_and_the_sweep_thaws_them(adv, monkeypatch):
+    from lib.features import advent_rewards
+    import config
+    sent = []
+    ch = SimpleNamespace(send=AsyncMock(side_effect=lambda *a, **k: sent.append((a, k))))
+    monkeypatch.setattr(config, "ADVENT_GIFT_ANNOUNCE_CHANNEL", 123)
+    monkeypatch.setattr(adv, "_channel", AsyncMock(return_value=ch))
+    guild = _snow_setup(adv, monkeypatch, live=True)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 15))
+    for bad in (guild.members[42], guild.members[99]):          # not yourself, not a bot
+        with pytest.raises(advent_rewards.SnowballError):
+            _run(advent_rewards.throw_snowball(c, 42, bad, 15))
+    h1 = _run(advent_rewards.throw_snowball(c, 42, guild.members[7], 15))
+    assert h1["left"] == 1 and not h1["test"] and guild.members[7].roles == [guild.role]
+    with pytest.raises(advent_rewards.SnowballError, match="already frosted"):
+        _run(advent_rewards.throw_snowball(c, 42, guild.members[7], 15))
+    h2 = _run(advent_rewards.throw_snowball(c, 42, guild.members[8], 15))
+    assert h2["left"] == 0 and guild.members[8].roles == [guild.role]
+    with pytest.raises(advent_rewards.SnowballError, match="out of snowballs"):
+        _run(advent_rewards.throw_snowball(c, 42, guild.members[9], 15))
+    assert guild.members[9].roles == [] and guild.members[42].roles == []
+    # announced without pings, and DMed
+    assert len(sent) == 2 and "<@7>" in sent[0][0][0] and sent[0][1]["allowed_mentions"].users is False
+    assert "snowball" in guild.members[7].dms[0] and "m42" in guild.members[7].dms[0]
+    # the expiry is midnight UK after the throw, and it's in the state file
+    exp = adv.load_state("live")["expiries"]
+    assert sorted(e["user_id"] for e in exp) == [7, 8] and all(e["role_id"] == 777 for e in exp)
+    at = dt.datetime.fromtimestamp(exp[0]["at"], dt.timezone.utc).astimezone(UK)
+    assert (at.hour, at.minute) == (0, 0) and 0 < exp[0]["at"] - __import__("time").time() <= 25 * 3600
+    assert h1["until"] == int(exp[0]["at"])
+    # opening again shows who was hit
+    again = _run(adv.open_door(c, 42, 15))
+    assert again["outcome"] == "already" and [h["to"] for h in again["data"]["hits"]] == ["7", "8"]
+    assert "m7 and m8" in again["text"]
+    w = {x["day"]: x for x in adv.view_for(42)["windows"]}[15]
+    assert w["kind"] == "snowball" and w["left"] == 0 and w["roleName"] == "Frost"
+    # midnight: the sweep takes Frost off both
+    assert _run(advent_rewards.sweep_expiries(c, now=exp[0]["at"] + 1)) == 2
+    assert guild.members[7].roles == [] and guild.members[8].roles == []
+
+
+def test_snowball_test_mode_frosts_nobody(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild = _snow_setup(adv, monkeypatch, live=False)
+    c = _client(guild)
+    r = _run(adv.open_door(c, 42, 15))
+    assert "Test mode" in r["text"] and r["data"]["left"] == 2
+    h = _run(advent_rewards.throw_snowball(c, 42, guild.members[7], 15))
+    assert h["test"] and "Test mode" in h["text"] and h["left"] == 1
+    assert guild.members[7].roles == [] and guild.members[7].dms == [] and adv.load_state()["expiries"] == []
+    with pytest.raises(advent_rewards.SnowballError, match="already hit"):
+        _run(advent_rewards.throw_snowball(c, 42, guild.members[7], 15))
+
+
+def test_snowball_missing_role_falls_back_to_ukp(adv, monkeypatch):
+    paid = []
+    monkeypatch.setattr(adv, "_pay", lambda uid, amount, day: paid.append((uid, amount)) or True)
+    guild = _snow_setup(adv, monkeypatch, live=True)
+    guild.role = SimpleNamespace(id=1)                         # Frost has gone missing
+    r = _run(adv.open_door(_client(guild), 42, 15))
+    assert len(paid) == 1 and "instead" in r["text"]
+    from lib.features import advent_rewards
+    with pytest.raises(advent_rewards.SnowballError):
+        _run(advent_rewards.throw_snowball(_client(guild), 42, guild.members[7], 15))
+
+
+def test_snowball_failed_role_gives_the_snowball_back(adv, monkeypatch):
+    import discord
+    from lib.features import advent_rewards
+    guild = _snow_setup(adv, monkeypatch, live=True)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 15))
+
+    async def boom(role, reason=None):
+        raise discord.HTTPException(SimpleNamespace(status=500, reason="x"), "nope")
+    guild.members[7].add_roles = boom
+    with pytest.raises(advent_rewards.SnowballError, match="missed"):
+        _run(advent_rewards.throw_snowball(c, 42, guild.members[7], 15))
+    w = {x["day"]: x for x in adv.view_for(42)["windows"]}[15]
+    assert w["left"] == 2 and w["hits"] == [] and adv.load_state("live")["expiries"] == []
+
+
+def test_snowball_needs_a_snowball_door(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild = _snow_setup(adv, monkeypatch, live=False)
+    with pytest.raises(advent_rewards.SnowballError, match="hasn't got any snowballs"):
+        _run(advent_rewards.throw_snowball(_client(guild), 42, guild.members[7], 15))     # not opened
+
+
+def test_api_snowball(adv, monkeypatch):
+    from lib.activities import advent_web
+    guild = _snow_setup(adv, monkeypatch, live=False)
+    app = _api(adv, monkeypatch, guild)
+    _call(advent_web.open_window, _Req(app, 42, {"day": 15}))
+    assert _call(advent_web.snowball, _Req(app, 42, {"day": 15}))[0] == 400
+    assert _call(advent_web.snowball, _Req(app, 42, {"day": 15, "to": "42"}))[0] == 422
+    assert _call(advent_web.snowball, _Req(app, 42, {"day": 15, "to": "555"}))[0] == 422   # not in the server
+    status, body = _call(advent_web.snowball, _Req(app, 42, {"day": 15, "to": "7"}))
+    assert status == 200 and body["snowball"]["to"] == "7" and body["snowball"]["left"] == 1
+    w = {x["day"]: x for x in body["advent"]["windows"]}[15]
+    assert w["hits"] == [{"to": "7", "name": "m7"}] and w["left"] == 1 and w["throws"] == 2
+
+
+def test_grid_snowball_picker_throws_at_each_pick(adv, monkeypatch):
+    guild = _snow_setup(adv, monkeypatch, live=False)
+    _run(adv.open_door(_client(guild), 42, 15))
+    view = adv.SnowballView(42, 15, 2)
+    assert view.pick.max_values == 2
+    edits = []
+    view.pick = SimpleNamespace(values=[guild.members[7], guild.members[42]])
+    inter = SimpleNamespace(client=_client(guild), response=SimpleNamespace(
+        edit_message=AsyncMock(side_effect=lambda **k: edits.append(k)), send_message=AsyncMock()))
+    _run(view._picked(inter))
+    assert "Hit!" in edits[0]["content"] and "yourself" in edits[0]["content"]
+
+
+def test_stats_counts_snowballs(adv, monkeypatch):
+    import config
+    st = _stats_mod(adv, monkeypatch)
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {15: "snowball"})
+    state = {"opens": {"1": {"15": 0}, "2": {"15": 0}},
+             "rewards": {"1": {"15": {"kind": "snowball", "hits": [{"to": 5}, {"to": 6}]}},
+                         "2": {"15": {"kind": "snowball", "hits": [{"to": 7}]}}}}
+    s = st.day_stats(state, 15)
+    assert s["kind"] == "snowball" and s["frosted"] == 3 and s["paid"] == 0
+    text = st.stats_text(s, {})
+    assert "snowballs to throw" in text and "**3** snowballs hit" in text and "UKPence" not in text
