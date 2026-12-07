@@ -279,11 +279,28 @@ def test_only_text_posts_are_hung(db, am, monkeypatch):
 
 def test_curator_note_is_steady_and_fits_the_message(am):
     ex = _ex(am, content="Can i get six reacts")
-    assert am.curator_note(ex) == am.curator_note(ex)
-    assert "reactions" in am.curator_note(ex)
-    assert am.curator_note(_ex(am, content="H", emojis=[])) == "Note the economy of means."
+    assert am.curator_note(ex) == am.curator_note(ex) and am.curator_note(ex) in am.curator_notes(ex)
+    assert "asked" in am._note_rules(ex) and "laughs" in am._note_rules(ex) and "blockbuster" in am._note_rules(ex)
+    assert {"one_word", "single"} <= set(am._note_rules(_ex(am, content="H", emojis=[], total=1)))
+    loud = _ex(am, content="WHAT THE BLOODY HELL IS THIS?", total=3, channel="memes",
+               emojis=[{"emoji": "brit", "id": 5, "animated": False, "n": 3}])
+    rules = am._note_rules(loud)
+    assert {"question", "shouted", "swearing", "house_emoji", "modest", "memes"} <= set(rules)
+    assert all("{" not in line for line in am.curator_notes(loud))           # every field filled, none needing a glyph
+    assert any(":brit:" in line for line in am.curator_notes(loud))
+    sad = _ex(am, content="my dog died lol", emojis=[{"emoji": "😢", "id": None, "animated": False, "n": 8}], total=8)
+    assert am.curator_note(sad) == "Received with care. The gallery has nothing to add."
     plain = am.curator_note(_ex(am, content="just a normal sentence here today", emojis=[]))
     assert plain and "!" not in plain
+
+
+def test_curator_notes_are_many_short_and_spread_out(am):
+    lines = [line for pool in am.NOTES.values() for line in pool]
+    assert len(am.NOTES) >= 45 and len(lines) >= 180 and len(set(lines)) == len(lines)
+    assert all(len(line) <= 95 and "!" not in line and "\u2014" not in line for line in lines)
+    picked = {am.curator_note(_ex(am, message_id=am.snowflake(T2026) + i * 4194304 * 977, content="just a normal sentence",
+                                  emojis=[], total=7)) for i in range(60)}
+    assert len(picked) >= 12                                                  # same sort of message, many different notes
 
 
 def test_render_png_draws_once_and_caches(am, adv, monkeypatch):
