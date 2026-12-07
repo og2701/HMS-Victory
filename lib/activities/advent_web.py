@@ -7,8 +7,10 @@ rolls a prize or keeps the truth itself.
   GET  /advent              the calendar as this member sees it (advent.view_for)
   POST /advent/open         {day}: open a window; answers {result, advent}
   POST /advent/gift         {day, to}: give a gift door's prize to a member
+  POST /advent/snowball {day, to}: throw one of a snowball door's snowballs at a member
   POST /advent/choose       {day, pick: shutcoins|ukp}: a choice door's pick
   GET  /advent/people?q=    members to give it to (not you, not bots)
+  GET  /advent/museum/<day> a museum door's picture (PNG): your own framed message, drawn once and cached
   POST /advent/test         {act: day|real|reset, day}: operators in test mode only
 
 Only ADVENT_ALLOWED_USERS get in while it's being tried out; anyone else gets a 403.
@@ -129,6 +131,31 @@ async def gift(request):
     return _json({"gift": sent, "advent": advent.view_for(uid)})
 
 
+async def snowball(request):
+    from lib.activities import server
+    from lib.features import advent_rewards
+    uid, err = _who(request)
+    if err is not None:
+        return err
+    body = await _body(request)
+    day, to = _day(body), str(body.get("to") or "")
+    if day is None or not to.isdigit():
+        return _error("Pick who to hit.", 400)
+    client = request.app[server.CLIENT]
+    guild = client.get_guild(config.GUILD_ID)
+    target = guild.get_member(int(to)) if guild else None
+    if target is None:
+        return _error("They need to be in the server.", 422)
+    try:
+        hit = await advent_rewards.throw_snowball(client, uid, target, day)
+    except advent_rewards.SnowballError as e:
+        return _error(str(e), 422)
+    except Exception:
+        log.error("advent snowball failed", exc_info=True)
+        return _error("Something went wrong. Your snowball's still in your hand; try again.", 500)
+    return _json({"snowball": hit, "advent": advent.view_for(uid)})
+
+
 async def choose(request):
     from lib.activities import server
     from lib.features import advent_rewards
@@ -147,6 +174,30 @@ async def choose(request):
         log.error("advent choose failed", exc_info=True)
         return _error("Something went wrong. Your pick's still open; try again.", 500)
     return _json({"choice": picked, "advent": advent.view_for(uid)})
+
+
+async def museum(request):
+    """The framed message behind your museum door, as a PNG. Drawn on first ask (or by the open's background
+    task) and cached in ADVENT_DIR/museum."""
+    from lib.activities import server
+    from lib.features import advent_museum
+    uid, err = _who(request)
+    if err is not None:
+        return err
+    try:
+        day = int(request.match_info.get("day", ""))
+    except ValueError:
+        return _error("That window doesn't exist.", 400)
+    r = advent.reward_of(advent.load_state(), uid, day)
+    ex = r.get("exhibit")
+    if day not in advent.opened(advent.load_state(), uid) or r.get("kind") != "museum" or not ex or r.get("fallback"):
+        return _error("Nothing's hanging behind that window.", 404)
+    try:
+        png = await advent_museum.render_png(request.app[server.CLIENT], uid, ex, day)
+    except Exception:
+        log.error("advent museum picture failed", exc_info=True)
+        return _error("The picture's still being framed. Try again in a moment.", 503)
+    return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
 
 async def people(request):
@@ -175,7 +226,9 @@ async def test(request):
 def add_routes(app: web.Application, prefix: str) -> None:
     app.router.add_get(f"{prefix}/advent", state)
     app.router.add_get(f"{prefix}/advent/people", people)
+    app.router.add_get(f"{prefix}/advent/museum/{{day}}", museum)
     app.router.add_post(f"{prefix}/advent/open", open_window)
     app.router.add_post(f"{prefix}/advent/gift", gift)
     app.router.add_post(f"{prefix}/advent/choose", choose)
+    app.router.add_post(f"{prefix}/advent/snowball", snowball)
     app.router.add_post(f"{prefix}/advent/test", test)
