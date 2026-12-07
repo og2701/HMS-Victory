@@ -18,6 +18,11 @@
   gift_shutcoins
              a gift like the one above, but the prize is ADVENT_GIFT_SHUTCOINS (1 to 5) Shutcoins, rolled when
              the opener picks who gets it (nothing is rolled at opening). Same rules, announcement and DM.
+  snowball   the opener throws ADVENT_SNOWBALLS (2) snowballs at members they pick (not themself, not a bot, not
+             someone already frosted). Each one hit wears ADVENT_FROST_ROLE (Frost) until midnight UK, kept in
+             the state file's expiries and swept like the festive roles. Each hit is announced (no pings) in
+             ADVENT_GIFT_ANNOUNCE_CHANNEL and DMed to the member hit. No UKPence, unless there's no Frost role,
+             when the door falls back to the usual prize.
   choice     the opener picks: ADVENT_CHOICE_SHUTCOINS (1 to 5) Shutcoins or the usual 50 to 100 UKPence,
              rolled when they pick (choose()). Paid once; until they pick it waits, any day.
 
@@ -93,6 +98,8 @@ async def grant(client, user_id: int, day: int, kind: str, amount: int, already:
         return await _banner(client, user_id, day, already)
     if kind == "choice":
         return _choice(user_id, day)
+    if kind == "snowball":
+        return await _snowball(client, user_id, day)
     return Grant("")
 
 
@@ -497,6 +504,177 @@ async def _dm_gift(client, giver_id: int, target, day: int, what: str) -> None:
                           allowed_mentions=NO_PINGS)
     except (discord.HTTPException, AttributeError):
         log.info("advent: couldn't DM gift to %s", getattr(target, "id", target))
+
+
+# ---------------------------------------------------------------------------
+# Snowball fight: hit members with the Frost role until midnight
+# ---------------------------------------------------------------------------
+
+FROST_NAME = "Frost"
+
+
+def _snowballs() -> int:
+    return max(1, int(getattr(config, "ADVENT_SNOWBALLS", 2) or 2))
+
+
+def _frost_role(client):
+    guild = _guild(client)
+    rid = int(getattr(config, "ADVENT_FROST_ROLE", 0) or 0)
+    return guild.get_role(rid) if guild is not None and rid else None
+
+
+def midnight_after(now: float) -> int:
+    """Epoch seconds of the next midnight UK after `now`: when a snowball's Frost comes off (the rest of the UK
+    day it was thrown, whichever day that is)."""
+    local = dt.datetime.fromtimestamp(now, dt.timezone.utc).astimezone(adv.UK)
+    nxt = local.date() + dt.timedelta(days=1)
+    return int(adv.UK.localize(dt.datetime(nxt.year, nxt.month, nxt.day)).timestamp())
+
+
+def snowball_view(r: dict) -> dict:
+    """A snowball door's record as the page shows it: who was hit, how many snowballs are left, the role."""
+    hits = [{"to": str(h["to"]), "name": h.get("name")} for h in r.get("hits") or []]
+    throws = int(r.get("throws") or _snowballs())
+    return {"hits": hits, "throws": throws, "left": max(0, throws - len(hits)),
+            "roleName": r.get("role_name") or FROST_NAME, "roleColours": list(r.get("role_colours") or [])}
+
+
+def _snowball_text(v: dict) -> str:
+    names = [discord.utils.escape_markdown(h.get("name") or "someone") for h in v["hits"]]
+    left = v["left"]
+    balls = f"{left} snowball{'' if left == 1 else 's'}"
+    if not names:
+        return (f"{balls} to throw. Pick who to hit: they'll wear the {v['roleName']} role colour until midnight."
+                + (" Test mode, so nobody gets the role." if adv.is_test() else ""))
+    hit = " and ".join(names)
+    return f"You hit {hit}." + (f" {balls} left to throw." if left else "")
+
+
+async def _snowball(client, user_id: int, day: int) -> Grant:
+    """Opening the door hands over the snowballs; throw_snowball() does the hitting. No Frost role on the
+    server (live) means there's nothing to throw, so the door falls back to UKPence."""
+    role = _frost_role(client)
+    if role is None and not adv.is_test():
+        log.warning("advent: Frost role %s not found", getattr(config, "ADVENT_FROST_ROLE", 0))
+        return Grant("", ok=False)
+    look = role_look(role) if role is not None else {"role_name": FROST_NAME, "role_colours": []}
+    if look["role_name"] == HOLLY_NAME:
+        look["role_name"] = FROST_NAME
+    async with adv._open_lock:
+        state = adv.load_state()
+        r = adv.reward_of(state, user_id, day)
+        if r.get("fallback"):
+            return Grant(f"This one gave you {int(r['fallback']):,} UKPence.")
+        if "throws" not in r:                     # first open: how many, and the role's look for the page
+            r = adv.set_reward(state, user_id, day, throws=_snowballs(), hits=[], **look)
+            adv.save_state(state)
+    v = snowball_view(r)
+    return Grant(_snowball_text(v), data=v)
+
+
+class SnowballError(Exception):
+    pass
+
+
+def snowball_error(thrower_id: int, target) -> Optional[str]:
+    if target is None:
+        return "Pick someone first."
+    if int(target.id) == int(thrower_id):
+        return "You can't hit yourself. Pick someone else."
+    if getattr(target, "bot", False):
+        return "Bots don't feel the cold. Pick a person."
+    if getattr(target, "guild", None) is None and not hasattr(target, "joined_at"):
+        return "They need to be in the server."
+    return None
+
+
+async def throw_snowball(client, thrower_id: int, target, day: int) -> dict:
+    """Hit `target` (a guild member) with one of window `day`'s snowballs: the Frost role until midnight UK
+    (live), its expiry in the state file, an announcement without pings and a DM. Raises SnowballError with a
+    message to show. Someone already frosted (from anyone) can't be hit again: pick someone else.
+
+    Returns {to, name, left, until, test, text}."""
+    error = snowball_error(thrower_id, target)
+    if error:
+        raise SnowballError(error)
+    role = _frost_role(client)
+    live = not adv.is_test()
+    if live and role is None:
+        raise SnowballError("The snow's melted: the Frost role is missing. Tell an operator.")
+    if role is not None and role in (getattr(target, "roles", None) or []):
+        raise SnowballError(f"{getattr(target, 'display_name', 'They')} is already frosted today. Pick someone else.")
+    until = midnight_after(time.time())
+    hit = {"to": int(target.id), "name": getattr(target, "display_name", None), "at": int(time.time())}
+    async with adv._open_lock:
+        state = adv.load_state()
+        r = adv.reward_of(state, thrower_id, day)
+        if day not in adv.opened(state, thrower_id) or r.get("kind") != "snowball" or r.get("fallback"):
+            raise SnowballError("That window hasn't got any snowballs in it.")
+        v = snowball_view(r)
+        if any(h["to"] == str(target.id) for h in v["hits"]):
+            raise SnowballError("You've already hit them. Pick someone else.")
+        if v["left"] <= 0:
+            raise SnowballError("You're out of snowballs.")
+        hits = list(r.get("hits") or []) + [hit]          # held now, so a double-press can't throw a third
+        adv.set_reward(state, thrower_id, day, hits=hits, throws=v["throws"])
+        adv.save_state(state)
+    if live:
+        try:
+            await target.add_roles(role, reason=f"Advent calendar: a snowball from window {day}")
+        except discord.HTTPException:
+            log.exception("advent: could not frost %s", target.id)
+            async with adv._open_lock:                    # give the snowball back
+                state = adv.load_state()
+                r = adv.reward_of(state, thrower_id, day)
+                adv.set_reward(state, thrower_id, day,
+                               hits=[h for h in r.get("hits") or [] if int(h["to"]) != int(target.id)])
+                adv.save_state(state)
+            raise SnowballError("That snowball missed. Try again in a bit.")
+        async with adv._open_lock:
+            state = adv.load_state()
+            adv.add_expiry(state, "role", until, user_id=int(target.id), role_id=role.id,
+                           guild_id=getattr(_guild(client), "id", config.GUILD_ID))
+            adv.save_state(state)
+    left = v["left"] - 1
+    name = getattr(target, "display_name", None)
+    log.info("advent[%s]: %s hit %s with a snowball (window %s)", adv.mode(), thrower_id, target.id, day)
+    if live:
+        await _announce_snowball(client, thrower_id, target, day)
+        await _dm_snowball(client, thrower_id, target, day)
+        text = f"❄️ Hit! {name or 'They'} is wearing Frost until midnight."
+    else:
+        text = f"❄️ Hit! Live, {name or 'they'} would wear Frost until midnight. Test mode, so no role was given."
+    if left:
+        text += f" {left} snowball{'' if left == 1 else 's'} left."
+    return {"to": str(target.id), "name": name, "left": left, "until": until, "test": not live, "text": text}
+
+
+async def _announce_snowball(client, thrower_id: int, target, day: int) -> None:
+    cid = int(getattr(config, "ADVENT_GIFT_ANNOUNCE_CHANNEL", 0) or 0)
+    if not cid or client is None:
+        return
+    ch = await adv._channel(client, cid)
+    if ch is None:
+        return
+    guild = _guild(client)
+    thrower = guild.get_member(int(thrower_id)) if guild else None
+    name = discord.utils.escape_markdown(getattr(thrower, "display_name", "Someone"))
+    try:
+        await ch.send(f"❄️ **{name}** opened advent window {day} and hit <@{target.id}> with a snowball. "
+                      f"They're frosted until midnight.", allowed_mentions=NO_PINGS)
+    except discord.HTTPException:
+        log.exception("advent: could not announce a snowball")
+
+
+async def _dm_snowball(client, thrower_id: int, target, day: int) -> None:
+    guild = _guild(client) if client is not None else None
+    thrower = guild.get_member(int(thrower_id)) if guild else None
+    name = discord.utils.escape_markdown(getattr(thrower, "display_name", "Someone"))
+    try:
+        await target.send(f"❄️ **{name}** opened window {day} of the advent calendar and hit you with a snowball. "
+                          f"You're wearing the Frost role colour until midnight.", allowed_mentions=NO_PINGS)
+    except (discord.HTTPException, AttributeError):
+        log.info("advent: couldn't DM a snowball to %s", getattr(target, "id", target))
 
 
 # ---------------------------------------------------------------------------
