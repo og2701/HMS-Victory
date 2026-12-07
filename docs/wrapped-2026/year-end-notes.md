@@ -32,6 +32,6 @@ open item before rendering, and move each to Done as it's handled.
 - (1 Dec) Squads (FRIEND GROUPS): 3 of the 4 squads fell through to "The #general lot" ("keep #general going"). Deduplicate squad names / pick a secondary distinguishing trait so multiple groups don't share the same label.
 - (1 Dec) Shut scene: remove ", to shut people without a role" from the shutcoins line so it just says "<N> shutcoins bought from the shop".
 - (1 Dec) Iceberg story cards: on "Rinron Ramsey broke the oven" (2-line title + 4-line story + 3-line quote), the bottom quote box is pushed right to the bottom edge (and sits behind video player controls). Tighten the iceberg dive window height (`R1.h`) / card top (`1200px`) or margins/font sizing, and check all iceberg stops in QA (not just the last one) so every story card keeps comfortable bottom padding.
-- (7 Dec) Personal Wrapped: add "Your Server Twin" (find the current member whose words and posting hours match yours most closely, and show a "separated at birth" card/slot for the two of you).
+- (7 Dec) Server Twins: in Personal Wrapped, add "Your Server Twin" (find the current member whose words and posting hours match yours most closely, and show a "separated at birth" card/slot for the pair). In the main server Wrapped video, also add a slide/section showing ~5 of the closest Server Twin pairs (current members).
 
 ## Done
