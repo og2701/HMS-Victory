@@ -232,6 +232,7 @@ def test_build_html_is_pixel_art_on_the_grid(am):
     page = am.build_html(_ex(am), name="Piggy", avatar="data:x", channel="general")
     assert 'id="wall" width="400" height="270"' in page and "font-family:'Tiny'" in page
     assert "fonts.googleapis" not in page and "border-radius" not in page and "gradient" not in page
+    assert "transform: scale(4)" in page and "image-rendering: pixelated" in page
     assert (am.GRID_W * am.SCALE, am.GRID_H * am.SCALE) == (1600, 1080)
 
 
@@ -251,19 +252,6 @@ def test_build_html_other_things_a_message_can_be(am):
     assert 'class="jumbo"' in am.build_html(_ex(am, content="😂😂"), name="A", avatar="x", channel="g")
     assert 'class="jumbo"' not in am.build_html(_ex(am, content="42"), name="A", avatar="x", channel="g")
     assert "plainface" in am.build_html(_ex(am), name="Привет", avatar="x", channel="g")
-
-
-def test_scale_up_keeps_hard_pixels(am):
-    import io
-    from PIL import Image
-    small = Image.new("RGB", (am.GRID_W, am.GRID_H), (10, 20, 30))
-    small.putpixel((1, 0), (200, 0, 0))
-    buf = io.BytesIO()
-    small.save(buf, format="PNG")
-    big = Image.open(io.BytesIO(am._scale_up(buf.getvalue())))
-    assert big.size == (1600, 1080)
-    assert big.getpixel((4, 0)) == (200, 0, 0) and big.getpixel((7, 3)) == (200, 0, 0) and big.getpixel((8, 0)) == (10, 20, 30)
-    assert am._scale_up(b"not a png") == b"not a png"
 
 
 def test_only_text_posts_are_hung(db, am, monkeypatch):

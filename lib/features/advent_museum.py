@@ -6,9 +6,9 @@ the year in a gallery, framed, with a museum label beside it.
                  in total (the chronicle, cross-checked with Discord's own counts).
                  Announcement channels don't count. None when they have nothing with a reaction, and the door
                  says so (it pays nothing).
-  render_png     draws it as pixel art: build_html lays the room out on a 400 x 270 grid in three pixel typefaces,
-                 headless Chrome (screenshot_html) draws that 1:1, and each pixel is then scaled up to a hard-edged
-                 4 x 4 block. The PNG is cached in ADVENT_DIR/museum, so each exhibit is drawn once.
+  render_png     draws it as pixel art: build_html lays the room out on a 400 x 270 grid in three pixel typefaces
+                 and shows it at four times the size with hard pixels (emoji alone keep their full detail), and
+                 headless Chrome (screenshot_html) takes the picture. The PNG is cached in ADVENT_DIR/museum, so each exhibit is drawn once.
 
 The chronicle is read through its own read-only connection (never the recorder's shared one), by indexes only:
 reactions(author_id, ts) for the reactions on their messages, reaction_counts by message id, messages by id.
@@ -42,8 +42,8 @@ LINE_LIMIT = 9
 TOP_EMOJIS = 4                 # reactions listed on the label
 # Reactions left off the label (they still count): it hangs in a gallery.
 UNHUNG = {"\U0001F346", "\U0001F351", "\U0001F4A6", "\U0001F595", "\U0001F51E"}
-GRID_W, GRID_H = 400, 270      # the pixel-art grid: the page is drawn 1:1 on it
-SCALE = 4                      # ...and each grid pixel becomes SCALE x SCALE in the PNG (1600 x 1080)
+GRID_W, GRID_H = 400, 270      # the pixel-art grid the room is laid out on
+SCALE = 4                      # each grid pixel is SCALE x SCALE in the PNG (1600 x 1080); only emoji are finer
 
 
 # ---------------------------------------------------------------------------
@@ -541,8 +541,8 @@ def _fit(size, max_w: int, max_h: int) -> Optional[tuple[int, int]]:
 def build_html(ex: dict, *, name: str, avatar: str, channel: str, door: int = 8,
                name_of: Callable = lambda kind, i: None, image: Optional[str] = None,
                member_since: Optional[int] = None, image_size=None) -> str:
-    """The gallery wall, as a GRID_W x GRID_H page where one CSS pixel is one pixel of the pixel art (render_png
-    draws it at 1:1 and scales it up). `image` is the message's picture as a data URI (or URL), when there is one
+    """The gallery wall, as a GRID_W x GRID_H room where one CSS pixel is one pixel of the pixel art, shown at
+    SCALE times its size. Emoji are the one thing drawn at full resolution (Owen, 7 Dec 2026). `image` is the message's picture as a data URI (or URL), when there is one
     to show, and `image_size` its (width, height) when known."""
     when = dt.datetime.fromtimestamp(int(ex["ts"]), UK)
     day, hm = when.strftime("%d/%m/%Y"), when.strftime("%H:%M")
@@ -591,7 +591,7 @@ def build_html(ex: dict, *, name: str, avatar: str, channel: str, door: int = 8,
 {css}
 </style></head>
 <body>
-<div class="room">
+<div class="stage"><div class="room">
   <canvas id="wall" width="{GRID_W}" height="{GRID_H}"></canvas>
   <div class="lettering"><div class="t">The Ghost of<br>Christmas Past</div><div class="s">Window {door}. UK Place, {when.year}</div></div>
   <div class="frame" id="frame"><div class="mount"><div class="{work_cls}"{work_style}>
@@ -615,7 +615,7 @@ def build_html(ex: dict, *, name: str, avatar: str, channel: str, door: int = 8,
     <div class="acc">Gift of the artist. {accession}</div>
   </div>
   <canvas id="front" width="{GRID_W}" height="{GRID_H}"></canvas>
-</div>
+</div></div>
 <script src="https://cdn.jsdelivr.net/npm/@twemoji/api@15.1.0/dist/twemoji.min.js" crossorigin="anonymous"></script>
 <script>if (window.twemoji) twemoji.parse(document.body, {{folder: 'svg', ext: '.svg'}});</script>
 <script>
@@ -633,9 +633,12 @@ _CSS = """
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { background: #3a0f16; }
 body { font-synthesis: none; -webkit-font-smoothing: none; }
+.stage { width: 1600px; height: 1080px; overflow: hidden; }
 .room { position: relative; width: 400px; height: 270px; overflow: hidden; background: #5a1a23;
+  transform: scale(4); transform-origin: 0 0;
   font-family: 'Tiny', sans-serif; font-size: 8px; line-height: 9px; color: #2a221c; }
-canvas { position: absolute; left: 0; top: 0; }
+canvas { image-rendering: pixelated; }
+#wall, #front { position: absolute; left: 0; top: 0; }
 #front { z-index: 5; }
 .big { font-family: 'Jersey', 'Tiny', sans-serif; font-size: 18.6667px; line-height: 12px; }
 .lettering { position: absolute; right: 10px; top: 13px; text-align: right; color: #f0d68a; text-shadow: 1px 1px 0 #2b0a10; }
@@ -648,7 +651,8 @@ canvas { position: absolute; left: 0; top: 0; }
   box-shadow: -1px -1px 0 #a99c7c, 1px 1px 0 #fffbea; }
 .work.wide { width: 206px; }
 .row { display: flex; gap: 6px; }
-.avatar { width: 24px; height: 24px; flex-shrink: 0; object-fit: cover; background: #5865f2; clip-path: /*CIRCLE*/; }
+.avatar { width: 24px; height: 24px; flex-shrink: 0; object-fit: cover; background: #5865f2; clip-path: /*CIRCLE*/;
+  image-rendering: pixelated; }
 .msg { min-width: 0; flex: 1; }
 .head { display: flex; align-items: baseline; gap: 5px; white-space: nowrap; }
 .who { font-family: 'Jersey', 'Tiny', sans-serif; font-size: 18.6667px; line-height: 12px; color: #f2f3f5;
@@ -923,7 +927,20 @@ _JS = r"""
     });
   }
 
-  function draw() { var g = place(); paintWall(g); paintFront(g); }
+  function portrait() {
+    // the face is redrawn 24 pixels across, so it sits on the grid like everything but the emoji
+    var im = document.querySelector('img.avatar');
+    if (!im || !im.complete || !im.naturalWidth) return;
+    var c = document.createElement('canvas'), k = Math.min(im.naturalWidth, im.naturalHeight);
+    c.width = 24; c.height = 24; c.className = 'avatar';
+    var x = c.getContext('2d');
+    x.imageSmoothingQuality = 'high';
+    try {
+      x.drawImage(im, (im.naturalWidth - k) / 2, (im.naturalHeight - k) / 2, k, k, 0, 0, 24, 24);
+      im.parentNode.replaceChild(c, im);
+    } catch (e) {}
+  }
+  function draw() { portrait(); var g = place(); paintWall(g); paintFront(g); }
   draw();
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(draw);
   window.addEventListener('load', draw);
@@ -977,21 +994,6 @@ async def _data_uri(client, url: str, max_side: int = 600) -> tuple[Optional[str
         return None, None
 
 
-def _scale_up(png: bytes, k: int = SCALE) -> bytes:
-    """Each grid pixel as a k x k block, nothing smoothed. The bytes come back untouched if they can't be read."""
-    try:
-        from PIL import Image
-        with Image.open(io.BytesIO(png)) as im:
-            im = im.convert("RGB").crop((0, 0, GRID_W, GRID_H))
-            big = im.resize((GRID_W * k, GRID_H * k), Image.NEAREST)
-            buf = io.BytesIO()
-            big.save(buf, format="PNG", optimize=True)
-            return buf.getvalue()
-    except Exception:
-        log.exception("advent museum: couldn't scale the picture up")
-        return png
-
-
 def _namer(client):
     guild = client.get_guild(config.GUILD_ID) if client is not None else None
 
@@ -1033,8 +1035,8 @@ async def render_png(client, user_id: int, ex: dict, door: int = 8) -> bytes:
         joined = getattr(member, "joined_at", None)
         page = build_html(ex, name=name, avatar=avatar, channel=channel, door=door, name_of=_namer(client),
                           image=image, image_size=image_size, member_since=joined.year if joined else None)
-        buf = await screenshot_html(page, size=(GRID_W * 2, GRID_H * 2), element_selector=".room")
-        data = await asyncio.to_thread(_scale_up, buf.getvalue())
+        buf = await screenshot_html(page, size=(GRID_W * SCALE, GRID_H * SCALE), element_selector=".room")
+        data = buf.getvalue()
         os.makedirs(_museum_dir(), exist_ok=True)
         tmp = path + ".tmp"
         with open(tmp, "wb") as f:
