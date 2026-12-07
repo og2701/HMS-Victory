@@ -4,7 +4,8 @@ A member opens today's window once, in the UK Place Activities app (/advent, lib
 advent_web.py, a 3D calendar), and gets what's behind it: a random 50 to 100 UKPence prize, small
 amounts far likelier than big ones, or the day's reward from config.ADVENT_DOOR_REWARDS (the Holly
 and Ivy role colour for a couple of days, a gift of UKPence or Shutcoins to give another member, a Vic pass, a face on the server
-banner for the day, or a choice of Shutcoins or UKPence; lib/features/advent_rewards.py). Everything is decided here, on the server; the page only draws it. A window can
+banner for the day, a choice of Shutcoins or UKPence, or their most-reacted message of the year framed in a
+gallery; lib/features/advent_rewards.py). Everything is decided here, on the server; the page only draws it. A window can
 only be opened on its own day: earlier days stay shut and later ones stay locked. Opening every
 window from config.ADVENT_FIRST_DAY to the 25th earns the Christmas badge (or, with
 ADVENT_BADGE_RULE = "christmas", just opening the 25th does). Only ADVENT_ALLOWED_USERS get in
@@ -179,7 +180,7 @@ def expected_prize() -> float:
 
 
 # What can be behind a door (config.ADVENT_DOOR_REWARDS maps day -> kind; lib/features/advent_rewards.py).
-DOOR_KINDS = ("ukp", "holly_ivy", "gift", "vic_pass", "banner", "choice", "gift_shutcoins")
+DOOR_KINDS = ("ukp", "holly_ivy", "gift", "vic_pass", "banner", "choice", "gift_shutcoins", "museum")
 PAYS_OPENER = {"ukp"}                    # the rolled prize goes to whoever opened it
 ROLLS_UKP = PAYS_OPENER | {"gift"}       # a gift rolls a prize too, but it goes to someone else
 GIFT_KINDS = {"gift", "gift_shutcoins"}  # the opener gives it to someone else; gift_shutcoins rolls Shutcoins on giving
@@ -565,13 +566,17 @@ def _reveal_embed(day: int, amount: int, outcome: str, info: Optional[dict], ext
 
 
 async def _send_reveal(interaction: discord.Interaction, day: int, amount: int, outcome: str, extra: str = "",
-                       kind: str = "ukp", reward_text: str = ""):
+                       kind: str = "ukp", reward_text: str = "", image: Optional[bytes] = None):
+    """`image`: a picture of the door's own (a museum door's framed message), shown instead of the day's."""
     info = day_info(day)
-    embed = _reveal_embed(day, amount, outcome, info, extra, kind, reward_text)
+    embed = _reveal_embed(day, amount, outcome, dict(info or {}, png=True) if image else info, extra, kind,
+                          reward_text)
     files = []
-    if info and info.get("png"):
+    raw = image
+    if raw is None and info and info.get("png"):
         with open(info["png"], "rb") as f:
             raw = f.read()
+    if raw is not None:
         url = None
         try:
             from lib.core.image_host import host_image
@@ -682,12 +687,28 @@ async def open_window(interaction: discord.Interaction, day: int) -> None:
     if r["outcome"] == "opened" and day_info(day) is None and pictures_on():
         asyncio.create_task(make_picture(day))
     extra = ("🏅 " if r["badge"] and "No badge" not in r["badge"] else "-# ") + r["badge"] if r["badge"] else ""
-    await _send_reveal(interaction, day, r["amount"], r["outcome"], extra, r["kind"], r["text"])
+    image = None
+    if r["kind"] == "museum" and r["data"].get("exhibit"):
+        image = await _museum_png(interaction.client, interaction.user.id, day)
+    await _send_reveal(interaction, day, r["amount"], r["outcome"], extra, r["kind"], r["text"], image)
     if r["kind"] in GIFT_KINDS and not r["data"].get("to"):
         await interaction.followup.send("🎁 Who's getting it?", view=GiftView(interaction.user.id, day),
                                         ephemeral=True)
     if r["kind"] == "choice" and not r["data"].get("picked"):
         await interaction.followup.send("Which one?", view=ChoiceView(interaction.user.id, day), ephemeral=True)
+
+
+async def _museum_png(client, user_id: int, day: int) -> Optional[bytes]:
+    """A museum door's framed message (drawn once, then cached), or None if it can't be drawn just now."""
+    ex = reward_of(load_state(), user_id, day).get("exhibit")
+    if not ex:
+        return None
+    try:
+        from lib.features import advent_museum
+        return await advent_museum.render_png(client, user_id, ex, day)
+    except Exception:
+        log.exception("advent: museum picture failed for %s", user_id)
+        return None
 
 
 class ChoiceView(discord.ui.View):
@@ -922,6 +943,9 @@ def view_for(user_id: int, now: Optional[dt.datetime] = None) -> dict:
                 from lib.features import advent_banner
                 w["banner"] = advent_banner.status_for(user_id, day) if not is_test() else "test"
                 w["until"] = advent_banner.day_end(day)
+            if r.get("kind") == "museum" and r.get("exhibit") and not r.get("fallback"):
+                from lib.features.advent_museum import summary
+                w["exhibit"] = summary(r["exhibit"], r["exhibit"].get("channel"))   # the picture: /advent/museum/<day>
             if r.get("kind") == "choice":
                 w["picked"] = r.get("picked")              # None until they choose: shutcoins or ukp
                 if r.get("picked") == "shutcoins":
