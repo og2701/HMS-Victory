@@ -309,7 +309,7 @@ async def _banner(client, user_id: int, day: int, already: bool) -> Grant:
 def _museum_text(s: dict) -> str:
     n = int(s.get("total") or 0)
     where = f" in #{s['channel']}" if s.get("channel") else ""
-    return (f"The Ghost of Christmas Past has hung your most-reacted message of {adv.year()} in the gallery: "
+    return (f"Your most-reacted message of {adv.year()} is hanging in the gallery: "
             f"{n:,} reaction{'' if n == 1 else 's'}{where} on {s.get('date')}.")
 
 
@@ -349,7 +349,7 @@ async def _museum(client, user_id: int, day: int, already: bool) -> Grant:
     s = am.summary(ex, ex.get("channel"))
     text = _museum_text(s)
     if adv.is_test():
-        text += " Test mode, but there's nothing to pay here anyway."
+        text += " Test mode, though this door pays nothing either way."
     return Grant(text, data={"exhibit": s})
 
 
