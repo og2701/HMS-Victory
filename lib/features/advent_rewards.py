@@ -34,6 +34,13 @@
              midnight, kept in the state file's expiries and swept like the rest. Announced (no pings) in
              ADVENT_GIFT_ANNOUNCE_CHANNEL and DMed to them, naming who gave it. No UKPence, unless there's no Coal
              role, when the door falls back to the usual prize.
+  krampus    everyone who opens the door wears ADVENT_KRAMPUS_ROLE (Krampus). On that door's UK day (live), a holder who
+             replies to a message sent in the last ADVENT_KRAMPUS_REPLY_MINS (5) minutes by another member (not a bot,
+             not someone already wearing him) passes him on: the role moves, the reply gets a 😈 and the new holder a
+             DM naming who it was. Not straight back to whoever just gave it to you (ADVENT_KRAMPUS_NO_BACKSIES_MINS).
+             Nothing is posted and nobody's pinged; passes go in the state file. At midnight UK krampus_sweep() (from
+             advent.expiry_tick) takes the role off everyone, after a secret thank-you for whoever's still got him.
+             No UKPence, unless there's no Krampus role, when the door falls back to the usual prize.
   choice     the opener picks: ADVENT_CHOICE_SHUTCOINS (1 to 5) Shutcoins or the usual 50 to 100 UKPence,
              rolled when they pick (choose()). Paid once; until they pick it waits, any day.
 
@@ -115,6 +122,8 @@ async def grant(client, user_id: int, day: int, kind: str, amount: int, already:
         return await _snowball(client, user_id, day)
     if kind == "coal":
         return await _coal(client, user_id, day)
+    if kind == "krampus":
+        return await _krampus(client, user_id, day, already)
     return Grant("")
 
 
@@ -916,6 +925,340 @@ async def _dm_coal(client, giver_id: int, target, day: int) -> None:
                           allowed_mentions=NO_PINGS)
     except (discord.HTTPException, AttributeError):
         log.info("advent: couldn't DM a lump of coal to %s", getattr(target, "id", target))
+
+
+# ---------------------------------------------------------------------------
+# Krampus: everyone who opens the door wears him, and passes him on by replying to someone
+# ---------------------------------------------------------------------------
+
+KRAMPUS_NAME = "Krampus"
+KRAMPUS_EMOJI = "😈"
+_krampus_lock = asyncio.Lock()
+# Who just gained or lost Krampus, {user id: (holding, when)}: Discord's member cache catches up with a role change a
+# moment later, so for a little while this is the truer answer (a quick second reply can't pass him twice).
+_krampus_moves: dict = {}
+_MOVE_MEMORY = 120
+_krampus_warned: set = set()
+
+
+def krampus_role_id() -> int:
+    return int(getattr(config, "ADVENT_KRAMPUS_ROLE", 0) or 0)
+
+
+def _krampus_role(client):
+    guild = _guild(client)
+    rid = krampus_role_id()
+    return guild.get_role(rid) if guild is not None and rid else None
+
+
+def reply_window() -> float:
+    return max(1.0, float(getattr(config, "ADVENT_KRAMPUS_REPLY_MINS", 5) or 5)) * 60
+
+
+def no_backsies() -> float:
+    return max(0.0, float(getattr(config, "ADVENT_KRAMPUS_NO_BACKSIES_MINS", 10) or 0)) * 60
+
+
+def krampus_days() -> list:
+    return [d for d in range(1, adv.LAST_DAY + 1) if adv.door_kind(d) == "krampus"]
+
+
+def krampus_today(now: Optional[float] = None) -> Optional[int]:
+    """Today's window when it's a krampus door and the calendar is live, else None. Passing only works then."""
+    if adv.is_test() or not adv.enabled():
+        return None
+    when = dt.datetime.fromtimestamp(now if now is not None else time.time(), dt.timezone.utc)
+    day = adv.calendar_day(when, adv.year())
+    return day if day in krampus_days() else None
+
+
+def _krampus_rec(state: dict, day: int) -> dict:
+    return state.setdefault("krampus", {}).setdefault(str(day), {"holders": [], "passes": []})
+
+
+def holds_krampus(member, now: Optional[float] = None) -> bool:
+    """Whether `member` is wearing Krampus: a move in the last couple of minutes, else their roles."""
+    moved = _krampus_moves.get(int(getattr(member, "id", 0) or 0))
+    if moved and (now if now is not None else time.time()) - moved[1] < _MOVE_MEMORY:
+        return moved[0]
+    rid = krampus_role_id()
+    return bool(rid) and any(getattr(r, "id", None) == rid for r in getattr(member, "roles", None) or [])
+
+
+def krampus_view(r: dict, day: int) -> dict:
+    from lib.features import advent_banner
+    return {"roleName": r.get("role_name") or KRAMPUS_NAME, "roleColours": list(r.get("role_colours") or []),
+            "minutes": int(reply_window() // 60), "until": advent_banner.day_end(day)}
+
+
+def _krampus_text(v: dict, day: int, holding: Optional[bool] = None) -> str:
+    rule = (f"reply to someone's message from the last {v['minutes']} minutes to pass him on. He won't go to someone "
+            "who's already got him, or straight back to whoever gave him to you.")
+    if adv.is_test():
+        return (f"Krampus has got you. Live, you'd wear the {v['roleName']} role colour and pass him on by replying "
+                f"to someone's message from the last {v['minutes']} minutes. Test mode, so no role was given.")
+    if time.time() >= v["until"]:
+        return f"Krampus came for you on {day} December. He's gone back up the chimney now."
+    if holding is False:
+        return "You've passed Krampus on, for now. Whoever has him can give him back by replying to you."
+    return "Krampus has got you. To get rid of him, " + rule
+
+
+async def _krampus(client, user_id: int, day: int, already: bool) -> Grant:
+    """Opening the door puts the Krampus role on the opener (live), and notes them as a holder. No role on the
+    server means there's nothing to wear, so the door falls back to UKPence."""
+    role = _krampus_role(client)
+    look = role_look(role) if role is not None else {"role_name": KRAMPUS_NAME, "role_colours": []}
+    if look["role_name"] == HOLLY_NAME:
+        look["role_name"] = KRAMPUS_NAME
+    if adv.is_test():
+        if not already:                          # the role's look for the page; nobody gets the role
+            async with adv._open_lock:
+                state = adv.load_state()
+                adv.set_reward(state, user_id, day, **look)
+                adv.save_state(state)
+        v = krampus_view(look, day)
+        return Grant(_krampus_text(v, day), data=v)
+    r = adv.reward_of(adv.load_state(), user_id, day)
+    if r.get("fallback"):
+        return Grant(f"This one gave you {int(r['fallback']):,} UKPence.")
+    guild = _guild(client)
+    member = guild.get_member(int(user_id)) if guild else None
+    if not already:
+        if role is None or member is None:
+            log.warning("advent: Krampus role %s or member %s not found", krampus_role_id(), user_id)
+            return Grant("", ok=False)
+        async with _krampus_lock:
+            if not holds_krampus(member):
+                try:
+                    await member.add_roles(role, reason=f"Advent calendar: Krampus from window {day}")
+                except discord.HTTPException:
+                    log.exception("advent: could not put Krampus on %s", user_id)
+                    return Grant("", ok=False)
+            _krampus_moves[int(user_id)] = (True, time.time())
+            async with adv._open_lock:
+                state = adv.load_state()
+                rec = _krampus_rec(state, day)
+                if int(user_id) not in rec["holders"]:
+                    rec["holders"].append(int(user_id))
+                r = adv.set_reward(state, user_id, day, **look)
+                adv.save_state(state)
+        log.info("advent: Krampus on %s (window %s)", user_id, day)
+    v = krampus_view(r if r.get("role_name") else look, day)
+    holding = holds_krampus(member) if member is not None else None
+    v["holding"] = holding
+    return Grant(_krampus_text(v, day, holding), data=v)
+
+
+def krampus_candidate(message) -> bool:
+    """The cheap check on_message does for every message: a reply, from a person wearing Krampus. Everyone else
+    costs nothing more."""
+    if getattr(message, "reference", None) is None or getattr(message, "guild", None) is None:
+        return False
+    author = getattr(message, "author", None)
+    if author is None or getattr(author, "bot", False) or not krampus_role_id():
+        return False
+    return holds_krampus(author)
+
+
+def pass_error(giver, target, sent_at: float, now: float, last_from: Optional[dict]) -> Optional[str]:
+    """Why a reply from `giver` to `target`'s message (sent at `sent_at`) can't pass Krampus on, or None when it
+    can. `last_from` is the pass that gave the giver Krampus ({from, at}), if any. Pure, for the tests."""
+    if target is None:
+        return "no member"
+    if int(target.id) == int(giver.id):
+        return "self"
+    if getattr(target, "bot", False):
+        return "bot"
+    if not hasattr(target, "roles"):
+        return "not in the server"
+    if now - sent_at > reply_window():
+        return "old message"
+    if holds_krampus(target, now):
+        return "already has him"
+    if last_from and int(last_from.get("from", 0)) == int(target.id) and now - float(last_from.get("at", 0)) < no_backsies():
+        return "no backsies"
+    return None
+
+
+def _last_pass_to(rec: dict, user_id: int) -> Optional[dict]:
+    for p in reversed(rec.get("passes") or []):
+        if int(p.get("to", 0)) == int(user_id):
+            return p
+    return None
+
+
+async def _referenced(message):
+    ref = message.reference
+    got = getattr(ref, "resolved", None)
+    if isinstance(got, discord.Message):
+        return got
+    if isinstance(got, discord.DeletedReferencedMessage):
+        return None
+    if getattr(ref, "message_id", None) is None:
+        return None
+    try:
+        return await message.channel.fetch_message(ref.message_id)
+    except (discord.HTTPException, AttributeError):
+        return None
+
+
+async def maybe_pass_krampus(client, message, now: Optional[float] = None) -> Optional[dict]:
+    """A Krampus holder replied to someone: move him on when the rules allow it (only on a krampus door's UK
+    day, live). The reply gets a 😈, the new holder a DM saying who it was; nothing's posted and nobody's pinged.
+    Returns the pass, or None when nothing moved."""
+    day = krampus_today(now)
+    if day is None or not krampus_candidate(message):
+        return None
+    guild = _guild(client)
+    role = _krampus_role(client)
+    if guild is None or role is None:
+        return None
+    ref = await _referenced(message)
+    if ref is None:
+        return None
+    target = guild.get_member(int(ref.author.id)) if getattr(ref, "author", None) is not None else None
+    sent = ref.created_at.timestamp() if getattr(ref, "created_at", None) else 0.0
+    giver = message.author
+    async with _krampus_lock:
+        t = now if now is not None else time.time()
+        if not holds_krampus(giver, t):                       # passed on already, by a reply a moment ago
+            return None
+        async with adv._open_lock:
+            last = _last_pass_to(adv.load_state().get("krampus", {}).get(str(day)) or {}, giver.id)
+        why = pass_error(giver, target, sent, t, last)
+        if why:
+            log.debug("advent: Krampus stays with %s (%s)", giver.id, why)
+            return None
+        try:
+            await target.add_roles(role, reason=f"Advent calendar: Krampus, passed on by {giver.id}")
+        except discord.HTTPException:
+            log.exception("advent: could not pass Krampus to %s", target.id)
+            return None
+        try:
+            await giver.remove_roles(role, reason=f"Advent calendar: Krampus passed on to {target.id}")
+        except discord.HTTPException:
+            log.exception("advent: could not take Krampus off %s (now on %s too)", giver.id, target.id)
+        _krampus_moves[int(giver.id)] = (False, t)
+        _krampus_moves[int(target.id)] = (True, t)
+        moved = {"from": int(giver.id), "to": int(target.id), "at": int(t),
+                 "channel": int(getattr(message.channel, "id", 0) or 0), "message": int(getattr(message, "id", 0) or 0)}
+        async with adv._open_lock:
+            state = adv.load_state()
+            rec = _krampus_rec(state, day)
+            rec["passes"].append(moved)
+            rec["holders"] = [h for h in rec["holders"] if int(h) != int(giver.id)] + [int(target.id)]
+            adv.save_state(state)
+    log.info("advent: %s passed Krampus to %s", giver.id, target.id)
+    try:
+        await message.add_reaction(KRAMPUS_EMOJI)
+    except (discord.HTTPException, AttributeError):
+        pass
+    await _dm_krampus(giver, target)
+    return moved
+
+
+async def _dm_krampus(giver, target) -> None:
+    name = discord.utils.escape_markdown(getattr(giver, "display_name", None) or "Someone")
+    mins = int(reply_window() // 60)
+    try:
+        await target.send(f"{KRAMPUS_EMOJI} **{name}** gave you Krampus. To move him on, reply to someone else's "
+                          f"recent message (last {mins} minutes).", allowed_mentions=NO_PINGS)
+    except (discord.HTTPException, AttributeError):
+        log.info("advent: couldn't DM Krampus to %s", getattr(target, "id", target))
+
+
+def _keeper_badge() -> Optional[str]:
+    key = getattr(config, "ADVENT_KRAMPUS_BADGE_KEY", None)
+    if not key:
+        return None
+    from lib.economy import secret_config
+    return secret_config.bid(str(key))
+
+
+async def krampus_sweep(client, now: Optional[float] = None) -> int:
+    """After a krampus door's UK day: whoever's still wearing him keeps a memento, then the role comes off
+    everyone. Live only (test mode gives nobody the role). Idempotent: who was wearing him is written down
+    first, each award is noted as it's made, and the role is only marked off once it's off everyone; a run
+    that's cut short just picks up where it left off. Returns how many awards were made."""
+    if adv.is_test():
+        return 0
+    now = now if now is not None else time.time()
+    from lib.features import advent_banner
+    guild = _guild(client)
+    if guild is None:
+        return 0
+    made = 0
+    for day in krampus_days():
+        if now < advent_banner.day_end(day):
+            continue
+        async with adv._open_lock:
+            state = adv.load_state()
+            rec = (state.get("krampus") or {}).get(str(day))
+            if not rec or (rec.get("swept") and set(map(int, rec.get("kept") or [])) <= set(map(int, rec.get("awarded") or []))):
+                continue
+        role = guild.get_role(krampus_role_id()) if krampus_role_id() else None
+        if "kept" not in rec:
+            ids = {int(h) for h in rec.get("holders") or []} | {int(m.id) for m in (getattr(role, "members", None) or [])}
+            kept = []
+            for uid in sorted(ids):
+                member = guild.get_member(uid)
+                if member is None:
+                    try:
+                        member = await guild.fetch_member(uid)
+                    except (discord.HTTPException, AttributeError):
+                        member = None
+                if member is not None and role is not None and role in (getattr(member, "roles", None) or []):
+                    kept.append(uid)
+            async with adv._open_lock:
+                state = adv.load_state()
+                rec = _krampus_rec(state, day)
+                rec["kept"] = kept
+                rec.setdefault("awarded", [])
+                adv.save_state(state)
+            log.info("advent: Krampus day %s is over; %s still had him", day, len(kept))
+        badge = _keeper_badge()
+        todo = [u for u in rec.get("kept") or [] if int(u) not in {int(a) for a in rec.get("awarded") or []}]
+        if todo and badge is None:
+            if day not in _krampus_warned:
+                _krampus_warned.add(day)
+                log.error("advent: Krampus keepers' badge (key %s) isn't loaded; %s waiting for it",
+                          getattr(config, "ADVENT_KRAMPUS_BADGE_KEY", None), len(todo))
+        elif todo:
+            from lib.bot.event_handlers import award_badge_with_notify
+            pay = getattr(config, "ADVENT_KRAMPUS_BADGE_PAY", 0)
+            for uid in todo:
+                try:
+                    await award_badge_with_notify(client, int(uid), badge, reward=pay)
+                except Exception:
+                    log.exception("advent: Krampus badge for %s failed", uid)
+                    continue
+                made += 1
+                async with adv._open_lock:
+                    state = adv.load_state()
+                    rec = _krampus_rec(state, day)
+                    rec.setdefault("awarded", []).append(int(uid))
+                    adv.save_state(state)
+        if not rec.get("swept"):
+            left = False
+            ids = {int(h) for h in rec.get("holders") or []} | {int(u) for u in rec.get("kept") or []} \
+                | {int(m.id) for m in (getattr(role, "members", None) or [])}
+            for uid in sorted(ids):
+                member = guild.get_member(uid)
+                if member is None or role is None or role not in (getattr(member, "roles", None) or []):
+                    continue
+                try:
+                    await member.remove_roles(role, reason="Advent calendar: Krampus has gone back up the chimney")
+                except discord.HTTPException:
+                    log.exception("advent: could not take Krampus off %s", uid)
+                    left = True
+            if not left:
+                async with adv._open_lock:
+                    state = adv.load_state()
+                    _krampus_rec(state, day)["swept"] = True
+                    adv.save_state(state)
+                _krampus_moves.clear()
+    return made
 
 
 # ---------------------------------------------------------------------------

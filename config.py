@@ -943,9 +943,11 @@ ADVENT_DIR = os.path.join(JSON_DATA_DIR, "advent")    # gitignored: pictures, ca
 # choice moved to door 11. snowball: the opener throws ADVENT_SNOWBALLS snowballs at members they pick, and each
 # one hit wears ADVENT_FROST_ROLE until midnight UK (Owen, 7 Dec 2026; moved from door 15 to door 12 on 8 Dec).
 # coal: a dud door. The opener gifts one lump of coal to a member they pick, who wears ADVENT_COAL_ROLE for
-# ADVENT_COAL_HOURS (Owen, 8 Dec 2026, for door 15).
+# ADVENT_COAL_HOURS (Owen, 8 Dec 2026, for door 15). krampus: everyone who opens the door wears ADVENT_KRAMPUS_ROLE,
+# and passes it on by replying to someone else's recent message (Owen, 8 Dec 2026, for door 13).
 ADVENT_DOOR_REWARDS = {1: "ukp", 2: "holly_ivy", 3: "ukp", 4: "gift", 5: "banner", 6: "vic_pass", 7: "gift", 8: "museum",
-                       9: "gift_shutcoins", 10: "holly_ivy", 11: "choice", 12: "snowball", 15: "coal", 20: "holly_ivy"}
+                       9: "gift_shutcoins", 10: "holly_ivy", 11: "choice", 12: "snowball", 13: "krampus", 15: "coal",
+                       20: "holly_ivy"}
 ADVENT_HOLLY_IVY_ROLE = 1577398677842960444           # the bot's role must sit above it (it's at position 79)
 # holly_ivy doors give a colour role for ADVENT_HOLLY_IVY_DAYS: each door's own role here, else ADVENT_HOLLY_IVY_ROLE.
 # Its name and colours come from the server. A None id gives no role, and the door pays UKPence instead. The bot's
@@ -965,6 +967,17 @@ ADVENT_SNOWBALLS = 2                                  # how many members one ope
 # door pays UKPence instead.
 ADVENT_COAL_ROLE = 1579817154600108083               # Coal (B8B3AB to 5A5651), just below Frost
 ADVENT_COAL_HOURS = 4
+# krampus: opening the door puts this role on you. While it's that door's UK day, a holder who replies to a message
+# sent in the last ADVENT_KRAMPUS_REPLY_MINS minutes by another member (not a bot, not already wearing it) passes it
+# to them, and not straight back to whoever just gave it to them for ADVENT_KRAMPUS_NO_BACKSIES_MINS. It all comes off
+# at midnight UK. 0 = no role, and the door pays UKPence instead. Whoever's still wearing it at midnight gets the
+# secret badge under neutral key ADVENT_KRAMPUS_BADGE_KEY (lib/economy/secret_config.py), paying
+# ADVENT_KRAMPUS_BADGE_PAY UKPence instead of the Secret tier's BADGE_REWARDS (None = the usual tier amount).
+ADVENT_KRAMPUS_ROLE = 1579824857846386710            # Krampus (C6FF3D to 2E7D32), just below Coal
+ADVENT_KRAMPUS_REPLY_MINS = 5
+ADVENT_KRAMPUS_NO_BACKSIES_MINS = 10
+ADVENT_KRAMPUS_BADGE_KEY = "a12"
+ADVENT_KRAMPUS_BADGE_PAY = None
 ADVENT_VIC_PASS_CHANNEL = CHANNELS.GENERAL             # a vic_pass door's pass switches Vic on here...
 ADVENT_VIC_PASS_MINUTES = 5                           # ...for this long (one of persona_control.SLEEP_CHOICES)
 ADVENT_VIC_PASS_DAYS = 3                              # and can be used any time within this many days of opening
