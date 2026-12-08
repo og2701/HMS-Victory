@@ -962,12 +962,19 @@ class Extract:
         }
         TOK_STRIP = re.compile(r"https?://\S+|<a?:\w+:\d+>|<[@#][!&]?\d+>")
         TOK_WORD = re.compile(r"[a-z]{4,}")
+        SEASON_STOP = STOP_WORDS | {
+            "test", "please", "thank", "thanks", "sorry", "hello", "doing", "using", "found", "still", "might", "every",
+        }
         active_set = {u for u in ranked if per[u]["msgs"] >= PERSONAL_MIN}
         twin_pool = [u for u in ranked if per[u]["msgs"] >= VIDEO_MIN and self.shown(u)]
         word_msgs = defaultdict(Counter)
         srv_word_msgs = Counter()
         total_human_msgs = 0
         longest_msg = {}
+        excl = Counter()
+        ellip = Counter()
+        q_msgs = defaultdict(lambda: [0, 0, 0, 0])
+        q_words = defaultdict(lambda: [Counter(), Counter(), Counter(), Counter()])
         for uid, txt, lday in self.q(
                 "SELECT user_id, content, local_day FROM messages WHERE ts >= ? AND ts < ? AND is_bot = 0 "
                 "AND content IS NOT NULL AND length(content) >= 4", (self.lo, self.hi)):
@@ -977,6 +984,12 @@ class Extract:
                 plain_len = len(TOK_STRIP.sub("", txt).strip())
                 if plain_len > longest_msg.get(uid, (0, ""))[0]:
                     longest_msg[uid] = (plain_len, lday)
+                if "!" in txt:
+                    excl[uid] += 1
+                if "..." in txt:
+                    ellip[uid] += 1
+                q_idx = (int(lday[5:7]) - 1) // 3 if lday else 0
+                q_msgs[uid][q_idx] += 1
             uniq = {w for w in TOK_WORD.findall(cleaned) if w not in STOP_WORDS}
             if not uniq:
                 continue
@@ -984,6 +997,8 @@ class Extract:
                 srv_word_msgs[w] += 1
                 if uid in active_set:
                     word_msgs[uid][w] += 1
+                    if w not in SEASON_STOP:
+                        q_words[uid][q_idx][w] += 1
 
         total_human_msgs = max(total_human_msgs, 1)
 
@@ -1014,140 +1029,7 @@ class Extract:
                         seen.add(item[1])
             return [{"w": w, "n": cnt, "lift": round(lift, 1)} for _, w, cnt, lift in scored[:8]]
 
-        # 6-Signal Multi-Dimensional Server Twin:
-        #   1) 24-hour posting clock        2) lift-weighted vocabulary    3) channel hangouts
-        #   4) emoji fingerprint            5) 9-feature z-scored style    6) 12-month + 7-weekday rhythm
-        def l2_dict(pairs):
-            d = dict(pairs)
-            norm = math.sqrt(sum(v * v for v in d.values())) or 1.0
-            return {k: v / norm for k, v in d.items()}
-
-        def l2_list(vals):
-            norm = math.sqrt(sum(x * x for x in vals)) or 1.0
-            return [x / norm for x in vals]
-
-        def vocab_vec(u):
-            scored = word_scores_for(u, min_cnt=3, min_srv=8, min_lift=1.15)[:80]
-            return l2_dict((w, sc) for sc, w, _, _ in scored)
-
-        def hour_vec(u):
-            return l2_list(self.hours.get(u, [0] * 24))
-
-        def chan_vec(u):
-            return l2_dict(self.channels_seen.get(u, Counter()).most_common(15))
-
-        def emoji_vec(u):
-            return l2_dict((k, math.sqrt(n)) for k, n in emoji.get(u, Counter()).most_common(30))
-
-        def temporal_vec(u):
-            days = self.day_counts.get(u, {})
-            m_arr = [0] * 12
-            d_arr = [0] * 7
-            for ds, n in days.items():
-                m_arr[int(ds[5:7]) - 1] += n
-                d_arr[date.fromisoformat(ds).weekday()] += n
-            return l2_list(l2_list(m_arr) + l2_list(d_arr))
-
-        STYLE_KEYS = ("words", "replies", "questions", "caps", "swear_msgs", "gifs", "files", "stickers", "dry")
-
-        def raw_style(u):
-            c = per[u]
-            m = max(c["msgs"], 1)
-            return [c[k] / m for k in STYLE_KEYS]
-
-        style_raw_pool = {u: raw_style(u) for u in twin_pool}
-        n_tp = max(len(twin_pool), 1)
-        style_mean = [sum(style_raw_pool[u][i] for u in twin_pool) / n_tp for i in range(len(STYLE_KEYS))]
-        style_std = [
-            max(math.sqrt(sum((style_raw_pool[u][i] - style_mean[i]) ** 2 for u in twin_pool) / n_tp), 1e-6)
-            for i in range(len(STYLE_KEYS))
-        ]
-
-        def style_vec(u):
-            r = raw_style(u)
-            zs = [max(-3.0, min(3.0, (r[i] - style_mean[i]) / style_std[i])) for i in range(len(STYLE_KEYS))]
-            return l2_list(zs)
-
-        pool_w = {u: vocab_vec(u) for u in twin_pool}
-        pool_h = {u: hour_vec(u) for u in twin_pool}
-        pool_ch = {u: chan_vec(u) for u in twin_pool}
-        pool_em = {u: emoji_vec(u) for u in twin_pool}
-        pool_st = {u: style_vec(u) for u in twin_pool}
-        pool_tm = {u: temporal_vec(u) for u in twin_pool}
-
-        def dot_d(a, b):
-            return sum(a[k] * b[k] for k in (a.keys() & b.keys()))
-
-        def dot_l(a, b):
-            return sum(x * y for x, y in zip(a, b))
-
-        def twin_for(u):
-            if not twin_pool:
-                return None
-            wu = pool_w[u] if u in pool_w else vocab_vec(u)
-            hu = pool_h[u] if u in pool_h else hour_vec(u)
-            chu = pool_ch[u] if u in pool_ch else chan_vec(u)
-            emu = pool_em[u] if u in pool_em else emoji_vec(u)
-            stu = pool_st[u] if u in pool_st else style_vec(u)
-            tmu = pool_tm[u] if u in pool_tm else temporal_vec(u)
-            best = None
-            for v in twin_pool:
-                if v == u:
-                    continue
-                h_cos = max(0.0, dot_l(hu, pool_h[v]))
-                ch_cos = max(0.0, dot_d(chu, pool_ch[v]))
-                w_cos = max(0.0, dot_d(wu, pool_w[v]))
-                em_cos = max(0.0, dot_d(emu, pool_em[v]))
-                w_sim = min(1.0, math.sqrt(w_cos) * 1.45)
-                em_sim = min(1.0, math.sqrt(em_cos) * 1.15)
-                st_sim = max(0.0, min(1.0, 0.5 * (1.0 + dot_l(stu, pool_st[v]))))
-                tm_cos = max(0.0, dot_l(tmu, pool_tm[v]))
-                sim = 0.22 * h_cos + 0.22 * w_sim + 0.18 * ch_cos + 0.14 * em_sim + 0.14 * st_sim + 0.10 * tm_cos
-                if not best or sim > best[0]:
-                    best = (sim, v, h_cos, ch_cos, st_sim, w_sim, em_sim, tm_cos)
-            if not best or best[0] <= 0.25:
-                return None
-            sim, v, h_cos, ch_cos, st_sim, w_sim, em_sim, _ = best
-            wv = pool_w[v]
-            shared_w = sorted(
-                ((wu[w] * wv[w], w) for w in (wu.keys() & wv.keys()) if word_msgs[u][w] >= 3 and word_msgs[v][w] >= 3),
-                reverse=True,
-            )
-            if len(shared_w) < 3:
-                seen_sw = {w for _, w in shared_w}
-                extra = []
-                for w in (word_msgs[u].keys() & word_msgs[v].keys()):
-                    if w in seen_sw or word_msgs[u][w] < 5 or word_msgs[v][w] < 5:
-                        continue
-                    s_rate = srv_word_msgs[w] / total_human_msgs
-                    if s_rate > 0.12:
-                        continue
-                    sc = min(word_msgs[u][w], word_msgs[v][w]) / max(srv_word_msgs[w], 1)
-                    extra.append((sc, w))
-                extra.sort(reverse=True)
-                shared_w.extend(extra[:3 - len(shared_w)])
-            shared_h = max(range(24), key=lambda h: hu[h] * pool_h[v][h])
-            chv = pool_ch[v]
-            shared_ch_id = max((chu.keys() & chv.keys()), key=lambda c: chu[c] * chv[c], default=None)
-            emv = pool_em[v]
-            shared_em_k = max((emu.keys() & emv.keys()), key=lambda e: emu[e] * emv[e], default=None)
-            score = max(1, min(99, round(sim * 100)))
-            return {
-                **ref(v, score),
-                "score": score,
-                "bars": {
-                    "clock": round(h_cos * 100),
-                    "channels": round(ch_cos * 100),
-                    "style": round(st_sim * 100),
-                    "vibe": round((0.60 * w_sim + 0.40 * em_sim) * 100),
-                },
-                "words": [w for _, w in shared_w[:3]],
-                "channel": (self.channel_name(shared_ch_id) or "").split("｜")[-1] if shared_ch_id else None,
-                "emoji": {"e": shared_em_k[0], "id": str(shared_em_k[1]) if shared_em_k[1] else None} if shared_em_k else None,
-                "hour": shared_h,
-            }
-
-        # Server Life: Economy wallet, Big Brother housemate log, Arcade / Minigames, Bot Roasts & Glazes, Shuts.
+        # Server Life DB helpers (loaded ahead of Server Twin so 10-signal matching can use released games & bots).
         def safe_q(sql, params=()):
             try:
                 return self.q(sql, params, db=self.db)
@@ -1182,13 +1064,510 @@ class Extract:
         paper_s = {int(u): (best or 0, n) for u, best, n in safe_q("SELECT user_id, MAX(score), COUNT(*) FROM paperboy_runs WHERE started >= ? AND started < ? GROUP BY 1", (self.lo, self.hi))}
         climb_s = {int(u): (best or 0, n) for u, best, n in safe_q("SELECT user_id, MAX(height), COUNT(*) FROM climb_runs WHERE started >= ? AND started < ? GROUP BY 1", (self.lo, self.hi))}
         guessr_s = {int(u): (d, pts or 0) for u, d, pts in safe_q("SELECT user_id, COUNT(DISTINCT date), COALESCE(SUM(score), 0) FROM guessr_guesses WHERE at >= ? AND at < ? GROUP BY 1", (self.lo, self.hi))}
-        county_s = Counter({int(u): n for u, n in safe_q("SELECT user_id, COUNT(*) FROM county_instances WHERE caught_at >= ? AND caught_at < ? GROUP BY 1", (self.lo, self.hi))})
         pvp_w, pvp_l = Counter(), Counter()
         for w_id, l_id in safe_q("SELECT winner_id, loser_id FROM pvp_results WHERE outcome = 'win' AND timestamp >= ? AND timestamp < ?", (self.lo, self.hi)):
             if w_id:
                 pvp_w[int(w_id)] += 1
             if l_id:
                 pvp_l[int(l_id)] += 1
+
+        # Additional chronicle signals for 10-signal Server Twin & Your Quirks / Your 2026 Eras.
+        react_taste = defaultdict(Counter)
+        react_given_ns = defaultdict(Counter)
+        react_got_ns = defaultdict(Counter)
+        for u, author_id, e, eid, n in self.q(
+                "SELECT user_id, author_id, emoji, emoji_id, COUNT(*) FROM reactions "
+                "WHERE ts >= ? AND ts < ? AND action = 'add' GROUP BY 1, 2, 3, 4", (self.lo, self.hi)):
+            if u in active_set:
+                react_taste[u][(e, eid)] += n
+                if author_id != u:
+                    react_given_ns[u][(e, eid)] += n
+            if author_id in active_set and author_id != u:
+                react_got_ns[author_id][(e, eid)] += n
+
+        # Non-bot-channel monologues & turn burstiness (consecutive messages within 60s in the same channel).
+        mono_skip_kw = ("casino", "bot", "spam", "count", "command", "arcade", "log")
+        skip_ch_ids = set()
+        for u_ch_map in (self.channels_seen or {}).values():
+            for cid in u_ch_map:
+                if cid not in skip_ch_ids and any(k in (self.channel_name(cid) or "").lower() for k in mono_skip_kw):
+                    skip_ch_ids.add(cid)
+
+        last_ch = last_u = None
+        last_ts = run_len = 0
+        run_day = ""
+        max_mono = {}
+        turns = Counter()
+        turn_msgs = Counter()
+        for cid, uid, ts, lday in self.q(
+                "SELECT COALESCE(parent_id, channel_id), user_id, ts, local_day FROM messages "
+                "WHERE ts >= ? AND ts < ? AND is_bot = 0 ORDER BY 1, ts", (self.lo, self.hi)):
+            if cid in skip_ch_ids or any(k in (self.channel_name(cid) or "").lower() for k in mono_skip_kw):
+                skip_ch_ids.add(cid)
+                if last_u in active_set and run_len:
+                    turns[last_u] += 1
+                    turn_msgs[last_u] += run_len
+                    if run_len > max_mono.get(last_u, (0, "", None))[0]:
+                        max_mono[last_u] = (run_len, run_day, self.channel_name(last_ch) or "a channel")
+                last_ch = last_u = None
+                run_len = 0
+                continue
+            if cid == last_ch and uid == last_u and (ts - last_ts) <= 60:
+                run_len += 1
+            else:
+                if last_u in active_set and run_len:
+                    turns[last_u] += 1
+                    turn_msgs[last_u] += run_len
+                    if run_len > max_mono.get(last_u, (0, "", None))[0]:
+                        max_mono[last_u] = (run_len, run_day, self.channel_name(last_ch) or "a channel")
+                run_len = 1
+                run_day = lday
+            last_ch, last_u, last_ts = cid, uid, ts
+        if last_u in active_set and run_len:
+            turns[last_u] += 1
+            turn_msgs[last_u] += run_len
+            if run_len > max_mono.get(last_u, (0, "", None))[0]:
+                max_mono[last_u] = (run_len, run_day, self.channel_name(last_ch) or "a channel")
+
+        burst_avg = {u: round(turn_msgs[u] / max(turns[u], 1), 2) for u in active_set}
+
+        # Median reply speed & deleted messages
+        reply_spds = defaultdict(list)
+        for uid, diff in self.q(
+                "SELECT m.user_id, m.ts - p.ts FROM messages m JOIN messages p ON m.reply_to = p.message_id "
+                "WHERE m.ts >= ? AND m.ts < ? AND m.is_bot = 0 AND m.ts >= p.ts AND (m.ts - p.ts) <= 3600",
+                (self.lo, self.hi)):
+            if uid in active_set:
+                reply_spds[uid].append(diff)
+        reply_med, reply_n = {}, {}
+        for u, spds in reply_spds.items():
+            spds.sort()
+            reply_med[u] = int(spds[len(spds) // 2])
+            reply_n[u] = len(spds)
+        med_pool_vals = sorted(reply_med[u] for u in twin_pool if u in reply_med)
+        reply_faster_pct = {}
+        if med_pool_vals:
+            for u, med in reply_med.items():
+                slower = sum(1 for v_m in med_pool_vals if v_m > med)
+                reply_faster_pct[u] = min(99, max(1, round(slower * 100 / len(med_pool_vals))))
+
+        deleted_cnt = Counter({
+            u: n for u, n in self.q(
+                "SELECT user_id, COUNT(*) FROM messages WHERE ts >= ? AND ts < ? AND is_bot = 0 AND deleted_ts IS NOT NULL GROUP BY 1",
+                (self.lo, self.hi)) if u in active_set
+        })
+
+        TONE_SPECS = (
+            ("ellip", 'ELLIPSES "..."', lambda u: ellip[u], "trailing-off messages"),
+            ("excl", 'EXCLAMATIONS "!"', lambda u: excl[u], "excited messages"),
+            ("sorry", '"SORRY"s', lambda u: per[u]["sorry"], "apologies sent"),
+            ("caps", "ALL CAPS", lambda u: per[u]["caps"], "full-volume messages"),
+        )
+        tone_rates = {
+            k: sorted(fn(u) / max(per[u]["msgs"], 1) for u in twin_pool)
+            for k, _, fn, _ in TONE_SPECS
+        }
+
+        def quirks_for(u):
+            c = per[u]
+            m_tot = max(c["msgs"], 1)
+            mono = max_mono.get(u)
+            rg = react_given_ns[u].most_common(1)
+            rr = react_got_ns[u].most_common(1)
+            best_tone = None
+            for k, lb, fn, sub in TONE_SPECS:
+                cnt = fn(u)
+                if cnt < 5:
+                    continue
+                pct_rank = bisect.bisect_left(tone_rates[k], cnt / m_tot) / max(len(tone_rates[k]), 1)
+                if not best_tone or (pct_rank, cnt) > (best_tone[0], best_tone[1]):
+                    pct_v = cnt * 100 / m_tot
+                    pct_s = f"{pct_v:.1f}%" if pct_v < 10 else f"{round(pct_v)}%"
+                    best_tone = (pct_rank, cnt, lb, f"{pct_s} of msgs · {sub}")
+            lg = laughs[u]
+            return {
+                "mono": {"n": mono[0], "day": mono[1], "ch": mono[2].split("｜")[-1]} if (mono and mono[0] >= 3) else None,
+                "burst": burst_avg.get(u, 1.0),
+                "reply_sec": reply_med.get(u),
+                "reply_n": reply_n.get(u, 0),
+                "reply_faster_pct": reply_faster_pct.get(u),
+                "edits": c["edited"],
+                "edit_pct": round(c["edited"] * 100 / m_tot, 1),
+                "deleted": deleted_cnt.get(u, 0),
+                "tone": best_tone and {"label": best_tone[2], "n": best_tone[1], "sub": best_tone[3]},
+                "react_given": rg and {"e": rg[0][0][0], "id": str(rg[0][0][1]) if rg[0][0][1] else None, "n": rg[0][1]} or None,
+                "react_got": rr and {"e": rr[0][0][0], "id": str(rr[0][0][1]) if rr[0][0][1] else None, "n": rr[0][1]} or None,
+                "laugh_every": round(c["msgs"] / lg) if lg >= 10 else None,
+            }
+
+        # Nickname Eras & Seasonal Word Eras
+        nick_hist = defaultdict(list)
+        for u, det_json in self.q(
+                "SELECT user_id, detail FROM member_events WHERE action = 'nick' AND ts >= ? AND ts < ? ORDER BY ts",
+                (self.lo, self.hi)):
+            if u not in active_set or not det_json:
+                continue
+            try:
+                nk = json.loads(det_json).get("new")
+            except (ValueError, TypeError):
+                continue
+            if nk and (not nick_hist[u] or nick_hist[u][-1].lower() != nk.lower()):
+                nick_hist[u].append(nk)
+
+        QUARTERS = (("WINTER", "JAN - MAR"), ("SPRING", "APR - JUN"), ("SUMMER", "JUL - SEP"), ("AUTUMN", "OCT - DEC"))
+
+        def eras_for(u):
+            m_tot = max(per[u]["msgs"], 1)
+            seasons = []
+            used_w = set()
+            qm_list = q_msgs[u]
+            qw_list = q_words[u]
+            for q_idx, (qlab, qspan) in enumerate(QUARTERS):
+                qm = qm_list[q_idx]
+                if qm < 15:
+                    continue
+                best = None
+                for min_c in (5, 3):
+                    for w, cnt in qw_list[q_idx].items():
+                        if cnt < min_c or w in used_w:
+                            continue
+                        yr_cnt = word_msgs[u][w]
+                        if yr_cnt < min_c:
+                            continue
+                        sc = ((cnt / qm) / (yr_cnt / m_tot)) * math.log1p(cnt)
+                        if not best or sc > best[0]:
+                            best = (sc, w, cnt)
+                    if best:
+                        break
+                if best:
+                    used_w.add(best[1])
+                    seasons.append({"q": qlab, "span": qspan, "msgs": qm, "w": best[1], "n": best[2]})
+            nks = nick_hist.get(u, [])
+            if len(nks) <= 4:
+                nk_samples = nks
+            else:
+                idxs = sorted({0, (len(nks) - 1) // 3, (2 * (len(nks) - 1)) // 3, len(nks) - 1})
+                nk_samples = [nks[i] for i in idxs]
+            return {"seasons": seasons, "nick_changes": len(nks), "nicks": nk_samples}
+
+        BLOCKED_CMD_WORDS = ("county", "counties", "dex", "catch", "spawn", "admin", "test", "debug")
+        cmd_uses = defaultdict(Counter)
+        for u, cname, n in self.q("SELECT user_id, name, COUNT(*) FROM interactions WHERE ts >= ? AND ts < ? AND kind = 'command' AND name IS NOT NULL GROUP BY 1, 2", (self.lo, self.hi)):
+            if u in active_set and not any(b in cname.lower() for b in BLOCKED_CMD_WORDS):
+                cmd_uses[u][cname.lower()] += n
+
+        voice_ch = defaultdict(Counter)
+        for u, ch_id, n in self.q("SELECT user_id, channel_id, COUNT(*) FROM voice_events WHERE ts >= ? AND ts < ? AND channel_id IS NOT NULL GROUP BY 1, 2", (self.lo, self.hi)):
+            if u in active_set:
+                voice_ch[u][ch_id] += n
+
+        circle_map = defaultdict(Counter)
+        for u in active_set:
+            for other, n in outs[u].items():
+                if self.shown(other) and other != u:
+                    circle_map[u][other] += n * 1.5
+        for (a, b), n in pings.items():
+            if a in active_set and b != a and self.shown(b):
+                circle_map[a][b] += n * 1.0
+        for (reactor, author), n in fans.items():
+            if reactor in active_set and author != reactor and self.shown(author):
+                circle_map[reactor][author] += n * 0.5
+
+        # 10-Signal Multi-Dimensional Server Twin:
+        #   1) 24-hour clock     2) lift-weighted vocab   3) channel hangouts   4) 14-feature chat style   5) typed emojis
+        #   6) reaction taste    7) shared social circle  8) daily+dow calendar 9) arcade & bot profile   10) voice rooms
+        def l2_dict(pairs):
+            d = dict(pairs)
+            norm = math.sqrt(sum(v * v for v in d.values())) or 1.0
+            return {k: v / norm for k, v in d.items()}
+
+        def l2_list(vals):
+            norm = math.sqrt(sum(x * x for x in vals)) or 1.0
+            return [x / norm for x in vals]
+
+        def vocab_vec(u):
+            scored = word_scores_for(u, min_cnt=3, min_srv=8, min_lift=1.15)[:80]
+            return l2_dict((w, sc) for sc, w, _, _ in scored)
+
+        def hour_vec(u):
+            return l2_list(self.hours.get(u, [0] * 24))
+
+        def chan_vec(u):
+            return l2_dict(self.channels_seen.get(u, Counter()).most_common(15))
+
+        def emoji_vec(u):
+            return l2_dict((k, math.sqrt(n)) for k, n in emoji.get(u, Counter()).most_common(30))
+
+        def react_vec(u):
+            return l2_dict((k, math.sqrt(n)) for k, n in react_taste.get(u, Counter()).most_common(30))
+
+        def calendar_vec(u):
+            days = self.day_counts.get(u, {})
+            day_v = l2_dict(days.items())
+            d_arr = [0] * 7
+            for ds, n in days.items():
+                d_arr[date.fromisoformat(ds).weekday()] += n
+            return (day_v, l2_list(d_arr))
+
+        def games_vec(u):
+            feats = []
+            if u in wordle_s and wordle_s[u][0] > 0:
+                feats.append(("wordle", math.log1p(wordle_s[u][0])))
+            if u in xword_s and xword_s[u][0] > 0:
+                feats.append(("xword", math.log1p(xword_s[u][0])))
+            if u in kart_s and kart_s[u][0] > 0:
+                feats.append(("kart", math.log1p(kart_s[u][0])))
+            if u in spit_s and spit_s[u][1] > 0:
+                feats.append(("spitfire", math.log1p(spit_s[u][1])))
+            if u in paper_s and paper_s[u][1] > 0:
+                feats.append(("paperboy", math.log1p(paper_s[u][1])))
+            if u in climb_s and climb_s[u][1] > 0:
+                feats.append(("climb", math.log1p(climb_s[u][1])))
+            if u in guessr_s and guessr_s[u][0] > 0:
+                feats.append(("guessr", math.log1p(guessr_s[u][0])))
+            if pvp_w[u] + pvp_l[u] > 0:
+                feats.append(("pvp", math.log1p(pvp_w[u] + pvp_l[u])))
+            if u in casino and casino[u]["games"] > 0:
+                feats.append(("casino", math.log1p(casino[u]["games"])))
+            if bb_msgs[u] > 0:
+                feats.append(("bb", math.log1p(bb_msgs[u])))
+            if roasts[u] > 0:
+                feats.append(("roasts", math.log1p(roasts[u])))
+            if glazes[u] > 0:
+                feats.append(("glazes", math.log1p(glazes[u])))
+            for cname, cnt in cmd_uses.get(u, Counter()).most_common(10):
+                feats.append(("cmd:" + cname, math.log1p(cnt)))
+            return l2_dict(feats) if feats else {}
+
+        def voice_vec(u):
+            vc = voice_ch.get(u)
+            return l2_dict(vc.most_common(10)) if vc else {}
+
+        STYLE_SPECS = (
+            ("words", "WORDS / MSG", "dec"),
+            ("replies", "REPLIES", "pct"),
+            ("edited", "EDITS", "pct"),
+            ("questions", "QUESTIONS", "pct"),
+            ("caps", "ALL CAPS", "pct"),
+            ("laugh_only", "LAUGHS", "pct"),
+            ("dry", "DRY REPLIES", "pct"),
+            ("swear_msgs", "SWEARS", "pct"),
+            ("gifs", "GIFS", "pct"),
+            ("links", "LINKS", "pct"),
+            ("files", "PHOTOS", "pct"),
+            ("stickers", "STICKERS", "pct"),
+            ("night", "LATE NIGHT", "pct"),
+            ("weekend", "WEEKENDS", "pct"),
+        )
+
+        def raw_style(u):
+            c = per[u]
+            m = max(c["msgs"], 1)
+            return [c[k] / m for k, _, _ in STYLE_SPECS]
+
+        style_raw_pool = {u: raw_style(u) for u in twin_pool}
+        n_tp = max(len(twin_pool), 1)
+        style_mean = [sum(style_raw_pool[u][i] for u in twin_pool) / n_tp for i in range(len(STYLE_SPECS))]
+        style_std = [
+            max(math.sqrt(sum((style_raw_pool[u][i] - style_mean[i]) ** 2 for u in twin_pool) / n_tp), 1e-6)
+            for i in range(len(STYLE_SPECS))
+        ]
+
+        def style_data(u):
+            r = style_raw_pool[u] if u in style_raw_pool else raw_style(u)
+            zs = [max(-3.0, min(3.0, (r[i] - style_mean[i]) / style_std[i])) for i in range(len(STYLE_SPECS))]
+            return (l2_list(zs), zs, r)
+
+        pool_w = {u: vocab_vec(u) for u in twin_pool}
+        pool_h = {u: hour_vec(u) for u in twin_pool}
+        pool_ch = {u: chan_vec(u) for u in twin_pool}
+        pool_em = {u: emoji_vec(u) for u in twin_pool}
+        pool_rx = {u: react_vec(u) for u in twin_pool}
+        pool_cal = {u: calendar_vec(u) for u in twin_pool}
+        pool_gm = {u: games_vec(u) for u in twin_pool}
+        pool_vc = {u: voice_vec(u) for u in twin_pool}
+        pool_st_all = {u: style_data(u) for u in twin_pool}
+
+        def dot_d(a, b):
+            return sum(a[k] * b[k] for k in (a.keys() & b.keys()))
+
+        def dot_l(a, b):
+            return sum(x * y for x, y in zip(a, b))
+
+        def circle_sim(u, v):
+            cu = {k: val for k, val in circle_map.get(u, {}).items() if k != v}
+            cv = {k: val for k, val in circle_map.get(v, {}).items() if k != u}
+            if not cu or not cv:
+                return 0.0, None
+            nu = math.sqrt(sum(x * x for x in cu.values())) or 1.0
+            nv = math.sqrt(sum(x * x for x in cv.values())) or 1.0
+            common = cu.keys() & cv.keys()
+            if not common:
+                return 0.0, None
+            c_cos = sum((cu[k] / nu) * (cv[k] / nv) for k in common)
+            mutual_candidates = [
+                (min(cu[k], cv[k]), k) for k in common if cu[k] >= 5 and cv[k] >= 5
+            ]
+            best_m = max(mutual_candidates)[1] if mutual_candidates else None
+            return min(1.0, math.sqrt(max(0.0, c_cos)) * 1.25), best_m
+
+        def fmt_style_val(val, fmt_kind):
+            if fmt_kind == "dec":
+                return f"{val:.1f}"
+            pct_v = val * 100
+            return f"{pct_v:.1f}%" if pct_v < 10 else f"{round(pct_v)}%"
+
+        def pair_metrics(u, v):
+            wu = pool_w[u] if u in pool_w else vocab_vec(u)
+            hu = pool_h[u] if u in pool_h else hour_vec(u)
+            chu = pool_ch[u] if u in pool_ch else chan_vec(u)
+            emu = pool_em[u] if u in pool_em else emoji_vec(u)
+            rxu = pool_rx[u] if u in pool_rx else react_vec(u)
+            day_u, dow_u = pool_cal[u] if u in pool_cal else calendar_vec(u)
+            gmu = pool_gm[u] if u in pool_gm else games_vec(u)
+            vcu = pool_vc[u] if u in pool_vc else voice_vec(u)
+            stu = pool_st_all[u][0] if u in pool_st_all else style_data(u)[0]
+
+            wv = pool_w[v] if v in pool_w else vocab_vec(v)
+            hv = pool_h[v] if v in pool_h else hour_vec(v)
+            chv = pool_ch[v] if v in pool_ch else chan_vec(v)
+            emv = pool_em[v] if v in pool_em else emoji_vec(v)
+            rxv = pool_rx[v] if v in pool_rx else react_vec(v)
+            day_v, dow_v = pool_cal[v] if v in pool_cal else calendar_vec(v)
+            gmv = pool_gm[v] if v in pool_gm else games_vec(v)
+            vcv = pool_vc[v] if v in pool_vc else voice_vec(v)
+            stv = pool_st_all[v][0] if v in pool_st_all else style_data(v)[0]
+
+            h_cos = max(0.0, dot_l(hu, hv))
+            w_sim = min(1.0, math.sqrt(max(0.0, dot_d(wu, wv))) * 1.45)
+            ch_cos = max(0.0, dot_d(chu, chv))
+            st_sim = max(0.0, min(1.0, 0.5 * (1.0 + dot_l(stu, stv))))
+            em_sim = min(1.0, math.sqrt(max(0.0, dot_d(emu, emv))) * 1.15)
+            rx_sim = min(1.0, math.sqrt(max(0.0, dot_d(rxu, rxv))) * 1.15)
+            ci_sim, mutual_id = circle_sim(u, v)
+            cal_sim = 0.65 * max(0.0, dot_d(day_u, day_v)) + 0.35 * max(0.0, dot_l(dow_u, dow_v))
+            gm_sim = max(0.0, dot_d(gmu, gmv)) if (gmu or gmv) else 0.0
+            vc_sim = max(0.0, dot_d(vcu, vcv)) if (vcu or vcv) else 0.0
+
+            w_tot = 0.15 + 0.16 + 0.12 + 0.15 + 0.08 + 0.09 + 0.10 + 0.06
+            num = (
+                0.15 * h_cos + 0.16 * w_sim + 0.12 * ch_cos + 0.15 * st_sim
+                + 0.08 * em_sim + 0.09 * rx_sim + 0.10 * ci_sim + 0.06 * cal_sim
+            )
+            if gmu or gmv:
+                w_tot += 0.06
+                num += 0.06 * gm_sim
+            if vcu or vcv:
+                w_tot += 0.03
+                num += 0.03 * vc_sim
+            sim = num / w_tot
+            return (sim, h_cos, ch_cos, st_sim, w_sim, em_sim, rx_sim, ci_sim, cal_sim, gm_sim, bool(gmu or gmv), mutual_id)
+
+        # Symmetric 1-to-1 mutual twin matching across twin_pool:
+        # greedy highest-similarity edges lock in mutual pairs so twin(A) == B iff twin(B) == A.
+        all_pairs = []
+        for idx_i, u_a in enumerate(twin_pool):
+            for u_b in twin_pool[idx_i + 1:]:
+                m_ab = pair_metrics(u_a, u_b)
+                if m_ab[0] > 0.25:
+                    all_pairs.append((m_ab[0], u_a, u_b, m_ab))
+        all_pairs.sort(key=lambda x: x[0], reverse=True)
+        mutual_pair = {}
+        for _, u_a, u_b, m_ab in all_pairs:
+            if u_a not in mutual_pair and u_b not in mutual_pair:
+                mutual_pair[u_a] = (u_b, m_ab, True)
+                mutual_pair[u_b] = (u_a, m_ab, True)
+
+        def twin_for(u):
+            if not twin_pool:
+                return None
+            wu = pool_w[u] if u in pool_w else vocab_vec(u)
+            hu = pool_h[u] if u in pool_h else hour_vec(u)
+            chu = pool_ch[u] if u in pool_ch else chan_vec(u)
+            emu = pool_em[u] if u in pool_em else emoji_vec(u)
+            rxu = pool_rx[u] if u in pool_rx else react_vec(u)
+            stu, zu, ru = pool_st_all[u] if u in pool_st_all else style_data(u)
+
+            if u in mutual_pair:
+                v, m_uv, is_mutual = mutual_pair[u]
+            else:
+                best = None
+                for cand_v in twin_pool:
+                    if cand_v == u:
+                        continue
+                    m_cand = pair_metrics(u, cand_v)
+                    if not best or m_cand[0] > best[0]:
+                        best = (m_cand[0], cand_v, m_cand)
+                if not best or best[0] <= 0.25:
+                    return None
+                v, m_uv, is_mutual = best[1], best[2], False
+
+            sim, h_cos, ch_cos, st_sim, w_sim, em_sim, rx_sim, ci_sim, cal_sim, gm_sim, has_gm, mutual_id = m_uv
+            wv = pool_w[v]
+            shared_w = sorted(
+                ((wu[w] * wv[w], w) for w in (wu.keys() & wv.keys()) if word_msgs[u][w] >= 3 and word_msgs[v][w] >= 3),
+                reverse=True,
+            )
+            if len(shared_w) < 3:
+                seen_sw = {w for _, w in shared_w}
+                extra = []
+                for w in (word_msgs[u].keys() & word_msgs[v].keys()):
+                    if w in seen_sw or word_msgs[u][w] < 5 or word_msgs[v][w] < 5:
+                        continue
+                    s_rate = srv_word_msgs[w] / total_human_msgs
+                    if s_rate > 0.12:
+                        continue
+                    sc = min(word_msgs[u][w], word_msgs[v][w]) / max(srv_word_msgs[w], 1)
+                    extra.append((sc, w))
+                extra.sort(reverse=True)
+                shared_w.extend(extra[:3 - len(shared_w)])
+            shared_h = max(range(24), key=lambda h: hu[h] * pool_h[v][h])
+            chv = pool_ch[v]
+            shared_ch_id = max((chu.keys() & chv.keys()), key=lambda c: chu[c] * chv[c], default=None)
+            emv = pool_em[v]
+            shared_em_k = max((emu.keys() & emv.keys()), key=lambda e: emu[e] * emv[e], default=None)
+            if not shared_em_k:
+                rxv = pool_rx[v]
+                shared_em_k = max((rxu.keys() & rxv.keys()), key=lambda e: rxu[e] * rxv[e], default=None)
+
+            # Top 3 concrete chat-style traits that u and v share cleanly.
+            _, zv, rv = pool_st_all[v]
+            trait_cands = []
+            for idx_s, (_, label, fkind) in enumerate(STYLE_SPECS):
+                if fkind == "dec":
+                    if ru[idx_s] < 1.0 and rv[idx_s] < 1.0:
+                        continue
+                elif ru[idx_s] < 0.005 and rv[idx_s] < 0.005:
+                    continue
+                z_u, z_v = zu[idx_s], zv[idx_s]
+                same_side = (1.0 + 0.35 * min(abs(z_u), abs(z_v))) if z_u * z_v > 0 else 0.75
+                sc = (1.0 / (0.25 + abs(z_u - z_v))) * same_side
+                trait_cands.append((sc, label, fmt_style_val(ru[idx_s], fkind), fmt_style_val(rv[idx_s], fkind)))
+            trait_cands.sort(reverse=True)
+            style_traits = [{"label": lb, "you": yv, "them": tv} for _, lb, yv, tv in trait_cands[:3]]
+
+            mutual_name = known.get(str(mutual_id), {}).get("name") if mutual_id else None
+            score = max(1, min(99, round(sim * 100)))
+            return {
+                **ref(v, score),
+                "score": score,
+                "signals": 10,
+                "mutual_twin": is_mutual,
+                "bars": {
+                    "clock": round(h_cos * 100),
+                    "channels": round(ch_cos * 100),
+                    "style": round(st_sim * 100),
+                    "vibe": round((0.45 * w_sim + 0.25 * em_sim + 0.30 * rx_sim) * 100),
+                    "circle": round(ci_sim * 100),
+                    "rhythm": round((0.55 * cal_sim + 0.45 * gm_sim) * 100) if has_gm else round(cal_sim * 100),
+                },
+                "style_traits": style_traits,
+                "words": [w for _, w in shared_w[:3]],
+                "channel": (self.channel_name(shared_ch_id) or "").split("｜")[-1] if shared_ch_id else None,
+                "emoji": {"e": shared_em_k[0], "id": str(shared_em_k[1]) if shared_em_k[1] else None} if shared_em_k else None,
+                "mutual": mutual_name,
+                "hour": shared_h,
+            }
 
         # Rank boards for picking each person's 4 standout arcade highlights cleanly.
         arc_boards = {
@@ -1199,7 +1578,6 @@ class Extract:
             "paperboy": sorted(v[0] for v in paper_s.values()),
             "climb": sorted(v[0] for v in climb_s.values()),
             "guessr": sorted((v[0], v[1]) for v in guessr_s.values()),
-            "counties": sorted(county_s.values()),
             "pvp": sorted((pvp_w[u] + pvp_l[u]) for u in (pvp_w.keys() | pvp_l.keys())),
             "casino": sorted(v["games"] for v in casino.values()),
         }
@@ -1231,9 +1609,6 @@ class Extract:
             if u in guessr_s and guessr_s[u][0] > 0:
                 d, pts = guessr_s[u]
                 cands.append((arc_pct("guessr", (d, pts)), d, {"k": "guessr", "label": "UK GUESSR", "val": f"{d} days", "sub": f"{fmt_n(pts)} pts total"}))
-            if county_s[u] > 0:
-                n = county_s[u]
-                cands.append((arc_pct("counties", n), n, {"k": "counties", "label": "COUNTIES", "val": fmt_n(n), "sub": "caught this year"}))
             if pvp_w[u] + pvp_l[u] > 0:
                 w, l = pvp_w[u], pvp_l[u]
                 cands.append((arc_pct("pvp", w + l), w + l, {"k": "pvp", "label": "PVP ARENA", "val": f"{w}-{l}", "sub": f"{round(w * 100 / max(w + l, 1))}% win rate"}))
@@ -1312,6 +1687,7 @@ class Extract:
                 "award_icons": {a["title"]: a.get("icon") or a["key"] for a in won.get(u, [])},
                 "medals": {k.lower(): medals[u][k] for k in ("Gold", "Silver", "Bronze", "Secret")},
                 "hof": hof[u], "casino": casino.get(u), "persona": persona(u, c), "highlights": highlights(u),
+                "quirks": quirks_for(u), "eras": eras_for(u),
                 "life": life_for(u),
                 "hits": hits(u) if c["msgs"] >= VIDEO_MIN else [],
                 "circle": circle(u),
