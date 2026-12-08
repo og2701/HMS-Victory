@@ -1544,8 +1544,55 @@ class Extract:
             sim = num / w_tot if w_tot else 0.0
             return (sim, sv, mutual_id)
 
+        # Direct-interaction weights & per-user ranks across twin_pool so matching
+        # prioritises real chatmates without changing the 20 behavioural similarity scores.
+        pool_set = set(twin_pool)
+        dir_talk = defaultdict(Counter)
+        for u_t in twin_pool:
+            for v_t, n in outs[u_t].items():
+                if v_t in pool_set and v_t != u_t:
+                    dir_talk[u_t][v_t] += 1.5 * n
+        for (a, b), n in pings.items():
+            if a in pool_set and b in pool_set and a != b:
+                dir_talk[a][b] += 1.0 * n
+        for (a, b), n in fans.items():
+            if a in pool_set and b in pool_set and a != b:
+                dir_talk[a][b] += 0.35 * n
+
+        sym_talk = defaultdict(Counter)
+        for u_t in twin_pool:
+            for v_t, val in dir_talk[u_t].items():
+                sym_talk[u_t][v_t] += val
+                sym_talk[v_t][u_t] += val
+
+        talk_rank = {
+            u_t: {v_t: idx + 1 for idx, (v_t, _) in enumerate(sym_talk[u_t].most_common())}
+            for u_t in twin_pool
+        }
+
+        def twin_edge_key(sim, u_a, u_b):
+            if u_a in pool_set and u_b in pool_set:
+                d_ab, d_ba = dir_talk[u_a][u_b], dir_talk[u_b][u_a]
+                ru, rv = talk_rank[u_a].get(u_b, 999), talk_rank[u_b].get(u_a, 999)
+            else:
+                d_ab = 1.5 * outs[u_a][u_b] + 1.0 * pings.get((u_a, u_b), 0) + 0.35 * fans.get((u_a, u_b), 0)
+                d_ba = 1.5 * outs[u_b][u_a] + 1.0 * pings.get((u_b, u_a), 0) + 0.35 * fans.get((u_b, u_a), 0)
+                ru = rv = 999
+            talk = d_ab + d_ba
+            min_d = min(d_ab, d_ba)
+            bi_rp = outs[u_a][u_b] + outs[u_b][u_a] + pings.get((u_a, u_b), 0) + pings.get((u_b, u_a), 0)
+            fam = min(1.0, math.log1p(talk) / math.log1p(300))
+            if min_d >= 4.0 and bi_rp >= 6 and ((ru <= 25 and rv <= 25) or talk >= 80):
+                return (3, sim + 0.08 * fam)
+            if min_d >= 1.5 and talk >= 6.0:
+                return (2, sim + 0.08 * fam)
+            if talk >= 1.0:
+                return (1, sim + 0.08 * fam)
+            return (0, sim)
+
         # Symmetric 1-to-1 mutual twin matching across twin_pool:
-        # greedy highest-similarity edges lock in mutual pairs so twin(A) == B iff twin(B) == A.
+        # greedy interaction-tiered edges lock in mutual pairs so twin(A) == B iff twin(B) == A,
+        # without locking zero-interaction strangers into mutual pairs.
         all_pairs = []
         for idx_i, u_a in enumerate(twin_pool):
             for u_b in twin_pool[idx_i + 1:]:
@@ -1553,7 +1600,9 @@ class Extract:
                     continue
                 m_ab = pair_metrics(u_a, u_b)
                 if m_ab[0] > 0.25:
-                    all_pairs.append((m_ab[0], u_a, u_b, m_ab))
+                    ek = twin_edge_key(m_ab[0], u_a, u_b)
+                    if ek[0] >= 1:
+                        all_pairs.append((ek, u_a, u_b, m_ab))
         all_pairs.sort(key=lambda x: x[0], reverse=True)
         mutual_pair = {}
         for _, u_a, u_b, m_ab in all_pairs:
@@ -1581,9 +1630,12 @@ class Extract:
                     if cand_v == u or self.pair_blocked(u, cand_v):
                         continue
                     m_cand = pair_metrics(u, cand_v)
-                    if not best or m_cand[0] > best[0]:
-                        best = (m_cand[0], cand_v, m_cand)
-                if not best or best[0] <= 0.25:
+                    if m_cand[0] <= 0.25:
+                        continue
+                    ek = twin_edge_key(m_cand[0], u, cand_v)
+                    if not best or ek > best[0]:
+                        best = (ek, cand_v, m_cand)
+                if not best:
                     return None
                 v, m_uv, is_mutual = best[1], best[2], False
 
