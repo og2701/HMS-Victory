@@ -2097,3 +2097,267 @@ def test_stats_counts_krampus_passes(adv, monkeypatch):
     text = st.stats_text(s, {})
     assert "Krampus" in text and "**3** times by 2 different people" in text
     assert "badge" not in text.lower() and "UKPence" not in text
+
+
+# --- secret message (door 18): one anonymous DM per opener, filtered and privately logged -----------------
+
+def _ok_mod(calls=None):
+    async def moderate(text):
+        if calls is not None:
+            calls.append(text)
+        return {"harassment": (False, 0.01), "hate": (False, 0.0)}
+    return moderate
+
+
+def _secret_setup(adv, monkeypatch, live):
+    import config
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {18: "secret_message"})
+    monkeypatch.setattr(config, "ADVENT_MODE", "live" if live else "test")
+    monkeypatch.setattr(config, "ADVENT_SECRET_MAX_CHARS", 300)
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 18)
+    guild = _Guild(1)
+    for uid in (42, 7, 8):
+        guild.members[uid] = _Member(uid)
+    guild.members[99] = _Member(99, bot=True)
+    return guild
+
+
+class _ShutDMs(_Member):
+    async def send(self, content=None, **kw):
+        import discord
+        raise discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "Cannot send messages to this user")
+
+
+def test_secret_message_is_door_18():
+    import config
+    from lib.features import advent, advent_secret
+    assert config.ADVENT_DOOR_REWARDS[18] == "secret_message" and advent.door_kind(18) == "secret_message"
+    assert "secret_message" in advent.DOOR_KINDS and advent_secret.max_chars() == config.ADVENT_SECRET_MAX_CHARS == 300
+
+
+def test_secret_opens_with_one_message_and_pays_nothing(adv, monkeypatch):
+    paid = []
+    monkeypatch.setattr(adv, "_pay", lambda *a: paid.append(a) or True)
+    guild = _secret_setup(adv, monkeypatch, live=True)
+    r = _run(adv.open_door(_client(guild), 42, 18))
+    assert r["outcome"] == "opened" and r["kind"] == "secret_message" and r["amount"] == 0 and paid == []
+    assert r["data"]["left"] == 1 and r["data"]["secretMax"] == 300 and not r["data"]["secretSent"]
+    assert "anonymous" in r["text"] and "mods can see" in r["text"]
+    w = {x["day"]: x for x in adv.view_for(42)["windows"]}[18]
+    assert w["kind"] == "secret_message" and w["left"] == 1
+    # the send window runs to the end of the advent: midnight UK after the 25th
+    assert w["secretUntil"] == int(UK.localize(dt.datetime(adv.year(), 12, 26)).timestamp())
+
+
+def test_secret_text_length_cap_and_links(adv, monkeypatch):
+    from lib.features import advent_secret as sec
+    assert sec.shape_error("   ") == "Write something first."
+    assert sec.shape_error("a" * 300) is None
+    assert "Keep it to 300" in sec.shape_error("a" * 301)
+    for bad in ("look https://x.com", "join discord.gg/abc", "www.example.org", "go to evil.ru/x",
+                "discord.com/invite/abc", "see bit.ly/zz"):
+        assert "No links" in sec.shape_error(bad), bad
+    assert sec.shape_error("you're the best, merry christmas. see you at 5.30") is None
+
+
+def test_secret_text_neutralises_mentions_and_markdown(adv):
+    from lib.features import advent_secret as sec
+    t = sec.tidy("hey <@123> and <@!456> <@&789> in <#111>   @everyone @here **bold** ||spoiler||\n\nbye")
+    assert "<@" not in t and "<#" not in t and "@someone" in t and "@role" in t and "#channel" in t
+    assert "@everyone" not in t and "@here" not in t                 # escaped with a zero-width space
+    assert "\\*\\*bold\\*\\*" in t and "\\|\\|spoiler\\|\\|" in t and "\n" not in t
+    assert sec.tidy("# big header").startswith("\\#") and sec.tidy("-# small").startswith("\\-")
+    assert sec.tidy("> quote").startswith("\\>")
+
+
+def test_secret_filter_rejects_and_logs_and_lets_them_rewrite(adv, monkeypatch):
+    from lib.features import advent_secret as sec
+    guild = _secret_setup(adv, monkeypatch, live=True)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 18))
+
+    async def flags_threat(text):
+        return {"violence": (True, 0.9), "harassment": (False, 0.2)}
+    with pytest.raises(sec.SecretError) as e:
+        _run(sec.send_secret(c, 42, guild.members[7], 18, "i know where you live", moderate=flags_threat))
+    assert e.value.rewrite and "Rewrite" in str(e.value) and guild.members[7].dms == []
+    # the server's own hate-speech filter stops it before the moderation call
+    calls = []
+    with pytest.raises(sec.SecretError):
+        _run(sec.send_secret(c, 42, guild.members[7], 18, "you n1gger", moderate=_ok_mod(calls)))
+    assert calls == [] and guild.members[7].dms == []
+    # self-harm gets a gentler answer
+    async def flags_self_harm(text):
+        return {"self-harm/intent": (True, 0.9)}
+    with pytest.raises(sec.SecretError, match="someone you trust"):
+        _run(sec.send_secret(c, 42, guild.members[7], 18, "go and ...", moderate=flags_self_harm))
+    # a high harassment score is refused, a low one isn't
+    assert sec.moderation_verdict({"harassment": (False, 0.95)}) == "harassment"
+    assert sec.moderation_verdict({"harassment": (True, 0.4)}) is None
+    log = sec.read_log()
+    assert [e["status"] for e in log] == ["rejected"] * 3
+    assert log[0]["from"] == 42 and log[0]["to"] == 7 and log[0]["text"] == "i know where you live"
+    assert "violence" in log[0]["reason"] and "slur" in log[1]["reason"]
+    # still not spent: a kind rewrite goes through
+    s = _run(sec.send_secret(c, 42, guild.members[7], 18, "you're lovely", moderate=_ok_mod()))
+    assert not s["test"] and len(guild.members[7].dms) == 1
+
+
+def test_secret_moderation_down_fails_closed(adv, monkeypatch):
+    from lib.features import advent_secret as sec
+    guild = _secret_setup(adv, monkeypatch, live=True)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 18))
+
+    async def down(text):
+        raise sec.ModerationUnavailable("timeout")
+    with pytest.raises(sec.SecretError, match="Try again"):
+        _run(sec.send_secret(c, 42, guild.members[7], 18, "hello", moderate=down))
+    assert guild.members[7].dms == [] and sec.read_log() == []
+    assert not adv.reward_of(adv.load_state("live"), 42, 18).get("sent")
+    monkeypatch.delenv("OPENAI_TOKEN", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(sec.SecretError, match="Try again"):            # no key at all: refused too
+        _run(sec.send_secret(c, 42, guild.members[7], 18, "hello"))
+
+
+def test_secret_targets_not_self_bots_or_outsiders(adv, monkeypatch):
+    from lib.features import advent_secret as sec
+    guild = _secret_setup(adv, monkeypatch, live=True)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 18))
+    for bad, words in ((guild.members[42], "yourself"), (guild.members[99], "Bots"),
+                       (SimpleNamespace(id=5, bot=False), "in the server"), (None, "Pick someone")):
+        with pytest.raises(sec.SecretError, match=words):
+            _run(sec.send_secret(c, 42, bad, 18, "hi", moderate=_ok_mod()))
+    assert sec.read_log() == []
+
+
+def test_secret_live_sends_one_anonymous_dm_once_and_logs_it(adv, monkeypatch):
+    from lib.features import advent_secret as sec
+    guild = _secret_setup(adv, monkeypatch, live=True)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 18))
+    s = _run(sec.send_secret(c, 42, guild.members[7], 18, "your  pancakes\nare the <@1> best", moderate=_ok_mod()))
+    dm = guild.members[7].dms[0]
+    assert dm.startswith("🤫 Someone opened window 18") and "> your pancakes are the @someone best" in dm
+    assert "can't reply" in dm and "m42" not in dm and "42" not in dm.replace("window 18", "")
+    assert s["to"] == "7" and "Sent" in s["text"]
+    with pytest.raises(sec.SecretError, match="already sent"):
+        _run(sec.send_secret(c, 42, guild.members[8], 18, "another", moderate=_ok_mod()))
+    assert guild.members[8].dms == []
+    log = sec.read_log()
+    assert len(log) == 1 and log[0]["status"] == "sent" and log[0]["from"] == 42 and log[0]["to"] == 7
+    assert log[0]["mode"] == "live" and log[0]["at"] > 0 and "pancakes" in log[0]["text"]
+    w = {x["day"]: x for x in adv.view_for(42)["windows"]}[18]
+    assert w["secretSent"] and w["secretTo"] == "7" and w["left"] == 0 and "pancakes" not in str(w)
+
+
+def test_secret_shut_dms_give_the_message_back(adv, monkeypatch):
+    from lib.features import advent_secret as sec
+    guild = _secret_setup(adv, monkeypatch, live=True)
+    guild.members[7] = _ShutDMs(7)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 18))
+    with pytest.raises(sec.SecretError, match="pick someone else"):
+        _run(sec.send_secret(c, 42, guild.members[7], 18, "hello you", moderate=_ok_mod()))
+    assert not adv.reward_of(adv.load_state("live"), 42, 18).get("sent")
+    assert sec.read_log()[-1]["status"] == "undelivered"
+    _run(sec.send_secret(c, 42, guild.members[8], 18, "hello you", moderate=_ok_mod()))
+    assert len(guild.members[8].dms) == 1
+
+
+def test_secret_test_mode_sends_nothing_but_says_what_would_go(adv, monkeypatch):
+    from lib.features import advent_secret as sec
+    guild = _secret_setup(adv, monkeypatch, live=False)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 18))
+    s = _run(sec.send_secret(c, 42, guild.members[7], 18, "merry christmas", moderate=_ok_mod()))
+    assert s["test"] and "Test mode" in s["text"] and "> merry christmas" in s["preview"]
+    assert guild.members[7].dms == [] and sec.read_log()[-1]["status"] == "test"
+
+
+def test_secret_needs_the_door_and_lapses_after_the_advent(adv, monkeypatch):
+    from lib.features import advent_secret as sec
+    guild = _secret_setup(adv, monkeypatch, live=True)
+    c = _client(guild)
+    with pytest.raises(sec.SecretError, match="hasn't got a secret"):
+        _run(sec.send_secret(c, 42, guild.members[7], 18, "hi", moderate=_ok_mod()))       # not opened
+    _run(adv.open_door(c, 42, 18))
+    late = UK.localize(dt.datetime(adv.year(), 12, 26, 0, 1)).timestamp()
+    with pytest.raises(sec.SecretError, match="advent's over"):
+        _run(sec.send_secret(c, 42, guild.members[7], 18, "hi", moderate=_ok_mod(), now=late))
+
+
+def test_secret_lookup_is_for_operators_only(adv, monkeypatch):
+    import config
+    from lib.features import advent_secret as sec
+    monkeypatch.setattr(config, "ADVENT_OPERATOR_IDS", {1})
+    sec.write_log("sent", 42, 7, 18, "hello there", now=100)
+    sec.write_log("rejected", 8, 42, 18, "nasty", "moderation: hate", now=200)
+    sec.write_log("sent", 8, 9, 18, "other", now=300)
+    hits = sec.lookup(42)
+    assert [e["at"] for e in hits] == [200, 100]
+    text = sec.lookup_text(42, hits)
+    assert "hello there" in text and "nasty" in text and "other" not in text and "rejected" in text
+    sent = []
+
+    def inter(uid):
+        return SimpleNamespace(user=SimpleNamespace(id=uid), response=SimpleNamespace(
+            send_message=AsyncMock(side_effect=lambda content, **k: sent.append((content, k)))))
+    _run(sec.lookup_command(inter(5), SimpleNamespace(id=42)))
+    assert "Only the advent" in sent[-1][0] and "hello" not in sent[-1][0]
+    _run(sec.lookup_command(inter(1), SimpleNamespace(id=42)))
+    assert "hello there" in sent[-1][0] and sent[-1][1]["ephemeral"] is True
+
+
+def test_api_secret(adv, monkeypatch):
+    from lib.activities import advent_web
+    from lib.features import advent_secret as sec
+    guild = _secret_setup(adv, monkeypatch, live=False)
+    monkeypatch.setattr(sec, "_openai_moderation", _ok_mod())
+    app = _api(adv, monkeypatch, guild)
+    assert _call(advent_web.open_window, _Req(app, 42, {"day": 18}))[0] == 200
+    assert _call(advent_web.secret, _Req(app, 42, {"day": 18, "to": "7"}))[0] == 400            # no text
+    assert _call(advent_web.secret, _Req(app, 42, {"day": 18, "to": "42", "text": "hi"}))[0] == 422
+    status, body = _call(advent_web.secret, _Req(app, 42, {"day": 18, "to": "7", "text": "x https://a.co"}))
+    assert status == 422 and body["rewrite"] is True
+    status, body = _call(advent_web.secret, _Req(app, 42, {"day": 18, "to": "7", "text": "hi friend"}))
+    assert status == 200 and body["secret"]["test"] and body["secret"]["to"] == "7"
+    w = {x["day"]: x for x in body["advent"]["windows"]}[18]
+    assert w["secretSent"] and w["left"] == 0
+
+
+def test_grid_secret_picker_opens_a_box_then_sends(adv, monkeypatch):
+    from lib.features import advent_secret as sec
+    guild = _secret_setup(adv, monkeypatch, live=False)
+    monkeypatch.setattr(sec, "_openai_moderation", _ok_mod())
+    _run(adv.open_door(_client(guild), 42, 18))
+    view = adv.SecretView(42, 18)
+    modals = []
+    view.pick = SimpleNamespace(values=[guild.members[7]])
+    inter = SimpleNamespace(client=_client(guild), response=SimpleNamespace(
+        send_modal=AsyncMock(side_effect=lambda m: modals.append(m)), send_message=AsyncMock()))
+    _run(view._picked(inter))
+    modal = modals[0]
+    assert modal.body.max_length == 300
+    modal.body._value = "hello you"
+    edits = []
+    inter2 = SimpleNamespace(client=_client(guild), response=SimpleNamespace(
+        edit_message=AsyncMock(side_effect=lambda **k: edits.append(k)), send_message=AsyncMock()))
+    _run(modal.on_submit(inter2))
+    assert "Test mode" in edits[0]["content"] and "> hello you" in edits[0]["content"]
+
+
+def test_stats_counts_secret_messages_never_their_text(adv, monkeypatch):
+    import config
+    st = _stats_mod(adv, monkeypatch)
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {18: "secret_message"})
+    state = {"opens": {"1": {"18": 0}, "2": {"18": 0}, "3": {"18": 0}},
+             "rewards": {"1": {"18": {"kind": "secret_message", "sent": {"to": 5, "name": "x", "at": 1}}},
+                         "2": {"18": {"kind": "secret_message", "sent": {"to": 7, "name": "y", "at": 2}}},
+                         "3": {"18": {"kind": "secret_message", "sent": None}}}}
+    s = st.day_stats(state, 18)
+    assert s["kind"] == "secret_message" and s["secrets_sent"] == 2 and s["secrets_open"] == 1 and s["paid"] == 0
+    text = st.stats_text(s, {})
+    assert "secret message" in text and "**2** secret messages sent" in text and "1 not sent yet" in text

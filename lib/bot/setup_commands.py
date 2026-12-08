@@ -353,6 +353,15 @@ def define_commands(tree, client):
     #         embed.set_footer(text=f"by {interaction.user.display_name}")
     #         await interaction.response.send_message(embed=embed)
 
+    # Registered straight on the tree, not with @command, so a lookup isn't echoed into the bot usage log.
+    # advent_secret.lookup_command lets only ADVENT_OPERATOR_IDS in, and the answer is ephemeral.
+    @tree.command(name="advent-secrets", description="Advent operators: who sent or got a secret message (private log)")
+    @app_commands.describe(user="The member who sent or got one")
+    @app_commands.default_permissions(manage_messages=True)
+    async def advent_secrets_command(interaction: Interaction, user: discord.User):
+        from lib.features.advent_secret import lookup_command
+        await lookup_command(interaction, user)
+
     @command("bets", "See every open prediction and your bet on each (side, stake, potential return)")
     async def bets_command(interaction: Interaction):
         from commands.economy.bets_dashboard import open_bets_dashboard

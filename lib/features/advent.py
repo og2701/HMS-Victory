@@ -181,7 +181,7 @@ def expected_prize() -> float:
 
 # What can be behind a door (config.ADVENT_DOOR_REWARDS maps day -> kind; lib/features/advent_rewards.py).
 DOOR_KINDS = ("ukp", "holly_ivy", "gift", "vic_pass", "banner", "choice", "gift_shutcoins", "museum", "snowball",
-              "coal", "krampus")
+              "coal", "krampus", "secret_message")
 PAYS_OPENER = {"ukp"}                    # the rolled prize goes to whoever opened it
 ROLLS_UKP = PAYS_OPENER | {"gift"}       # a gift rolls a prize too, but it goes to someone else
 GIFT_KINDS = {"gift", "gift_shutcoins"}  # the opener gives it to someone else; gift_shutcoins rolls Shutcoins on giving
@@ -703,6 +703,9 @@ async def open_window(interaction: discord.Interaction, day: int) -> None:
     if r["kind"] == "coal" and r["data"].get("left"):
         await interaction.followup.send("🪨 Who's getting the coal?", view=CoalView(interaction.user.id, day),
                                         ephemeral=True)
+    if r["kind"] == "secret_message" and r["data"].get("left"):
+        await interaction.followup.send("🤫 Who's getting your secret message? Pick them, then write it.",
+                                        view=SecretView(interaction.user.id, day), ephemeral=True)
 
 
 async def _museum_png(client, user_id: int, day: int) -> Optional[bytes]:
@@ -809,6 +812,58 @@ class CoalView(discord.ui.View):
             return
         await interaction.response.edit_message(content=c["text"], view=None)
         self.stop()
+
+
+class SecretModal(discord.ui.Modal):
+    """The grid's secret message box, opened once they've picked who it's for."""
+
+    def __init__(self, parent: "SecretView", target):
+        from lib.features import advent_secret
+        name = getattr(target, "display_name", "them")
+        super().__init__(title=f"Secret message to {name}"[:45], timeout=900)
+        self.parent, self.target = parent, target
+        self.body = discord.ui.TextInput(
+            label="Your message (they won't see your name)", style=discord.TextStyle.paragraph,
+            max_length=advent_secret.max_chars(), min_length=1, required=True, default=parent.draft or None,
+            placeholder="Plain text, no links. Mods can see who sent it if it's reported.")
+        self.add_item(self.body)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        from lib.features import advent_secret
+        self.parent.draft = self.body.value
+        try:
+            s = await advent_secret.send_secret(interaction.client, self.parent.sender_id, self.target,
+                                                self.parent.day, self.body.value)
+        except advent_secret.SecretError as e:
+            more = " Pick them again to rewrite it." if e.rewrite else ""
+            await interaction.response.send_message(f"{e}{more}", ephemeral=True)
+            return
+        text = s["text"] + (f"\n{s['preview']}" if s["test"] else "")
+        try:
+            await interaction.response.edit_message(content=text, view=None, allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            await interaction.response.send_message(text, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        self.parent.stop()
+
+
+class SecretView(discord.ui.View):
+    """The grid's secret message: pick one member, then write it in a box. The activity has its own."""
+
+    def __init__(self, sender_id: int, day: int):
+        super().__init__(timeout=900)
+        self.sender_id, self.day, self.draft = sender_id, day, ""
+        self.pick = discord.ui.UserSelect(placeholder="Who's it for?", min_values=1, max_values=1)
+        self.pick.callback = self._picked
+        self.add_item(self.pick)
+
+    async def _picked(self, interaction: discord.Interaction):
+        from lib.features import advent_secret
+        target = self.pick.values[0] if self.pick.values else None
+        error = advent_secret.target_error(self.sender_id, target)
+        if error:
+            await interaction.response.send_message(error, ephemeral=True)
+            return
+        await interaction.response.send_modal(SecretModal(self, target))
 
 
 async def panel_action(interaction: discord.Interaction, act: str) -> None:
@@ -1015,6 +1070,9 @@ def view_for(user_id: int, now: Optional[dt.datetime] = None) -> dict:
             if r.get("kind") == "krampus" and not r.get("fallback"):
                 from lib.features.advent_rewards import krampus_view
                 w.update(krampus_view(r, day))
+            if r.get("kind") == "secret_message" and not r.get("fallback"):
+                from lib.features.advent_secret import secret_view
+                w.update(secret_view(r))
             if r.get("kind") == "choice":
                 w["picked"] = r.get("picked")              # None until they choose: shutcoins or ukp
                 if r.get("picked") == "shutcoins":
