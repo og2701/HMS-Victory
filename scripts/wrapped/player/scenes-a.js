@@ -360,7 +360,6 @@ scene({
           h("div", { style: { flex: 1, minWidth: 0 } }, h("div.h3", m.caption || (m.channel ? "#" + m.channel.replace(/^.*｜/, "") : dmyLong(m.day))),
             h("div.tiny", `${dmyLong(m.day).toUpperCase()} · ${fmt(m.n)} MESSAGES`))), "left", 5.4 + k * 0.3, 0.6))));
     r._labels = moments.map((m, k) => { const el = h("div.label3d.daytag", String(k + 1)); r.append(el); return { el, m }; });
-    r._months = SKY.months.map(mo => { const el = h("div.label3d.tiny", MONTHS[mo.m - 1]); r.append(el); return { el, mo }; });
   },
   update(t, r) {
     r._labels.forEach(({ el, m }, k) => {
@@ -372,11 +371,6 @@ scene({
       el.style.top = (y - 10) + "px";
       el.style.opacity = z < 1 ? E.outCubic(p) : 0;
       el.style.transform = `translate(-50%, ${-100 + (1 - E.outBack(p)) * 60}%)`;
-    });
-    r._months.forEach(({ el, mo }) => {
-      const [x, y, z] = toScreen(-26, 0, mo.z);
-      el.style.left = x + "px"; el.style.top = (y - 10) + "px";
-      el.style.opacity = z < 1 && x > 30 && x < W - 30 ? clamp((t - 0.8) * 2) * 0.9 : 0;
     });
   },
 });
@@ -792,7 +786,7 @@ if (SH && SH.total) {
             h("div.lrow", { style: { marginTop: "16px" } }, avatar(rv.a, 96, 2.3, 0.6, "ring"), avatar(rv.b, 96, 2.4, 0.6, "ring"),
               h("div.small.white", { style: { flex: 1 } }, `${name(rv.a)} & ${name(rv.b)}`),
               h("div.h3.acc", { style: { whiteSpace: "nowrap" } }, `${rv.ab} & ${rv.ba}`)))), "left", 2.1, 0.7) : null),
-        SH.coins ? block(1660, {}, html(`${b(fmt(SH.coins))} shutcoins bought from the shop, to shut people without a role`, 2.8, "small")) : null);
+        SH.coins ? block(1660, {}, html(`${b(fmt(SH.coins))} shutcoins bought from the shop`, 2.8, "small")) : null);
     },
   });
 }
@@ -858,7 +852,7 @@ if (DATA.iceberg && DATA.iceberg.entries.length) {
   const IB = DATA.iceberg, ICE_W = 500, ICE_H = 532;
   const ENT = Object.fromEntries(IB.entries.map(e => [e.id, e]));
   const INTRO = 5.6, STORY = 5.6, ZOOM = 3.1;
-  const R0 = { x: 56, y: 470, w: 968, h: 1030 }, R1 = { x: 0, y: 150, w: W, h: 1000 };
+  const R0 = { x: 56, y: 470, w: 968, h: 1030 }, R1 = { x: 0, y: 150, w: W, h: 910 };
   const starts = IB.stories.map((_, k) => INTRO + 0.6 + k * STORY);
   const full = r => ({ cx: ICE_W / 2, cy: ICE_H / 2, z: r.w / ICE_W });
   scene({
@@ -880,11 +874,11 @@ if (DATA.iceberg && DATA.iceberg.entries.length) {
         block(1560, {}, html(`${b(fmt(IB.entries.length))} pieces of lore made the iceberg this year.`, 3.2)));
       const cards = IB.stories.map((s, k) => {
         const e = ENT[s.entry], at = starts[k];
-        return h("div.abs", { style: { left: "56px", right: "56px", top: "1200px" } },
+        return h("div.abs", { style: { left: "56px", right: "56px", top: "1095px" } },
           an(h("div.chip", { style: { display: "inline-block" } }, `LEVEL ${e.level} OF 6`), "left", at + 0.15, 0.6),
-          an(h("div.iceent", { style: { color: e.color, marginTop: "20px" } }, e.text), "up", at + 0.25, 0.7),
-          an(h("div.body", { style: { marginTop: "16px", color: "var(--white)" } }, s.story), "up", at + 0.4, 0.7),
-          s.quote ? h("div", { style: { marginTop: "26px" } },
+          an(h("div.iceent", { style: { color: e.color, marginTop: "14px" } }, e.text), "up", at + 0.25, 0.7),
+          an(h("div.body", { style: { marginTop: "12px", color: "var(--white)" } }, s.story), "up", at + 0.4, 0.7),
+          s.quote ? h("div", { style: { marginTop: "18px" } },
             message({ user: s.quote.user, text: s.quote.text, when: dmyLong(s.quote.day), reply: s.quote.reply }, at + 0.8)) : null);
       });
       r.append(h("div.scrim-bot", { style: { height: "900px" } }), win, intro, cards);

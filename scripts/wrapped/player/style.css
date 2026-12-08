@@ -204,6 +204,12 @@ canvas.layer { position: absolute; inset: 0; width: 1080px; height: 1920px; }
 
 /* ---- lists sit on a dark panel so the board never washes them out */
 .listpanel { background: rgba(4, 5, 10, .8); padding: 20px 24px; box-shadow: 0 0 0 2px rgba(255, 255, 255, .06); }
+.richgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 22px; padding: 14px 20px; }
+.rrow { display: flex; align-items: center; gap: 10px; min-width: 0; height: 50px; }
+.rrank { font-family: "Pixel"; font-size: 18px; color: var(--mute); width: 52px; height: 38px; flex: none; display: grid; place-items: center;
+  background: rgba(4, 5, 10, .9); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--acc) 45%, transparent); }
+.rname { flex: 1; min-width: 0; font-weight: 800; font-size: 25px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rval { font-stretch: 78%; font-weight: 900; font-size: 26px; color: var(--acc); white-space: nowrap; flex: none; }
 /* ---- compact award cards: six to a page */
 .cardslot.compact .ctop { padding: 20px 22px 0; min-height: 72px; gap: 14px; }
 .cardslot.compact .ctitle { font-size: 38px; }
