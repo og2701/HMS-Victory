@@ -1917,10 +1917,10 @@ def _reply(guild, author, to, sent_ago, now=DAY13, msg_id=1000):
                            add_reaction=AsyncMock())
 
 
-def test_krampus_is_door_13():
+def test_krampus_is_door_17():
     import config
     from lib.features import advent
-    assert config.ADVENT_DOOR_REWARDS[13] == "krampus" and advent.door_kind(13) == "krampus"
+    assert config.ADVENT_DOOR_REWARDS[17] == "krampus" and advent.door_kind(17) == "krampus" and advent.door_kind(13) == "ukp"
     assert "krampus" in advent.DOOR_KINDS and config.ADVENT_KRAMPUS_ROLE == 1579824857846386710
     assert config.ADVENT_KRAMPUS_ROLE not in (config.ADVENT_COAL_ROLE, config.ADVENT_FROST_ROLE,
                                               *config.ADVENT_FESTIVE_ROLES.values())
