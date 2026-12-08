@@ -29,7 +29,8 @@ KIND_LABELS = {"ukp": "🪙 UKPence", "holly_ivy": "🌿 a festive role colour",
                "vic_pass": "🎟️ a pass to switch Vic on", "banner": "🖼️ their face on the server banner",
                "choice": "🪙 Shutcoins or UKPence, their pick", "gift_shutcoins": "🎁 Shutcoins to give away",
                "museum": "🖼️ their most-reacted message, framed",
-               "snowball": "❄️ snowballs to throw", "coal": "🪨 a lump of coal to give someone"}
+               "snowball": "❄️ snowballs to throw", "coal": "🪨 a lump of coal to give someone",
+               "krampus": "😈 Krampus, to pass on by replying"}
 
 
 def stats_on() -> bool:
@@ -110,6 +111,8 @@ def day_stats(state: dict, day: int) -> dict:
                 coaled += len(r["hits"])
             else:
                 coal_open += 1
+        elif kind == "krampus":
+            pass                    # passes are counted below, from the day's record
         elif kind == "vic_pass":
             if r.get("pass_id"):
                 passes += 1
@@ -118,13 +121,15 @@ def day_stats(state: dict, day: int) -> dict:
         else:
             paid += amount
     unique = sum(1 for mine in state.get("opens", {}).values() if any(int(d) <= day for d in mine))
+    k_passes = list(((state.get("krampus") or {}).get(str(day)) or {}).get("passes") or [])
     # what was behind the door as the openers got it (the table could change later), else the table's say
     kind = adv.door_kind(day) if not kinds or adv.door_kind(day) in kinds else min(kinds)
     return {"day": day, "kind": kind, "openers": openers, "count": len(openers), "paid": paid,
             "gifts_given": gifts_given, "gifts_open": gifts_open, "holly": holly, "fallbacks": fallbacks,
             "passes": passes, "passes_pending": pending, "banner": banner, "role_name": role_name,
             "picked_shutcoins": picked_coins, "picked_ukp": picked_ukp, "unpicked": unpicked, "shutcoins": shutcoins,
-            "framed": framed, "frosted": frosted, "coaled": coaled, "coal_open": coal_open, "unique": unique}
+            "framed": framed, "frosted": frosted, "coaled": coaled, "coal_open": coal_open, "unique": unique,
+            "krampus_passes": len(k_passes), "krampus_passers": len({int(p.get("from", 0)) for p in k_passes})}
 
 
 def _clean(name: str) -> str:
@@ -181,6 +186,12 @@ def stats_text(s: dict, names: dict, late: bool = False) -> str:
         lines.append(f"**{s.get('coaled', 0):,}** lump{'' if s.get('coaled') == 1 else 's'} of coal given, "
                      f"each one Coal for {hours} hours"
                      + (f", {s['coal_open']:,} not given yet." if s.get("coal_open") else "."))
+        if s["paid"]:
+            lines.append(paid + ".")
+    elif s["kind"] == "krampus":
+        n_pass, who = s.get("krampus_passes", 0), s.get("krampus_passers", 0)
+        lines.append(f"Krampus was passed on **{n_pass:,}** time{'' if n_pass == 1 else 's'}"
+                     + (f" by {who:,} {'person' if who == 1 else 'different people'}." if n_pass else "."))
         if s["paid"]:
             lines.append(paid + ".")
     elif s["kind"] == "vic_pass":

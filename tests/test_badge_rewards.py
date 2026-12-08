@@ -89,6 +89,15 @@ def run():
             assert br.pay_badge_reward(uid, "test_secret") == 1000      # Secret
             assert br.pay_badge_reward(uid, "does_not_exist") == 0
             assert get_bb(uid) == 500 + 25 + 100 + 1000
+
+            # A per-award override: 0 pays nothing and claims nothing; an amount pays that instead.
+            db.DatabaseManager.execute(
+                "INSERT OR REPLACE INTO badges (id, name, description, icon_path, rarity) "
+                "VALUES (?, ?, ?, ?, ?)", ("test_secret2", "Test 2", "[REDACTED]", "🔒", "Secret"))
+            assert br.pay_badge_reward(uid, "test_secret2", 0) == 0
+            assert br.already_paid(uid, "test_secret2") is False
+            assert br.pay_badge_reward(uid + 1, "test_secret2", 250) == 250
+            assert get_bb(uid) == 500 + 25 + 100 + 1000 and get_bb(uid + 1) == 250
             assert supply() == 800_000
 
             print(f"OK: user={get_bb(uid)} bank={get_bb(BANK)} supply={supply()} (conserved)")
