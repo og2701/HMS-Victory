@@ -181,7 +181,7 @@ def expected_prize() -> float:
 
 # What can be behind a door (config.ADVENT_DOOR_REWARDS maps day -> kind; lib/features/advent_rewards.py).
 DOOR_KINDS = ("ukp", "holly_ivy", "gift", "vic_pass", "banner", "choice", "gift_shutcoins", "museum", "snowball",
-              "coal")
+              "coal", "krampus")
 PAYS_OPENER = {"ukp"}                    # the rolled prize goes to whoever opened it
 ROLLS_UKP = PAYS_OPENER | {"gift"}       # a gift rolls a prize too, but it goes to someone else
 GIFT_KINDS = {"gift", "gift_shutcoins"}  # the opener gives it to someone else; gift_shutcoins rolls Shutcoins on giving
@@ -940,7 +940,8 @@ BUTTONS = (WindowButton, PanelButton)
 
 
 async def expiry_tick(client) -> None:
-    """Every few minutes (and on boot): take the Holly and Ivy role off whoever's time is up, and keep a banner
+    """Every few minutes (and on boot): take the Holly and Ivy role off whoever's time is up, take Krampus off
+    everyone once his day is over, and keep a banner
     door's server banner up to date (or put the usual one back). Runs even with the calendar switched off, so
     nobody keeps a role the calendar gave them and the banner always goes back."""
     try:
@@ -948,6 +949,11 @@ async def expiry_tick(client) -> None:
         await sweep_expiries(client)
     except Exception:
         log.exception("advent: expiry sweep failed")
+    try:
+        from lib.features.advent_rewards import krampus_sweep
+        await krampus_sweep(client)
+    except Exception:
+        log.exception("advent: Krampus sweep failed")
     await banner_tick(client)
 
 
@@ -1006,6 +1012,9 @@ def view_for(user_id: int, now: Optional[dt.datetime] = None) -> dict:
             if r.get("kind") == "coal" and not r.get("fallback"):
                 from lib.features.advent_rewards import coal_view
                 w.update(coal_view(r))
+            if r.get("kind") == "krampus" and not r.get("fallback"):
+                from lib.features.advent_rewards import krampus_view
+                w.update(krampus_view(r, day))
             if r.get("kind") == "choice":
                 w["picked"] = r.get("picked")              # None until they choose: shutcoins or ukp
                 if r.get("picked") == "shutcoins":

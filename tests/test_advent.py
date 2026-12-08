@@ -1875,3 +1875,225 @@ def test_stats_counts_coal(adv, monkeypatch):
     text = st.stats_text(s, {})
     assert "lump of coal" in text and "**2** lumps of coal given" in text and "1 not given yet" in text
     assert "UKPence" not in text
+
+
+# --- Krampus (door 13): everyone who opens it wears him, and passes him on by replying ------------------
+
+DAY13 = UK.localize(dt.datetime(2026, 12, 13, 15, 0)).timestamp()
+
+
+def _krampus_setup(adv, monkeypatch, live=True):
+    import config
+    from lib.features import advent_rewards
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {13: "krampus"})
+    monkeypatch.setattr(config, "ADVENT_KRAMPUS_ROLE", 777)
+    monkeypatch.setattr(config, "ADVENT_KRAMPUS_REPLY_MINS", 5)
+    monkeypatch.setattr(config, "ADVENT_KRAMPUS_NO_BACKSIES_MINS", 10)
+    monkeypatch.setattr(config, "ADVENT_KRAMPUS_BADGE_PAY", 0)
+    monkeypatch.setattr(config, "ADVENT_MODE", "live" if live else "test")
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 13)
+    monkeypatch.setattr(advent_rewards, "_krampus_moves", {})
+    monkeypatch.setattr(advent_rewards, "_krampus_lock", asyncio.Lock())
+    guild = _Guild(777)
+    guild.role.name, guild.role.colour, guild.role.secondary_colour = "Krampus", 0xF03A47, 0x8E1320
+    guild.role.members = []
+    for uid in (42, 7, 8):
+        guild.members[uid] = _Member(uid)
+    guild.members[99] = _Member(99, bot=True)
+    return guild
+
+
+def _hold(guild, *uids):
+    for u in uids:
+        guild.members[u].roles.append(guild.role)
+
+
+def _reply(guild, author, to, sent_ago, now=DAY13, msg_id=1000):
+    ref = SimpleNamespace(author=guild.members.get(to) or SimpleNamespace(id=to, bot=False),
+                          created_at=dt.datetime.fromtimestamp(now - sent_ago, dt.timezone.utc))
+    return SimpleNamespace(id=msg_id, guild=guild, author=guild.members[author],
+                           reference=SimpleNamespace(resolved=None, message_id=5),
+                           channel=SimpleNamespace(id=321, fetch_message=AsyncMock(return_value=ref)),
+                           add_reaction=AsyncMock())
+
+
+def test_krampus_is_door_13():
+    import config
+    from lib.features import advent
+    assert config.ADVENT_DOOR_REWARDS[13] == "krampus" and advent.door_kind(13) == "krampus"
+    assert "krampus" in advent.DOOR_KINDS and config.ADVENT_KRAMPUS_ROLE == 1579824857846386710
+    assert config.ADVENT_KRAMPUS_ROLE not in (config.ADVENT_COAL_ROLE, config.ADVENT_FROST_ROLE,
+                                              *config.ADVENT_FESTIVE_ROLES.values())
+    assert config.ADVENT_KRAMPUS_REPLY_MINS == 5 and config.ADVENT_DOOR_REWARDS[12] == "snowball"
+
+
+def test_krampus_opening_puts_him_on_you_and_pays_nothing(adv, monkeypatch):
+    paid = []
+    monkeypatch.setattr(adv, "_pay", lambda *a: paid.append(a) or True)
+    guild = _krampus_setup(adv, monkeypatch)
+    r = _run(adv.open_door(_client(guild), 42, 13))
+    assert r["outcome"] == "opened" and r["kind"] == "krampus" and r["amount"] == 0 and paid == []
+    assert guild.members[42].roles == [guild.role]
+    assert "Krampus has got you" in r["text"] and "5 minutes" in r["text"]
+    assert r["data"]["roleName"] == "Krampus" and r["data"]["roleColours"] == ["#f03a47", "#8e1320"]
+    assert adv.load_state("live")["krampus"]["13"]["holders"] == [42]
+    # nothing in the door, the card or the page hints at anything for keeping him
+    w = {x["day"]: x for x in adv.view_for(42)["windows"]}[13]
+    assert w["kind"] == "krampus" and w["minutes"] == 5 and w["roleName"] == "Krampus"
+    for text in (r["text"], str(w)):
+        assert "badge" not in text.lower() and "reward" not in text.lower()
+
+
+def test_krampus_test_mode_changes_nothing(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild = _krampus_setup(adv, monkeypatch, live=False)
+    r = _run(adv.open_door(_client(guild), 42, 13))
+    assert r["outcome"] == "opened" and "Test mode" in r["text"] and guild.members[42].roles == []
+    assert "krampus" not in adv.load_state("test") or not adv.load_state("test")["krampus"]
+    _hold(guild, 42)                                   # even someone wearing the role can't pass it in test mode
+    assert _run(advent_rewards.maybe_pass_krampus(_client(guild), _reply(guild, 42, 7, 30), now=DAY13)) is None
+    assert guild.members[7].roles == [] and _run(advent_rewards.krampus_sweep(_client(guild), now=DAY13 + 86400)) == 0
+    assert guild.members[42].roles == [guild.role]
+
+
+def test_krampus_pass_moves_the_role_reacts_and_dms(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild = _krampus_setup(adv, monkeypatch)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 13))
+    msg = _reply(guild, 42, 7, sent_ago=60)
+    assert advent_rewards.krampus_candidate(msg)
+    moved = _run(advent_rewards.maybe_pass_krampus(c, msg, now=DAY13))
+    assert moved["from"] == 42 and moved["to"] == 7
+    assert guild.members[42].roles == [] and guild.members[7].roles == [guild.role]
+    msg.add_reaction.assert_awaited_once_with("😈")
+    dm = guild.members[7].dms[0]
+    assert dm.startswith("😈 **m42** gave you Krampus.") and "reply to someone else's" in dm and "5 minutes" in dm
+    assert guild.members[42].dms == []
+    rec = adv.load_state("live")["krampus"]["13"]
+    assert rec["holders"] == [7] and [(p["from"], p["to"]) for p in rec["passes"]] == [(42, 7)]
+    # 42 hasn't got him any more (even before Discord's cache catches up), so a second reply moves nothing
+    guild.members[42].roles.append(guild.role)          # a stale cache
+    assert not advent_rewards.krampus_candidate(_reply(guild, 42, 8, 10))
+    assert _run(advent_rewards.maybe_pass_krampus(c, _reply(guild, 42, 8, 10), now=DAY13 + 1)) is None
+    assert guild.members[8].roles == []
+
+
+@pytest.mark.parametrize("to,sent_ago,why", [
+    (7, 5 * 60 + 1, "old message"),
+    (99, 10, "bot"),
+    (42, 10, "self"),
+    (8, 10, "already has him"),
+    (12345, 10, "not a member"),
+])
+def test_krampus_pass_rules(adv, monkeypatch, to, sent_ago, why):
+    from lib.features import advent_rewards
+    guild = _krampus_setup(adv, monkeypatch)
+    _hold(guild, 42, 8)
+    msg = _reply(guild, 42, to, sent_ago)
+    assert _run(advent_rewards.maybe_pass_krampus(_client(guild), msg, now=DAY13)) is None, why
+    assert guild.members[42].roles == [guild.role] and guild.members[7].roles == []
+    msg.add_reaction.assert_not_awaited()
+    # just inside the window works
+    ok = _run(advent_rewards.maybe_pass_krampus(_client(guild), _reply(guild, 42, 7, 5 * 60 - 1), now=DAY13))
+    assert ok and ok["to"] == 7
+
+
+def test_krampus_no_straight_back_for_ten_minutes(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild = _krampus_setup(adv, monkeypatch)
+    c = _client(guild)
+    _hold(guild, 42)
+    assert _run(advent_rewards.maybe_pass_krampus(c, _reply(guild, 42, 7, 10), now=DAY13))
+    # 7 can't hand him straight back to 42...
+    assert _run(advent_rewards.maybe_pass_krampus(c, _reply(guild, 7, 42, 10, now=DAY13 + 60), now=DAY13 + 60)) is None
+    assert guild.members[7].roles == [guild.role] and guild.members[42].roles == []
+    # ...but can to someone else, and back to 42 once ten minutes are up
+    later = DAY13 + 10 * 60 + 5
+    assert _run(advent_rewards.maybe_pass_krampus(c, _reply(guild, 7, 42, 10, now=later), now=later))
+    assert guild.members[42].roles == [guild.role] and guild.members[7].roles == []
+
+
+def test_krampus_only_passes_on_his_day(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild = _krampus_setup(adv, monkeypatch)
+    _hold(guild, 42)
+    for when in (UK.localize(dt.datetime(2026, 12, 12, 23, 59)).timestamp(),
+                 UK.localize(dt.datetime(2026, 12, 14, 0, 0, 30)).timestamp()):
+        assert _run(advent_rewards.maybe_pass_krampus(_client(guild), _reply(guild, 42, 7, 10, now=when), now=when)) is None
+    assert guild.members[7].roles == []
+    # and nothing at all happens for someone without him, or a message that isn't a reply
+    plain = _reply(guild, 7, 42, 10)
+    assert not advent_rewards.krampus_candidate(plain)
+    not_reply = _reply(guild, 42, 7, 10)
+    not_reply.reference = None
+    assert not advent_rewards.krampus_candidate(not_reply)
+
+
+def test_krampus_sweep_badges_whoever_has_him_then_takes_him_off_everyone(adv, monkeypatch):
+    import sys
+    from lib.features import advent_rewards
+    guild = _krampus_setup(adv, monkeypatch)
+    c = _client(guild)
+    for uid in (42, 7):
+        _run(adv.open_door(c, uid, 13))
+    assert _run(advent_rewards.maybe_pass_krampus(c, _reply(guild, 42, 8, 10), now=DAY13))   # 42 -> 8
+    guild.role.members = [m for m in guild.members.values() if guild.role in m.roles]
+    awards = []
+    fake = SimpleNamespace(award_badge_with_notify=AsyncMock(
+        side_effect=lambda client, uid, bid, reward=None: awards.append((uid, bid, reward))))
+    monkeypatch.setitem(sys.modules, "lib.bot.event_handlers", fake)
+    monkeypatch.setattr(advent_rewards, "_keeper_badge", lambda: "krampus_kept")
+    end = UK.localize(dt.datetime(2026, 12, 14)).timestamp()
+    # not before midnight
+    assert _run(advent_rewards.krampus_sweep(c, now=end - 60)) == 0 and awards == []
+    assert _run(advent_rewards.krampus_sweep(c, now=end + 30)) == 2
+    assert sorted(awards) == [(7, "krampus_kept", 0), (8, "krampus_kept", 0)]
+    assert all(guild.role not in m.roles for m in guild.members.values())
+    rec = adv.load_state("live")["krampus"]["13"]
+    assert rec["swept"] and sorted(rec["kept"]) == [7, 8] and sorted(rec["awarded"]) == [7, 8]
+    # idempotent: running again gives nothing more
+    assert _run(advent_rewards.krampus_sweep(c, now=end + 400)) == 0 and len(awards) == 2
+
+
+def test_krampus_sweep_waits_for_the_badge_but_still_takes_the_role_off(adv, monkeypatch):
+    import sys
+    from lib.features import advent_rewards
+    guild = _krampus_setup(adv, monkeypatch)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 13))
+    guild.role.members = [guild.members[42]]
+    awards = []
+    monkeypatch.setitem(sys.modules, "lib.bot.event_handlers", SimpleNamespace(award_badge_with_notify=AsyncMock(
+        side_effect=lambda client, uid, bid, reward=None: awards.append(uid))))
+    monkeypatch.setattr(advent_rewards, "_keeper_badge", lambda: None)              # the secret blob isn't loaded
+    end = UK.localize(dt.datetime(2026, 12, 14)).timestamp()
+    assert _run(advent_rewards.krampus_sweep(c, now=end + 30)) == 0
+    assert guild.members[42].roles == [] and adv.load_state("live")["krampus"]["13"]["kept"] == [42]
+    monkeypatch.setattr(advent_rewards, "_keeper_badge", lambda: "krampus_kept")    # loaded later: given then
+    assert _run(advent_rewards.krampus_sweep(c, now=end + 400)) == 1 and awards == [42]
+    assert _run(advent_rewards.krampus_sweep(c, now=end + 800)) == 0 and awards == [42]
+
+
+def test_krampus_missing_role_falls_back_to_ukp(adv, monkeypatch):
+    import config
+    monkeypatch.setattr(adv, "_pay", lambda *a: True)
+    guild = _krampus_setup(adv, monkeypatch)
+    monkeypatch.setattr(config, "ADVENT_KRAMPUS_ROLE", 0)
+    r = _run(adv.open_door(_client(guild), 42, 13))
+    assert r["outcome"] == "opened" and r["data"].get("fallback") and guild.members[42].roles == []
+
+
+def test_stats_counts_krampus_passes(adv, monkeypatch):
+    import config
+    st = _stats_mod(adv, monkeypatch)
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {13: "krampus"})
+    state = {"opens": {"1": {"13": 0}, "2": {"13": 0}},
+             "rewards": {"1": {"13": {"kind": "krampus"}}, "2": {"13": {"kind": "krampus"}}},
+             "krampus": {"13": {"holders": [3], "passes": [{"from": 1, "to": 2}, {"from": 2, "to": 3},
+                                                          {"from": 1, "to": 3}]}}}
+    s = st.day_stats(state, 13)
+    assert s["kind"] == "krampus" and s["krampus_passes"] == 3 and s["krampus_passers"] == 2 and s["paid"] == 0
+    text = st.stats_text(s, {})
+    assert "Krampus" in text and "**3** times by 2 different people" in text
+    assert "badge" not in text.lower() and "UKPence" not in text
