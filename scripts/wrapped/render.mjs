@@ -42,7 +42,7 @@ async function openPage(transparent = false) {
   await page.goto(url, { waitUntil: "load" });
   await page.waitForFunction(() => window.WRAP && window.WRAP.ready, null, { timeout: 180000 });
   if (transparent) {
-    await page.addStyleTag({ content: "html, body, #stage { background: transparent !important; } #gl { display: none !important; }" });
+    await page.addStyleTag({ content: "html, body, #stage { background: transparent !important; } #gl, .no-blender { display: none !important; }" });
   }
   return page;
 }

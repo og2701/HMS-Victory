@@ -225,7 +225,7 @@ function driftCam(T) {
 
 // ---------------------------------------------------------------- avatar atlas
 // Every avatar the 3D scenes use, packed into one texture so hundreds can be drawn in a single call.
-const ATLAS = { size: 4096, tile: 128, slots: {}, next: 0 };
+const ATLAS = { size: 4096, tile: 96, slots: {}, next: 0 };
 function buildAtlas(uids) {
   const per = ATLAS.size / ATLAS.tile;
   const cv = document.createElement("canvas");

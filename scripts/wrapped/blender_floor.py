@@ -6,12 +6,16 @@
         [--coin-svg data/ukpence.svg --coin-out out/]
 """
 import argparse
+import concurrent.futures
+import json
 import math
 import os
 import random
 import re
 import subprocess
+import urllib.request
 from collections import deque
+from io import BytesIO
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
@@ -314,14 +318,61 @@ def build_coin_relief(svg_src: Path, out_dir: Path):
     print(f"wrote {mask_path} and {bump_path}")
 
 
+def build_wall_atlas(wrapped_json: Path, out_atlas: Path, cache_dir: Path, cols=48, rows=24, tile=64):
+    """Download/cache custom avatars from wrapped.json['wall'] and pack into a single texture atlas."""
+    data = json.loads(wrapped_json.read_text())
+    uids = data.get("wall", [])[:cols * rows]
+    people = data.get("people", {})
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    def fetch_one(uid):
+        dest = cache_dir / f"{uid}.png"
+        if dest.exists() and dest.stat().st_size > 200:
+            return uid, dest
+        url = people.get(str(uid), {}).get("avatar", "")
+        if not url:
+            return uid, None
+        url_dl = re.sub(r"\?size=\d+", "?size=128", url)
+        if "?" not in url_dl:
+            url_dl += "?size=128"
+        try:
+            req = urllib.request.Request(url_dl, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                raw = resp.read()
+            im = Image.open(BytesIO(raw)).convert("RGB").resize((tile, tile), Image.Resampling.LANCZOS)
+            im.save(dest, "PNG")
+            return uid, dest
+        except Exception:
+            return uid, None
+
+    atlas = Image.new("RGB", (cols * tile, rows * tile), (26, 29, 51))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=24) as ex:
+        for k, (uid, dest) in enumerate(ex.map(fetch_one, uids)):
+            if dest and dest.exists():
+                try:
+                    im = Image.open(dest).convert("RGB")
+                    if im.size != (tile, tile):
+                        im = im.resize((tile, tile), Image.Resampling.LANCZOS)
+                    atlas.paste(im, ((k % cols) * tile, (k // cols) * tile))
+                except Exception:
+                    pass
+    out_atlas.parent.mkdir(parents=True, exist_ok=True)
+    atlas.save(out_atlas, "PNG")
+    print(f"wrote {out_atlas} ({cols * tile}x{rows * tile}, {len(uids)} members)")
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("art_dir", type=Path)
-    ap.add_argument("out_png", type=Path)
+    ap.add_argument("art_dir", nargs="?", type=Path)
+    ap.add_argument("out_png", nargs="?", type=Path)
     ap.add_argument("--preview", type=Path, default=None)
     ap.add_argument("--coin-svg", type=Path, default=None)
     ap.add_argument("--coin-out", type=Path, default=None)
+    ap.add_argument("--wall-atlas", nargs=3, metavar=("WRAPPED_JSON", "OUT_ATLAS", "CACHE_DIR"), default=None)
     args = ap.parse_args()
-    build_floor(args.art_dir, args.out_png, args.preview)
+    if args.art_dir and args.out_png:
+        build_floor(args.art_dir, args.out_png, args.preview)
     if args.coin_svg and args.coin_out:
         build_coin_relief(args.coin_svg, args.coin_out)
+    if args.wall_atlas:
+        build_wall_atlas(Path(args.wall_atlas[0]), Path(args.wall_atlas[1]), Path(args.wall_atlas[2]))
