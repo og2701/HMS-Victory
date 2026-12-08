@@ -17,10 +17,12 @@ chapter("p-when", "YOUR TIMES", "#a86bff");
 chapter("p-where", "YOUR CHANNELS", "#c6ff3d");
 chapter("p-people", "YOUR PEOPLE", "#ff4f9e");
 chapter("p-words", "YOUR WORDS", "#c6ff3d");
+chapter("p-quirks", "YOUR QUIRKS", "#ff7a2e");
 chapter("p-twin", "YOUR TWIN", "#38d9ff");
 chapter("p-vibe", "YOUR VIBE", "#1fe08f");
 chapter("p-you", "THIS WAS YOU", "#ffc23d");
 chapter("p-hit", "YOUR BIGGEST HITS", "#38d9ff");
+chapter("p-eras", "YOUR ERAS", "#a86bff");
 chapter("p-trophies", "YOUR TROPHIES", "#ff7a2e");
 chapter("p-life", "SERVER LIFE", "#1fe08f");
 chapter("outro", "YOUR CARD", "#ff2e4d");
@@ -269,7 +271,7 @@ function card(at = 0) {
       // Row 1: People & Twin
       h("div.pgrid", { style: { marginTop: "16px" } },
         tile("BEST MATE", who(mate, mate ? `${fmt(mate.n)} replies` : null)),
-        tile(twin ? "SERVER TWIN" : "YOU REPLY MOST", twin ? who(twin, `${twin.score}% · 6-signal match`) : who(ME.you_reply, ME.you_reply ? `${fmt(ME.you_reply.n)} replies` : null)),
+        tile(twin ? "SERVER TWIN" : "YOU REPLY MOST", twin ? who(twin, `${twin.score}% · ${twin.mutual_twin ? "mutual twin" : `${twin.signals || 10}-signal match`}`) : who(ME.you_reply, ME.you_reply ? `${fmt(ME.you_reply.n)} replies` : null)),
         tile("BIGGEST FAN", who(ME.fan, ME.fan ? `${fmt(ME.fan.n)} reacts` : null))),
 
       // Row 2: Channel, Emoji, Medals / Top Highlight
@@ -459,6 +461,58 @@ if (CARD_ONLY) {
     });
   }
 
+  const quirks = ME.quirks;
+  if (quirks) {
+    scene({
+      id: "p-quirks", ch: "p-quirks", dur: 5.8, fixed: true, boardGlow: 1.0, pin: "diag",
+      build(r) {
+        const q = quirks;
+        const fmtSpd = s => (s == null ? "-" : s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
+        const tiles = [
+          [
+            "MEDIAN REPLY SPEED",
+            fmtSpd(q.reply_sec),
+            q.reply_faster_pct >= 50 ? `Faster than ${q.reply_faster_pct}% of us` : `Across ${fmt(q.reply_n || 0)} replies`,
+          ],
+          ["TYPO FIXER", fmt(q.edits || 0), `${q.edit_pct || 0}% of messages edited`],
+          ["THE EVIDENCE", fmt(q.deleted || 0), q.deleted ? "deleted messages" : "zero regrets"],
+          q.tone
+            ? [q.tone.label, fmt(q.tone.n), q.tone.sub]
+            : ["TURN BURSTINESS", `${q.burst || 1}×`, "average messages per turn"],
+        ];
+        const rg = q.react_given, rr = q.react_got;
+        r.append(h("div.scrim-mid"),
+          block(205, {}, kicker("HOW YOU ACTUALLY TEXT", 0.1), words("YOUR TEXTING QUIRKS", "title", 0.2)),
+          q.mono ? block(460, {}, an(h("div.frame.acc.px", h("div.in.px", { style: { padding: "24px 30px", overflow: "hidden" } },
+            h("div.sheen"),
+            h("div.tiny", "LONGEST UNINTERRUPTED MONOLOGUE"),
+            h("div.h2", { style: { fontSize: "52px", marginTop: "8px", color: "var(--white)" } },
+              `${fmt(q.mono.n)} MESSAGES IN A ROW`),
+            h("div.small", { style: { marginTop: "8px" } },
+              `#${q.mono.ch} · ${dmyLong(q.mono.day)} · avg ${q.burst} msgs/turn`))), "pop", 0.4, 0.7)) : null,
+          h("div.abs", { style: { left: "56px", right: "56px", top: q.mono ? "735px" : "475px", display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: "18px" } },
+            tiles.map(([lab, val, sub], k) => an(h("div.frame.px", h("div.in.px", { style: { padding: "22px 24px" } },
+              h("div.tiny", lab),
+              h("div.big.acc", { style: { fontSize: "64px", marginTop: "8px" } }, val),
+              h("div.small", { style: { marginTop: "8px", fontSize: "24px" } }, sub))), "up", 0.85 + k * 0.12, 0.6))),
+          (rg || rr) ? block(q.mono ? 1235 : 995, {}, an(h("div.frame.px", h("div.in.px", { style: { padding: "22px 28px" } },
+            h("div.row", { style: { justifyContent: "space-between", alignItems: "center", gap: "16px", flexWrap: "wrap" } },
+              rg ? h("div.row", { style: { gap: "12px" } },
+                h("div.tiny", "YOU DROP"), emojiEl(rg.e, rg.id, 46),
+                h("div.h3", { style: { fontSize: "30px" } }, `×${fmt(rg.n)}`)) : null,
+              rr ? h("div.row", { style: { gap: "12px" } },
+                h("div.tiny", "YOU GET"), emojiEl(rr.e, rr.id, 46),
+                h("div.h3", { style: { fontSize: "30px" } }, `×${fmt(rr.n)}`)) : null),
+            q.laugh_every ? h("div.small", { style: { marginTop: "12px", color: "var(--gold)" } },
+              `Earns a laugh react once every ${fmt(q.laugh_every)} messages`) : null)), "up", 1.65, 0.6)) : null);
+      },
+      update(t, r) {
+        const sh = r.querySelector(".sheen");
+        if (sh) sh.style.transform = `translateX(${lerp(-95, 95, clamp((t - 0.9) / 2.2))}%)`;
+      },
+    });
+  }
+
   scene({
     id: "p-twin", ch: "p-twin", dur: 6.2, fixed: true, boardGlow: 1.2, bloom: 0.95, pin: "diag",
     build(r) {
@@ -468,43 +522,58 @@ if (CARD_ONLY) {
         ["SAME CHANNELS", tw.bars.channels],
         ["CHAT STYLE", tw.bars.style],
         ["WORDS & EMOJI", tw.bars.vibe],
-      ] : [];
+        ["SOCIAL CIRCLE", tw.bars.circle],
+        ["GAMES & RHYTHM", tw.bars.rhythm],
+      ].filter(x => x[1] != null) : [];
+      const traits = (tw && tw.style_traits) || [];
       r.append(h("div.scrim-mid"),
-        block(205, {}, kicker("SEPARATED AT BIRTH", 0.1), words(tw ? "YOUR SERVER TWIN" : "ONE OF A KIND", "title", 0.2)),
-        tw ? block(455, {}, an(h("div.frame.acc.px", h("div.in.px", { style: { padding: "28px 30px", textAlign: "center", overflow: "hidden" } },
+        block(195, {}, kicker("SEPARATED AT BIRTH", 0.1), words(tw ? "YOUR SERVER TWIN" : "ONE OF A KIND", "title", 0.2)),
+        tw ? block(410, {}, an(h("div.frame.acc.px", h("div.in.px", { style: { padding: "22px 26px", textAlign: "center", overflow: "hidden" } },
           h("div.sheen"),
-          h("div.row", { style: { justifyContent: "center", gap: "26px" } },
-            avatar(ME.user, 168, 0.5, 0.8, "ring"),
+          h("div.row", { style: { justifyContent: "center", gap: "24px" } },
+            avatar(ME.user, 148, 0.5, 0.8, "ring"),
             an(h("div.frame.px", { style: { padding: "4px" } },
-              h("div.in.px", { style: { padding: "12px 18px" } },
-                h("div.big.acc", { style: { fontSize: "50px" } }, `${tw.score}%`),
+              h("div.in.px", { style: { padding: "10px 16px" } },
+                h("div.big.acc", { style: { fontSize: "46px" } }, `${tw.score}%`),
                 h("div.tiny", "MATCH"))), "pop", 0.9, 0.6),
-            avatar(tw.user, 168, 0.65, 0.8, "ring")),
-          h("div.title.pname", { style: { fontSize: "58px", marginTop: "22px" } }, tw.name),
-          h("div.h3", { style: { marginTop: "8px", color: "var(--mute)", fontSize: "30px" } }, "Matched across 6 behaviour signals"))), "pop", 0.4, 0.7))
+            avatar(tw.user, 148, 0.65, 0.8, "ring")),
+          h("div.title.pname", { style: { fontSize: "52px", marginTop: "16px" } }, tw.name),
+          h("div.h3", { style: { marginTop: "6px", color: tw.mutual_twin ? "var(--acc)" : "var(--mute)", fontSize: "26px" } },
+            tw.mutual_twin ? `Mutual 1-to-1 twin · ${tw.signals || 10} behaviour signals` : `Matched across ${tw.signals || 10} behaviour signals`))), "pop", 0.4, 0.7))
           : block(560, {}, an(h("div.frame.px", h("div.in.px", { style: { padding: "44px 36px", textAlign: "center" } },
               avatar(ME.user, 200, 0.5, 0.8, "ring"),
               h("div.h2", { style: { marginTop: "28px" } }, "Nobody quite talks like you"),
               h("div.small", { style: { marginTop: "12px" } }, "A completely original voice in the server this year"))), "pop", 0.4, 0.7)),
-        tw ? h("div.abs.col", { style: { left: "56px", right: "56px", top: "950px", gap: "18px" } },
-          bars.length ? an(h("div.frame.px", h("div.in.px", { style: { padding: "22px 28px" } },
-            h("div.tiny", "SIGNAL BREAKDOWN"),
-            h("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: "16px 26px", marginTop: "16px" } },
+        tw ? h("div.abs.col", { style: { left: "56px", right: "56px", top: "790px", gap: "14px" } },
+          bars.length ? an(h("div.frame.px", h("div.in.px", { style: { padding: "18px 24px" } },
+            h("div.tiny", "10-SIGNAL BREAKDOWN"),
+            h("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: "10px 24px", marginTop: "12px" } },
               bars.map(([lab, val], i) => h("div",
                 h("div.row", { style: { justifyContent: "space-between", alignItems: "baseline" } },
-                  h("div.tiny", { style: { fontSize: "16px", color: "var(--white)" } }, lab),
-                  h("div.h3.acc", { style: { fontSize: "28px" } }, `${val}%`)),
-                h("div", { style: { height: "18px", marginTop: "8px" } },
-                  an(h("div.pxbar", { style: { width: Math.max(8, val) + "%" } }), "growx", 1.2 + i * 0.12, 0.85))))))), "up", 1.1, 0.65) : null,
-          an(h("div.frame.px", h("div.in.px", { style: { padding: "22px 28px" } },
-            (tw.words || []).length ? h("div", { style: { marginBottom: "16px" } },
+                  h("div.tiny", { style: { fontSize: "15px", color: "var(--white)" } }, lab),
+                  h("div.h3.acc", { style: { fontSize: "24px" } }, `${val}%`)),
+                h("div", { style: { height: "14px", marginTop: "5px" } },
+                  an(h("div.pxbar", { style: { width: Math.max(8, val) + "%" } }), "growx", 1.1 + i * 0.1, 0.8))))))), "up", 1.0, 0.65) : null,
+          traits.length ? an(h("div.frame.px", h("div.in.px", { style: { padding: "18px 24px" } },
+            h("div.tiny", "WHAT CHAT STYLE MEASURES"),
+            h("div", { style: { fontSize: "20px", color: "#b8c0de", marginTop: "6px" } },
+              "Msg length · replies · edits · caps · GIFs · photos · questions · swears · late nights"),
+            h("div", { style: { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "10px", marginTop: "12px" } },
+              traits.map(tr => h("div", { style: { padding: "10px 12px", background: "rgba(255,255,255,.05)", boxShadow: "inset 0 0 0 1px rgba(255,255,255,.1)" } },
+                h("div.tiny", { style: { fontSize: "13px", color: "var(--gold)" } }, tr.label),
+                h("div", { style: { marginTop: "6px", fontSize: "22px", fontWeight: 800, color: "var(--white)" } },
+                  `YOU ${tr.you}`,
+                  h("span", { style: { color: "var(--acc)", fontWeight: 700, fontSize: "19px", marginLeft: "8px" } }, `TWIN ${tr.them}`))))))), "up", 1.35, 0.6) : null,
+          an(h("div.frame.px", h("div.in.px", { style: { padding: "18px 24px" } },
+            (tw.words || []).length ? h("div", { style: { marginBottom: "12px" } },
               h("div.tiny", "WORDS YOU BOTH SAY"),
-              h("div.row", { style: { gap: "12px", marginTop: "12px", flexWrap: "wrap" } },
-                tw.words.map(w => h("span.chip", { style: { fontSize: "24px", padding: "10px 16px" } }, w.toUpperCase())))) : null,
-            h("div.row", { style: { justifyContent: "space-between", alignItems: "center", gap: "16px", flexWrap: "wrap" } },
-              h("div.h3", { style: { fontSize: "30px" } }, "Peak together at ", h("span.acc", hourName(tw.hour)),
-                tw.channel ? ` in #${tw.channel}` : ""),
-              tw.emoji ? h("div.row", { style: { gap: "8px" } }, h("div.tiny", "SHARED"), emojiEl(tw.emoji.e, tw.emoji.id, 38)) : null))), "up", 1.65, 0.6)) : null);
+              h("div.row", { style: { gap: "10px", marginTop: "8px", flexWrap: "wrap" } },
+                tw.words.map(w => h("span.chip", { style: { fontSize: "22px", padding: "8px 14px" } }, w.toUpperCase())))) : null,
+            h("div.row", { style: { justifyContent: "space-between", alignItems: "center", gap: "14px", flexWrap: "wrap" } },
+              h("div.h3", { style: { fontSize: "26px" } }, "Peak at ", h("span.acc", hourName(tw.hour)),
+                tw.channel ? ` in #${tw.channel}` : "",
+                tw.mutual ? ` · Mutual: ${tw.mutual}` : ""),
+              tw.emoji ? h("div.row", { style: { gap: "8px" } }, h("div.tiny", "SHARED"), emojiEl(tw.emoji.e, tw.emoji.id, 34)) : null))), "up", 1.7, 0.6)) : null);
     },
     update(t, r) {
       const sh = r.querySelector(".sheen");
@@ -571,6 +640,42 @@ if (CARD_ONLY) {
     },
   });
 
+  const eras = ME.eras;
+  if (eras && eras.seasons && eras.seasons.length) {
+    scene({
+      id: "p-eras", ch: "p-eras", dur: 6.0, fixed: true, boardGlow: 1.0, pin: "diag",
+      build(r) {
+        const seasons = eras.seasons.slice(0, 4);
+        const nicks = (eras.nicks || []).slice(0, 4);
+        r.append(h("div.scrim-mid"),
+          block(205, {}, kicker("HOW YOUR YEAR CHANGED", 0.1), words(`YOUR ${YEAR} ERAS`, "title", 0.2)),
+          h("div.abs", { style: { left: "56px", right: "56px", top: "475px", display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: "18px" } },
+            seasons.map((s, k) => an(h("div.frame.px", h("div.in.px", { style: { padding: "22px 26px" } },
+              h("div.tiny", { style: { color: "var(--gold)" } }, `${s.q} · ${s.span}`),
+              h("div.title.acc", { style: { fontSize: "54px", marginTop: "10px", lineHeight: "1.02", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, s.w.toUpperCase()),
+              h("div.small", { style: { marginTop: "10px", fontSize: "24px" } }, `${fmt(s.n)}× · ${fmt(s.msgs)} msgs`))), "up", 0.45 + k * 0.14, 0.6))),
+          block(1045, {}, eras.nick_changes >= 2
+            ? an(h("div.frame.acc.px", h("div.in.px", { style: { padding: "24px 28px", overflow: "hidden" } },
+              h("div.sheen"),
+              h("div.tiny", "IDENTITY TIMELINE"),
+              h("div.h2", { style: { fontSize: "42px", marginTop: "6px" } }, `${fmt(eras.nick_changes)} NICKNAME CHANGES IN ${YEAR}`),
+              h("div.col", { style: { gap: "10px", marginTop: "16px" } },
+                nicks.map((nk, idx) => h("div", { style: { padding: "10px 14px", background: "rgba(255,255,255,.06)", fontSize: "26px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } },
+                  `${idx === 0 ? "EARLY" : idx === nicks.length - 1 ? "LATEST" : "ERA " + (idx + 1)} · ${nk}`))))), "pop", 1.25, 0.7)
+            : an(h("div.frame.px", h("div.in.px", { style: { padding: "26px 30px" } },
+              h("div.tiny", "IDENTITY TIMELINE"),
+              h("div.h2", { style: { fontSize: "44px", marginTop: "8px" } },
+                eras.nick_changes === 1 && nicks[0] ? `WENT BY "${nicks[0].toUpperCase()}"` : "1 NAME ALL YEAR · LOYAL TO THE BRAND"),
+              ME.busiest ? h("div.small", { style: { marginTop: "10px" } },
+                `Peak burst: ${dmyLong(ME.busiest.day)} (${fmt(ME.busiest.n)} msgs)`) : null)), "up", 1.25, 0.65)));
+      },
+      update(t, r) {
+        const sh = r.querySelector(".sheen");
+        if (sh) sh.style.transform = `translateX(${lerp(-95, 95, clamp((t - 1.5) / 2.2))}%)`;
+      },
+    });
+  }
+
   scene({
     id: "p-trophies", ch: "p-trophies", dur: 5.5, fixed: true, boardGlow: 1.0,
     build(r) {
@@ -610,13 +715,14 @@ if (CARD_ONLY) {
     },
   });
 
-  if (ME.life && (ME.life.bb || (ME.life.arcade && ME.life.arcade.length) || ME.life.wallet)) {
+  if (ME.life && (ME.life.bb || (ME.life.arcade && ME.life.arcade.length))) {
     scene({
       id: "p-life", ch: "p-life", dur: 5.8, fixed: true, boardGlow: 1.1, pin: "diag",
       build(r) {
         const lf = ME.life;
         const bb = lf.bb;
         const arcade = (lf.arcade || []).slice(0, 4);
+        const footTop = bb ? (arcade.length > 2 ? 1255 : arcade.length ? 1005 : 755) : (arcade.length > 2 ? 990 : 750);
         const bbLabel = bb ? (bb.status === "winner" ? "2026 WINNER" : bb.status === "evicted" ? "EVICTED HOUSEMATE" : "HOUSEMATE") : "";
         const footTiles = [];
         if (lf.wallet) {
@@ -649,7 +755,7 @@ if (CARD_ONLY) {
               h("div.tiny", it.label),
               h("div.big.acc", { style: { fontSize: "64px", marginTop: "8px" } }, String(it.val).replace(/^\d+/, m => fmt(+m))),
               h("div.small", { style: { marginTop: "8px", fontSize: "24px" } }, it.sub))), "up", 0.9 + k * 0.12, 0.6))) : null,
-          footTiles.length ? h("div.abs", { style: { left: "56px", right: "56px", top: bb ? "1255px" : "990px", display: "grid", gridTemplateColumns: `repeat(${footTiles.length}, minmax(0, 1fr))`, gap: "18px" } },
+          footTiles.length ? h("div.abs", { style: { left: "56px", right: "56px", top: footTop + "px", display: "grid", gridTemplateColumns: `repeat(${footTiles.length}, minmax(0, 1fr))`, gap: "18px" } },
             footTiles) : null);
       },
       update(t, r) {
