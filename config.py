@@ -944,9 +944,9 @@ ADVENT_DIR = os.path.join(JSON_DATA_DIR, "advent")    # gitignored: pictures, ca
 # one hit wears ADVENT_FROST_ROLE until midnight UK (Owen, 7 Dec 2026; moved from door 15 to door 12 on 8 Dec).
 # coal: a dud door. The opener gifts one lump of coal to a member they pick, who wears ADVENT_COAL_ROLE for
 # ADVENT_COAL_HOURS (Owen, 8 Dec 2026, for door 15). krampus: everyone who opens the door wears ADVENT_KRAMPUS_ROLE,
-# and passes it on by replying to someone else's recent message (Owen, 8 Dec 2026, for door 13).
+# and passes it on by replying to someone else's recent message (Owen, 8 Dec 2026; door 17).
 ADVENT_DOOR_REWARDS = {1: "ukp", 2: "holly_ivy", 3: "ukp", 4: "gift", 5: "banner", 6: "vic_pass", 7: "gift", 8: "museum",
-                       9: "gift_shutcoins", 10: "holly_ivy", 11: "choice", 12: "snowball", 13: "krampus", 15: "coal",
+                       9: "gift_shutcoins", 10: "holly_ivy", 11: "choice", 12: "snowball", 15: "coal", 17: "krampus",
                        20: "holly_ivy"}
 ADVENT_HOLLY_IVY_ROLE = 1577398677842960444           # the bot's role must sit above it (it's at position 79)
 # holly_ivy doors give a colour role for ADVENT_HOLLY_IVY_DAYS: each door's own role here, else ADVENT_HOLLY_IVY_ROLE.
