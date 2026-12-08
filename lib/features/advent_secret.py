@@ -11,8 +11,8 @@ them anonymously (Owen, 8 Dec 2026; door 18).
   - Not to themself, not to a bot, only to a member. Shut DMs mean it wasn't delivered: nothing is spent and
     they can pick someone else.
   - Every message sent, refused by the filter or undeliverable is logged privately (ADVENT_DIR/secret_messages.jsonl
-    on the VM, gitignored) with who sent it, who to, when and the text, so the operators can look one up with
-    /advent-secrets if someone complains. Nothing is announced; the stats card only counts them.
+    on the VM, gitignored) with who sent it, who to, when and the text, so it can be checked on the VM
+    if someone complains (Owen: no command, just ask in the project). Nothing is announced; the stats card only counts them.
   - Test mode runs the same checks but DMs nobody: it says what would have been sent.
 """
 
@@ -208,7 +208,7 @@ def lookup(user_id: int, limit: int = 10) -> list[dict]:
 
 
 def lookup_text(user_id: int, entries: list[dict]) -> str:
-    """The operator's (ephemeral) answer to /advent-secrets."""
+    """A readable summary of lookup(), for whoever checks the log on the VM."""
     if not entries:
         return f"No advent secret messages from or to <@{int(user_id)}>."
     lines = [f"**Advent secret messages from or to <@{int(user_id)}>** (newest first, private log)"]
@@ -219,16 +219,6 @@ def lookup_text(user_id: int, entries: list[dict]) -> str:
         lines.append(f"> {e.get('text', '')}")
     out = "\n".join(lines)
     return out if len(out) <= 1900 else out[:1890] + "\n..."
-
-
-async def lookup_command(interaction: discord.Interaction, user) -> None:
-    """/advent-secrets: the advent operators only, and only they see the answer."""
-    if not adv.is_operator(interaction.user.id):
-        await interaction.response.send_message("Only the advent calendar's operators can use this.",
-                                                ephemeral=True)
-        return
-    await interaction.response.send_message(lookup_text(user.id, lookup(user.id)), ephemeral=True,
-                                            allowed_mentions=NO_PINGS)
 
 
 # ---------------------------------------------------------------------------
