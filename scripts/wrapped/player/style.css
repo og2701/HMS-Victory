@@ -156,6 +156,10 @@ canvas.layer { position: absolute; inset: 0; width: 1080px; height: 1920px; }
   background: rgba(4, 5, 10, .9); box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--acc) 70%, transparent); }
 .pxbar { height: 100%; background-image: linear-gradient(90deg, var(--acc) 0 calc(100% - 4px), transparent 0);
   background-size: 24px 100%; transform-origin: left; }
+.pxbar.c-time { --acc: #38d9ff; }
+.pxbar.c-write { --acc: #c6ff3d; }
+.pxbar.c-expr { --acc: #ff4f9e; }
+.pxbar.c-social { --acc: #ffc23d; }
 .chip { font-family: "Pixel"; font-size: 20px; padding: 10px 14px; background: color-mix(in srgb, var(--acc) 20%, transparent); color: var(--acc); white-space: nowrap; }
 .chip.up { background: rgba(43, 240, 166, .16); color: #2bf0a6; }
 .chip.down { background: rgba(255, 46, 77, .16); color: #ff6b80; }
