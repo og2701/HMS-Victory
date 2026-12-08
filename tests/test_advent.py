@@ -1721,10 +1721,10 @@ def _coal_setup(adv, monkeypatch, live):
     return guild
 
 
-def test_coal_is_door_15_for_four_hours():
+def test_coal_is_door_14_for_four_hours():
     import config
     from lib.features import advent
-    assert config.ADVENT_DOOR_REWARDS[15] == "coal" and advent.door_kind(15) == "coal"
+    assert config.ADVENT_DOOR_REWARDS[14] == "coal" and advent.door_kind(14) == "coal" and advent.door_kind(15) == "ukp"
     assert config.ADVENT_COAL_ROLE == 1579817154600108083 and config.ADVENT_COAL_HOURS == 4 and "coal" in advent.DOOR_KINDS
     assert config.ADVENT_COAL_ROLE not in (config.ADVENT_FROST_ROLE, *config.ADVENT_FESTIVE_ROLES.values())
 
@@ -1917,10 +1917,10 @@ def _reply(guild, author, to, sent_ago, now=DAY13, msg_id=1000):
                            add_reaction=AsyncMock())
 
 
-def test_krampus_is_door_17():
+def test_krampus_is_door_16():
     import config
     from lib.features import advent
-    assert config.ADVENT_DOOR_REWARDS[17] == "krampus" and advent.door_kind(17) == "krampus" and advent.door_kind(13) == "ukp"
+    assert config.ADVENT_DOOR_REWARDS[16] == "krampus" and advent.door_kind(16) == "krampus" and advent.door_kind(17) == "ukp"
     assert "krampus" in advent.DOOR_KINDS and config.ADVENT_KRAMPUS_ROLE == 1579824857846386710
     assert config.ADVENT_KRAMPUS_ROLE not in (config.ADVENT_COAL_ROLE, config.ADVENT_FROST_ROLE,
                                               *config.ADVENT_FESTIVE_ROLES.values())
