@@ -811,22 +811,62 @@ if (BUSY) {
 }
 
 scene({
-  id: "rookies", ch: "people", dur: 6.6, boardGlow: 0.9,
+  id: "rookies", ch: "people", dur: 7.4, boardGlow: 0.9,
   build(r) {
-    const [rk, ...rks] = DATA.rookies;
+    const list = DATA.rookies || [];
+    const [rk, second, third, ...rest] = list;
+    const pod = [second, third].filter(Boolean);
     r.append(h("div.scrim-mid"),
-      block(230, {}, kicker("ROOKIE OF THE YEAR"), words("NEW FACES", "title", 0.2, 0.05)),
-      block(450, {}, an(h("div.row", { style: { gap: "34px" } }, avatar(rk.user, 240, 0.5, 0.9, "ring"),
-        h("div", h("div.h2", name(rk.user)), h("div.big.acc", { style: { fontSize: "120px", marginTop: "8px" } }, roll(rk.n, 0.8, 1.6)),
-          h("div.small", `messages since their first ever, on ${dmyLong(rk.first)}`))), "left", 0.4, 0.8),
-        h("div.row", { style: { gap: "22px", marginTop: "30px" } }, rks.map((x, k) =>
-          an(h("div.lrow", { style: { flex: 1, minWidth: 0 } }, avatar(x.user, 70, 1.5 + k * 0.1, 0.5), h("div", { style: { minWidth: 0 } }, h("div.small.white", name(x.user)), h("div.tiny", `${fmt(x.n)} SINCE ${dmy(x.first)}`))), "up", 1.4 + k * 0.12, 0.6)))),
-      block(1030, {}, kicker("GLOW-UPS", 2.2), h("div.col", { style: { gap: "20px", marginTop: "26px" } }, DATA.glowups.map((g, k) =>
-        an(h("div.frame.px", h("div.in.px", { style: { padding: "22px 28px" } }, h("div.lrow",
-          avatar(g.user, 92, 2.6 + k * 0.15, 0.6),
-          h("div", { style: { flex: 1 } }, h("div.h3", name(g.user)),
-            h("div.row", { style: { gap: "16px", marginTop: "8px" } }, h("div.small", fmt(g.prev)), h("div.small.acc", "→"), h("div.h3.acc", roll(g.n, 2.8 + k * 0.15, 1.3)))),
-          h("div.chip.up", `x${(g.n / Math.max(g.prev, 1)).toFixed(1)}`)))), "left", 2.5 + k * 0.15, 0.7)))));
+      block(205, {}, kicker("ROOKIE OF THE YEAR"), words("NEW FACES", "title", 0.2, 0.05)),
+      rk ? block(425, {}, an(h("div.frame.acc.px", h("div.in.px", { style: { padding: "22px 26px", overflow: "hidden" } },
+        h("div.sheen"),
+        h("div.row", { style: { gap: "26px", alignItems: "center" } },
+          avatar(rk.user, 174, 0.45, 0.85, "ring"),
+          h("div", { style: { flex: 1, minWidth: 0 } },
+            h("div.row", { style: { gap: "10px", alignItems: "center" } },
+              h("span.chip.new", { style: { fontSize: "18px", padding: "6px 10px" } }, "#1 NEWCOMER"),
+              h("span.tiny", `SINCE ${dmy(rk.first)}`)),
+            h("div.h2.pname", { style: { fontSize: "44px", marginTop: "8px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, name(rk.user)),
+            h("div.big.acc", { style: { fontSize: "84px", marginTop: "6px" } }, roll(rk.n, 0.75, 1.4)),
+            h("div.small", { style: { marginTop: "4px" } }, "messages this year"))))), "left", 0.35, 0.75)) : null,
+      pod.length ? h("div.abs", { style: { left: "56px", right: "56px", top: "715px", display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: "16px" } },
+        pod.map((x, k) => an(h("div.frame.px", h("div.in.px", { style: { padding: "16px 20px" } },
+          h("div.lrow", { style: { gap: "14px" } },
+            avatar(x.user, 76, 1.0 + k * 0.12, 0.5),
+            h("div", { style: { flex: 1, minWidth: 0 } },
+              h("div.tiny", { style: { color: "var(--gold)" } }, `#${k + 2}`),
+              h("div.h3", { style: { fontSize: "28px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, name(x.user)),
+              h("div.small.acc", { style: { fontSize: "22px", fontWeight: 700, marginTop: "2px" } }, `${fmt(x.n)} msgs`))))), "up", 0.95 + k * 0.12, 0.55))) : null,
+      rest.length ? h("div.abs", { style: { left: "56px", right: "56px", top: "865px", display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "14px" } },
+        rest.slice(0, 9).map((x, k) => an(h("div.frame.px", h("div.in.px", { style: { padding: "14px 16px" } },
+          h("div.row", { style: { gap: "10px", alignItems: "center" } },
+            avatar(x.user, 56, 1.25 + k * 0.06, 0.45),
+            h("div", { style: { flex: 1, minWidth: 0 } },
+              h("div.tiny", { style: { fontSize: "14px" } }, `#${k + 4}`),
+              h("div.small.acc", { style: { fontSize: "20px", fontWeight: 800 } }, fmt(x.n)))),
+          h("div.small.white", { style: { fontSize: "22px", fontWeight: 700, marginTop: "10px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, name(x.user)),
+          h("div.tiny", { style: { fontSize: "13px", marginTop: "4px" } }, `SINCE ${dmy(x.first)}`))), "up", 1.2 + k * 0.06, 0.5))) : null);
+  },
+  update(t, r) {
+    const sh = r.querySelector(".sheen");
+    if (sh) sh.style.transform = `translateX(${lerp(-95, 95, clamp((t - 1.0) / 2.2))}%)`;
+  },
+});
+
+scene({
+  id: "glowups", ch: "people", dur: 6.2, boardGlow: 0.9,
+  build(r) {
+    r.append(h("div.scrim-mid"),
+      block(205, {}, kicker(`BIGGEST JUMPS ON ${YEAR - 1}`), words("GLOW-UPS", "title", 0.2, 0.05)),
+      h("div.abs.col", { style: { left: "56px", right: "56px", top: "465px", gap: "16px" } },
+        (DATA.glowups || []).slice(0, 6).map((g, k) =>
+          an(h("div.frame.px", h("div.in.px", { style: { padding: "18px 26px" } }, h("div.lrow", { style: { gap: "20px" } },
+            avatar(g.user, 80, 0.5 + k * 0.12, 0.55),
+            h("div", { style: { flex: 1, minWidth: 0 } },
+              h("div.h3", { style: { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, name(g.user)),
+              h("div.row", { style: { gap: "14px", marginTop: "6px" } },
+                h("div.small", fmt(g.prev)), h("div.small.acc", "→"), h("div.h3.acc", roll(g.n, 0.7 + k * 0.12, 1.2)))),
+            h("div.chip.up", `x${(g.n / Math.max(g.prev, 1)).toFixed(1)}`)))), "left", 0.45 + k * 0.12, 0.65))));
   },
 });
 

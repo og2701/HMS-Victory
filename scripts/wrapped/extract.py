@@ -548,19 +548,20 @@ class Extract:
                              (self.lo,)))
         prev_window = dict(self.q("SELECT user_id, COUNT(*) FROM messages WHERE ts >= ? AND ts < ? AND is_bot = 0 "
                                   "GROUP BY user_id", (self.plo, self.phi)))
-        rookies = sorted(((per[u]["msgs"], u) for u in per if u not in before), reverse=True)[:5]
-        glow = sorted(((per[u]["msgs"] - prev_window.get(u, 0), u) for u in per if prev_window.get(u, 0) >= 100),
-                      reverse=True)[:5]
-        award("rookie", "Rookie of the Year", "messages since their first ever", [(n, n, u) for n, u in rookies], num)
+        rookies = sorted(((per[u]["msgs"], u) for u in per if before.get(u, 0) < 100 and self.shown(u)), reverse=True)[:12]
+        glow = sorted(((per[u]["msgs"] - prev_window.get(u, 0), u) for u in per
+                       if prev_window.get(u, 0) >= 100 and self.shown(u)), reverse=True)[:6]
+        award("rookie", "Rookie of the Year", "messages since their first ever", [(n, n, u) for n, u in rookies[:5]], num)
         award("glowup", "Glow-up of the Year", "more messages than the same stretch last year",
-              [(n, n, u) for n, u in glow], lambda v, r, u: f"+{int(v):,}")
+              [(n, n, u) for n, u in glow[:5]], lambda v, r, u: f"+{int(v):,}")
 
         self.drama(award, counted, num, out)
         self.staff(award, counted, num)
         self.out["awards"] = out
-        self.out["rookies"] = [{"user": self.who(u), "n": n, "first": min(self.days_active[u])} for n, u in rookies[:3]]
+        self.out["rookies"] = [{"user": self.who(u), "n": n, "first": min(self.days_active[u]), "before": before.get(u, 0)}
+                               for n, u in rookies[:12]]
         self.out["glowups"] = [{"user": self.who(u), "n": per[u]["msgs"], "prev": prev_window.get(u, 0)}
-                               for _, u in glow[:3]]
+                               for _, u in glow[:6]]
 
     def drama(self, award, counted, num, out):
         """The drama page: two people who argue all the time and talk all the time, the biggest simp, the regular
