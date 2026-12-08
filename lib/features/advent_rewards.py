@@ -41,6 +41,10 @@
              Nothing is posted and nobody's pinged; passes go in the state file. At midnight UK krampus_sweep() (from
              advent.expiry_tick) takes the role off everyone, after a secret thank-you for whoever's still got him.
              No UKPence, unless there's no Krampus role, when the door falls back to the usual prize.
+  secret_message
+             the opener picks one member and writes them up to ADVENT_SECRET_MAX_CHARS (300) characters, and Vic DMs
+             it to them anonymously (lib/features/advent_secret.py: the filter, the private log, the send). One per
+             opener, any time until the advent ends; shut DMs give it back. Nothing announced, no UKPence.
   choice     the opener picks: ADVENT_CHOICE_SHUTCOINS (1 to 5) Shutcoins or the usual 50 to 100 UKPence,
              rolled when they pick (choose()). Paid once; until they pick it waits, any day.
 
@@ -124,6 +128,9 @@ async def grant(client, user_id: int, day: int, kind: str, amount: int, already:
         return await _coal(client, user_id, day)
     if kind == "krampus":
         return await _krampus(client, user_id, day, already)
+    if kind == "secret_message":
+        from lib.features import advent_secret
+        return await advent_secret.grant(client, user_id, day)
     return Grant("")
 
 

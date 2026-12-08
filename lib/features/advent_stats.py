@@ -30,7 +30,8 @@ KIND_LABELS = {"ukp": "🪙 UKPence", "holly_ivy": "🌿 a festive role colour",
                "choice": "🪙 Shutcoins or UKPence, their pick", "gift_shutcoins": "🎁 Shutcoins to give away",
                "museum": "🖼️ their most-reacted message, framed",
                "snowball": "❄️ snowballs to throw", "coal": "🪨 a lump of coal to give someone",
-               "krampus": "😈 Krampus, to pass on by replying"}
+               "krampus": "😈 Krampus, to pass on by replying",
+               "secret_message": "🤫 a secret message to send someone"}
 
 
 def stats_on() -> bool:
@@ -62,6 +63,7 @@ def day_stats(state: dict, day: int) -> dict:
     openers, paid, gifts_given, gifts_open, holly, fallbacks, passes, pending = [], 0, 0, 0, 0, 0, 0, 0
     banner, picked_coins, picked_ukp, unpicked, shutcoins, frosted = 0, 0, 0, 0, 0, 0
     coaled, coal_open = 0, 0
+    secrets_sent, secrets_open = 0, 0
     framed = 0
     role_name = None
     kinds = set()
@@ -111,6 +113,11 @@ def day_stats(state: dict, day: int) -> dict:
                 coaled += len(r["hits"])
             else:
                 coal_open += 1
+        elif kind == "secret_message":
+            if r.get("sent"):
+                secrets_sent += 1   # counted, never read: the text lives only in the private log
+            else:
+                secrets_open += 1
         elif kind == "krampus":
             pass                    # passes are counted below, from the day's record
         elif kind == "vic_pass":
@@ -129,6 +136,7 @@ def day_stats(state: dict, day: int) -> dict:
             "passes": passes, "passes_pending": pending, "banner": banner, "role_name": role_name,
             "picked_shutcoins": picked_coins, "picked_ukp": picked_ukp, "unpicked": unpicked, "shutcoins": shutcoins,
             "framed": framed, "frosted": frosted, "coaled": coaled, "coal_open": coal_open, "unique": unique,
+            "secrets_sent": secrets_sent, "secrets_open": secrets_open,
             "krampus_passes": len(k_passes), "krampus_passers": len({int(p.get("from", 0)) for p in k_passes})}
 
 
@@ -186,6 +194,12 @@ def stats_text(s: dict, names: dict, late: bool = False) -> str:
         lines.append(f"**{s.get('coaled', 0):,}** lump{'' if s.get('coaled') == 1 else 's'} of coal given, "
                      f"each one Coal for {hours} hours"
                      + (f", {s['coal_open']:,} not given yet." if s.get("coal_open") else "."))
+        if s["paid"]:
+            lines.append(paid + ".")
+    elif s["kind"] == "secret_message":
+        n_sent = s.get("secrets_sent", 0)
+        lines.append(f"**{n_sent:,}** secret message{'' if n_sent == 1 else 's'} sent"
+                     + (f", {s['secrets_open']:,} not sent yet." if s.get("secrets_open") else "."))
         if s["paid"]:
             lines.append(paid + ".")
     elif s["kind"] == "krampus":
