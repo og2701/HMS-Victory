@@ -572,7 +572,7 @@ if (CARD_ONLY) {
             h("div.row", { style: { justifyContent: "space-between", alignItems: "center", gap: "14px", flexWrap: "wrap" } },
               h("div.h3", { style: { fontSize: "26px" } }, "Peak at ", h("span.acc", hourName(tw.hour)),
                 tw.channel ? ` in #${tw.channel}` : "",
-                tw.mutual ? ` · Mutual: ${tw.mutual}` : ""),
+                tw.mutual ? ` · Shared mate: ${tw.mutual}` : ""),
               tw.emoji ? h("div.row", { style: { gap: "8px" } }, h("div.tiny", "SHARED"), emojiEl(tw.emoji.e, tw.emoji.id, 34)) : null))), "up", 1.7, 0.6)) : null);
     },
     update(t, r) {
