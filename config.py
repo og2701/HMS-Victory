@@ -973,7 +973,7 @@ ADVENT_COAL_HOURS = 4
 # at midnight UK. 0 = no role, and the door pays UKPence instead. Whoever's still wearing it at midnight gets the
 # secret badge under neutral key ADVENT_KRAMPUS_BADGE_KEY (lib/economy/secret_config.py), paying
 # ADVENT_KRAMPUS_BADGE_PAY UKPence instead of the Secret tier's BADGE_REWARDS (None = the usual tier amount).
-ADVENT_KRAMPUS_ROLE = 1579824857846386710            # Krampus (F03A47 to 8E1320), just below Coal
+ADVENT_KRAMPUS_ROLE = 1579824857846386710            # Krampus (C6FF3D to 2E7D32), just below Coal
 ADVENT_KRAMPUS_REPLY_MINS = 5
 ADVENT_KRAMPUS_NO_BACKSIES_MINS = 10
 ADVENT_KRAMPUS_BADGE_KEY = "a12"
