@@ -501,8 +501,9 @@ def award_badge_notify(user_id: int, badge_id: str):
             pass
 
 
-async def award_badge_with_notify(client, user_id: int, badge_id: str):
-    """Awards a badge and notifies the user via DM and logs to bot-usage-log."""
+async def award_badge_with_notify(client, user_id: int, badge_id: str, reward=None):
+    """Awards a badge and notifies the user via DM and logs to bot-usage-log. ``reward`` overrides the
+    one-time UKPence the badge's rarity pays (0 pays nothing; None, the usual)."""
     from database import award_badge, DatabaseManager
     
     newly_awarded = award_badge(user_id, badge_id)
@@ -511,7 +512,7 @@ async def award_badge_with_notify(client, user_id: int, badge_id: str):
         reward_paid = 0
         try:
             from lib.economy.badge_rewards import pay_badge_reward
-            reward_paid = pay_badge_reward(user_id, badge_id)
+            reward_paid = pay_badge_reward(user_id, badge_id, reward)
         except Exception:
             logger.error(f"Badge reward payment failed for {user_id}/{badge_id}", exc_info=True)
 
@@ -1281,6 +1282,15 @@ async def on_message(client, message):
             asyncio.create_task(handle_welcome_reward(client, message))
     except Exception:
         logger.debug("welcome reward hook failed", exc_info=True)
+
+    # Advent Krampus (door 13): a holder's reply to someone's recent message passes him on. The check is a
+    # reply from someone wearing the role, so it costs nothing for everyone else.
+    try:
+        from lib.features.advent_rewards import krampus_candidate, maybe_pass_krampus
+        if krampus_candidate(message):
+            asyncio.create_task(maybe_pass_krampus(client, message))
+    except Exception:
+        logger.debug("advent krampus hook failed", exc_info=True)
 
     # Live conversational responder, troll/defence mode, or one-off owner mention
     try:

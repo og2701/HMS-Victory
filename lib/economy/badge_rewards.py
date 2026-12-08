@@ -29,11 +29,12 @@ def already_paid(user_id, badge_id: str) -> bool:
         (str(user_id), badge_id)) is not None
 
 
-def pay_badge_reward(user_id, badge_id: str) -> int:
+def pay_badge_reward(user_id, badge_id: str, amount=None) -> int:
     """Pay the one-time reward for (user, badge) if not already paid. Returns the amount paid
     (0 if no reward is configured or it was already paid). Paid from the bank via
-    credit_from_bank, which mints + logs only if the bank is somehow insolvent."""
-    amount = reward_amount(badge_id)
+    credit_from_bank, which mints + logs only if the bank is somehow insolvent. ``amount``
+    overrides the rarity's amount for this one award (0 pays nothing)."""
+    amount = reward_amount(badge_id) if amount is None else int(amount)
     if amount <= 0:
         return 0
     uid = str(user_id)
