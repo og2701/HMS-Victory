@@ -291,27 +291,53 @@ canvas.layer { position: absolute; inset: 0; width: 1080px; height: 1920px; }
 .swear { width: 190px; flex: none; font-family: "Pixel"; font-size: 28px; color: var(--white); }
 .pxcol.poo { background: linear-gradient(90deg, #a06a33, #7a4a1f); }
 
-/* ---- the personal card (1080x1350) */
-.pcard { position: relative; width: 1080px; height: 1350px; box-sizing: border-box; padding: 60px 64px; overflow: hidden;
+/* ---- the collector's personal card (1080x1350) */
+.pcard { position: relative; width: 1080px; height: 1350px; box-sizing: border-box; padding: 6px; overflow: hidden;
+  background: linear-gradient(145deg, #ff2e4d, #2d5bff 45%, #38d9ff 72%, #ffc23d); }
+.pcard-inner { position: relative; z-index: 2; width: 100%; height: 100%; box-sizing: border-box; padding: 44px 52px; }
+.pcard-art { position: absolute; inset: 6px; background-size: cover; background-position: center; opacity: .24;
+  image-rendering: pixelated; filter: contrast(1.2) saturate(1.25); pointer-events: none; }
+.pcard-vignette { position: absolute; inset: 6px; pointer-events: none;
   background:
-    radial-gradient(900px 620px at 88% 0%, rgba(255, 46, 77, .24), transparent 62%),
-    radial-gradient(820px 720px at 0% 100%, rgba(45, 91, 255, .26), transparent 62%),
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, .035) 0 2px, transparent 2px 24px),
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, .035) 0 2px, transparent 2px 24px),
-    #070915;
-  box-shadow: inset 0 0 0 6px rgba(255, 255, 255, .08); }
+    radial-gradient(880px 580px at 88% 0%, rgba(255, 46, 77, .24), transparent 62%),
+    radial-gradient(820px 680px at 0% 100%, rgba(45, 91, 255, .28), transparent 62%),
+    linear-gradient(170deg, rgba(7, 9, 21, .84), rgba(8, 10, 24, .92) 55%, rgba(6, 8, 18, .95)); }
+.pcard-foil { position: absolute; inset: 6px; pointer-events: none; mix-blend-mode: screen; opacity: .35;
+  background: linear-gradient(125deg, transparent 28%, rgba(56, 217, 255, .14) 44%, rgba(255, 255, 255, .16) 50%, rgba(255, 46, 77, .14) 56%, transparent 72%); }
+.pcard .sheen { z-index: 3; }
 .pcard .brandmark { opacity: 1; margin-top: 0; font-size: 24px; gap: 14px; }
-.pgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
-.ptile { box-sizing: border-box; height: 150px; padding: 22px 24px 20px; background: rgba(14, 18, 38, .9); overflow: hidden;
-  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .08); }
-.pval { margin-top: 12px; font-stretch: 80%; font-weight: 900; font-size: 52px; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pdate { font-family: "Pixel"; font-size: 20px; color: var(--white); padding: 10px 14px;
+  background: rgba(255, 255, 255, .07); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .14); }
+.pcard-hero { display: flex; align-items: center; gap: 26px; margin-top: 26px; }
+.pname-hero { font-stretch: 82%; font-weight: 900; font-size: 46px; line-height: 1.02; color: var(--white);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ppersona { display: inline-flex; align-items: center; gap: 10px; margin-top: 10px; font-family: "Pixel";
+  font-size: 20px; color: var(--gold); letter-spacing: .04em; }
+.psub { font-size: 24px; line-height: 1.2; color: var(--mute); margin-top: 6px; font-weight: 560; }
+.prankbox { --s: 10px; flex: none; min-width: 176px; padding: 16px 20px; text-align: center;
+  background: rgba(14, 18, 38, .92); box-shadow: inset 0 0 0 3px var(--gold), 0 0 24px rgba(255, 194, 61, .2); }
+.prank-num { font-stretch: 68%; font-weight: 900; font-size: 62px; line-height: .9; color: var(--gold); }
+.prank-yoy { font-family: "Pixel"; font-size: 14px; margin-top: 8px; }
+.pcard-main { --s: 12px; display: flex; align-items: center; gap: 28px; margin-top: 24px; padding: 24px 30px;
+  background: rgba(14, 18, 38, .88); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .1); }
+.pcard-mega { font-size: 126px; line-height: .88; color: var(--white); margin-top: 6px;
+  filter: drop-shadow(0 0 20px rgba(56, 217, 255, .35)); }
+.pspark { width: 380px; flex: none; }
+.pspark-bars { display: flex; align-items: flex-end; gap: 5px; height: 96px; }
+.pspark-col { flex: 1; min-width: 0; border-radius: 2px 2px 0 0; }
+.pgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.ptile { --s: 10px; box-sizing: border-box; height: 158px; padding: 20px 22px 18px; background: rgba(14, 18, 38, .9); overflow: hidden;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .09); }
+.pname { font-weight: 800; font-size: 27px; line-height: 1.1; color: var(--white); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ptiny { font-size: 21px; color: var(--mute); margin-top: 4px; font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pval { margin-top: 10px; font-stretch: 80%; font-weight: 900; font-size: 52px; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pmedals { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin-top: 10px; }
-.pfoot { position: absolute; left: 64px; right: 64px; bottom: 56px; display: flex; flex-wrap: wrap; gap: 12px; }
+.pfoot { position: absolute; left: 52px; right: 52px; bottom: 38px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 /* the pixel font only draws cleanly at multiples of 8px; at 20px some letters lose a stroke */
 .pfoot .chip { font-size: 24px; }
-.pmsgs .msg { padding: 24px 28px; gap: 22px; }
-.pmsgs .msg .text { font-size: 36px; }
-.pmsgs .msg .name { font-size: 32px; }
+.pmsgs .msg { padding: 22px 26px; gap: 20px; }
+.pmsgs .msg .text { font-size: 35px; }
+.pmsgs .msg .name { font-size: 31px; }
 
 /* ---- the iceberg: the bot's own picture and lettering at 500 x 532, scaled up inside a window */
 .icewin { position: absolute; overflow: hidden; outline: 4px solid var(--line); background: #0b2a55; }

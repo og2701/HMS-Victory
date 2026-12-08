@@ -163,14 +163,17 @@ if (args[1] === "--personal") {
       let page = await open(at(id, kind === "card"));
       if (kind === "card") {
         await page.evaluate(() => window.WRAP.seek(0.5));
-        const jpg = await page.screenshot({ type: "jpeg", quality: 92, clip: { x: 0, y: 0, width: 1080, height: 1350 } });
-        fs.writeFileSync(path.join(dir, `${id}.jpg`), jpg);
+        const asPng = process.env.PERSONAL_PNG === "1";
+        const ext = asPng ? "png" : "jpg";
+        const img = await page.screenshot({ type: asPng ? "png" : "jpeg", ...(asPng ? {} : { quality: 92 }), clip: { x: 0, y: 0, width: 1080, height: 1350 } });
+        fs.writeFileSync(path.join(dir, `${id}.${ext}`), img);
       } else {
         const total = await page.evaluate(() => window.WRAP.total), fps = info.fps;
+        const fullRes = process.env.PERSONAL_FULL === "1";
         const part = path.join(dir, `${id}.part.mp4`);
         const ff = spawn("ffmpeg", ["-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(fps), "-c:v", "mjpeg", "-i", "-",
-          "-i", bed, "-map", "0:v", "-map", "1:a", "-vf", "scale=720:1280:flags=lanczos", "-c:v", "libx264", "-preset", "medium",
-          "-crf", "23", "-pix_fmt", "yuv420p", "-r", String(fps), "-c:a", "copy", "-shortest", "-movflags", "+faststart", part],
+          "-i", bed, "-map", "0:v", "-map", "1:a", "-vf", fullRes ? "scale=1080:1920:flags=lanczos" : "scale=720:1280:flags=lanczos", "-c:v", "libx264", "-preset", "medium",
+          "-crf", fullRes ? "18" : "23", "-pix_fmt", "yuv420p", "-r", String(fps), "-c:a", "copy", "-shortest", "-movflags", "+faststart", part],
           { stdio: ["pipe", "ignore", "inherit"] });
         const finished = new Promise((ok, fail) => ff.on("close", c => (c === 0 ? ok() : fail(new Error("ffmpeg " + id)))));
         for (let f = 0; f < Math.ceil(total * fps); f++) {

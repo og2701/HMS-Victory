@@ -751,21 +751,22 @@ class Extract:
             return best if ds else 0
 
         # Who you are: the habit you're most unusual at, against everyone with VIDEO_MIN messages.
-        personas = [("night", "THE NIGHT OWL", "{p}% of your messages came between 1am and 5am"),
-                    ("early", "THE EARLY BIRD", "{p}% of your messages came before 8am"),
-                    ("weekend", "THE WEEKENDER", "{p}% of your messages came at the weekend"),
-                    ("questions", "THE CURIOUS ONE", "{p}% of your messages were questions"),
-                    ("caps", "THE SHOUTER", "{p}% of your messages were IN CAPS"),
-                    ("laugh_only", "THE LAUGH TRACK", "{p}% of your messages were just a laugh"),
-                    ("dry", "THE DRY TEXTER", "{p}% of your messages were just \"ok\" or \"yeah\""),
-                    ("swear_msgs", "THE POTTY MOUTH", "{p}% of your messages had a swear in them"),
-                    ("files", "THE PHOTOGRAPHER", "{p}% of your messages had a picture or a file"),
-                    ("gifs", "THE GIF MACHINE", "{p}% of your messages were GIFs"),
-                    ("stickers", "THE STICKER FIEND", "{p}% of your messages were stickers"),
-                    ("replies", "THE REPLY GUY", "{p}% of your messages were replies"),
-                    ("poo", "THE POO ENTHUSIAST", "you brought up poo {n} times")]
+        # Word the line by how unusual they are ("more X than Y% of us"), per year-end notes.
+        personas = [("night", "THE NIGHT OWL", "more late-night messages than {b}% of us", "night_owl"),
+                    ("early", "THE EARLY BIRD", "more early mornings than {b}% of us", "early_bird"),
+                    ("weekend", "THE WEEKENDER", "more weekend messages than {b}% of us", "weekend"),
+                    ("questions", "THE CURIOUS ONE", "more questions asked than {b}% of us", "nosey"),
+                    ("caps", "THE SHOUTER", "more ALL CAPS messages than {b}% of us", "shouter"),
+                    ("laugh_only", "THE LAUGH TRACK", "more pure-laugh replies than {b}% of us", "comedian"),
+                    ("dry", "THE DRY TEXTER", "more dry one-word replies than {b}% of us", "waffler"),
+                    ("swear_msgs", "THE POTTY MOUTH", "more swearing than {b}% of us", "hype"),
+                    ("files", "THE PHOTOGRAPHER", "more pictures & files than {b}% of us", "media"),
+                    ("gifs", "THE GIF MACHINE", "more GIFs than {b}% of us", "meme"),
+                    ("stickers", "THE STICKER FIEND", "more stickers than {b}% of us", "sticker"),
+                    ("replies", "THE REPLY GUY", "more direct replies than {b}% of us", "glue"),
+                    ("poo", "THE POO ENTHUSIAST", "more mentions of poo than {b}% of us", "emoji")]
         base = [u for u in per if per[u]["msgs"] >= VIDEO_MIN]
-        rates = {k: sorted(per[u][k] / per[u]["msgs"] for u in base) for k, _, _ in personas}
+        rates = {k: sorted(per[u][k] / per[u]["msgs"] for u in base) for k, _, _, _ in personas}
 
         # Who you are, most impressive first: an award you won in the main video; then a top-20 place in the
         # whole server for something; then the habit you're most unusual at.
@@ -773,19 +774,26 @@ class Extract:
                      "celeb", "hall_of_famer", "crowd", "meme", "hype", "glue", "starter", "night_owl", "early_bird",
                      "committed", "one_day", "rookie", "glowup"]
         order = {k: i for i, k in enumerate(favourite)}
-        boasts = [("laughs", "THE COMEDIAN", "laughs on your messages"), ("hearts", "THE HEARTTHROB", "hearts on your messages"),
-                  ("reacts", "THE CROWD PLEASER", "reactions on your messages"),
-                  ("hof", "THE HALL OF FAMER", "messages in the Hall of Fame"), ("streak", "THE EVER-PRESENT", "days in a row"),
-                  ("night", "THE NIGHT OWL", "messages between 1am and 5am"), ("early", "THE EARLY BIRD", "messages before 8am"),
-                  ("stickers", "THE STICKER FIEND", "stickers"), ("gifs", "THE GIF MACHINE", "GIFs"),
-                  ("voice", "THE VOICE", "voice notes"), ("files", "THE PHOTOGRAPHER", "pictures and files"),
-                  ("swears", "THE POTTY MOUTH", "swears"), ("poo", "THE POO ENTHUSIAST", "mentions of poo"),
-                  ("questions", "THE CURIOUS ONE", "questions"), ("caps", "THE SHOUTER", "messages in ALL CAPS"),
-                  ("replies", "THE REPLY GUY", "replies")]
+        boasts = [("laughs", "THE COMEDIAN", "laughs on your messages", "comedian"),
+                  ("hearts", "THE HEARTTHROB", "hearts on your messages", "heartthrob"),
+                  ("reacts", "THE CROWD PLEASER", "reactions on your messages", "crowd"),
+                  ("hof", "THE HALL OF FAMER", "messages in the Hall of Fame", "hall_of_famer"),
+                  ("streak", "THE EVER-PRESENT", "days in a row", "committed"),
+                  ("night", "THE NIGHT OWL", "messages between 1am and 5am", "night_owl"),
+                  ("early", "THE EARLY BIRD", "messages before 8am", "early_bird"),
+                  ("stickers", "THE STICKER FIEND", "stickers", "sticker"),
+                  ("gifs", "THE GIF MACHINE", "GIFs", "meme"),
+                  ("voice", "THE VOICE", "voice notes", "voice"),
+                  ("files", "THE PHOTOGRAPHER", "pictures and files", "media"),
+                  ("swears", "THE POTTY MOUTH", "swears", "hype"),
+                  ("poo", "THE POO ENTHUSIAST", "mentions of poo", "emoji"),
+                  ("questions", "THE CURIOUS ONE", "questions", "nosey"),
+                  ("caps", "THE SHOUTER", "messages in ALL CAPS", "shouter"),
+                  ("replies", "THE REPLY GUY", "replies", "glue")]
         streaks = {u: streak(self.day_counts.get(u, {})) for u in per if per[u]["msgs"] >= PERSONAL_MIN}
         value = lambda u, k: {"laughs": laughs[u], "hearts": hearts[u], "reacts": got[u], "hof": hof[u],
                               "streak": streaks.get(u, 0)}.get(k, per[u][k])
-        board = {k: sorted((value(u, k) for u in streaks), reverse=True) for k, _, _ in boasts}
+        board = {k: sorted((value(u, k) for u in streaks), reverse=True) for k, _, _, _ in boasts}
 
         # Your circle: eleven ways someone can matter to you; each person gets the five that stand out most for
         # them (their strongest against what's typical for that kind across everyone with a video).
@@ -886,35 +894,123 @@ class Extract:
             if mine:
                 a = mine[0]
                 line = re.sub(r"\btheir\b", "your", re.sub(r"\bthey\b", "you", f"{a['value']} {a['line']}"))
-                return {"title": a["title"].upper(), "line": line}
+                return {"title": a["title"].upper(), "line": line, "icon": a.get("icon") or a["key"]}
             best = None
-            for k, title, label in boasts:
+            for k, title, label, ic in boasts:
                 n = value(u, k)
                 if n < 10:
                     continue
                 place = bisect.bisect_left([-x for x in board[k]], -n) + 1
                 if place <= 20 and (not best or place < best[0]):
-                    best = (place, title, label, n)
+                    best = (place, title, label, n, ic)
             if best:
-                place, title, label, n = best
-                return {"title": title, "line": (f"No one had more: {fmt_n(n)} {label}" if place == 1
-                                                 else f"#{place} in the server: {fmt_n(n)} {label}")}
+                place, title, label, n, ic = best
+                return {"title": title,
+                        "line": (f"No one had more: {fmt_n(n)} {label}" if place == 1
+                                 else f"#{place} in the server: {fmt_n(n)} {label}"),
+                        "icon": ic}
             return habit(c)
 
         def habit(c):
             best = None
-            for k, title, line in personas:
+            for k, title, line, ic in personas:
                 if c[k] < 5:
                     continue
                 rate = c[k] / c["msgs"]
                 beat = bisect.bisect_left(rates[k], rate) / max(len(rates[k]), 1)
                 if beat >= 0.6 and (not best or (beat, rate) > best[:2]):
-                    best = (beat, rate, k, title, line)
+                    best = (beat, rate, k, title, line, ic)
             if not best:
-                return {"title": "THE ALL-ROUNDER", "line": "a bit of everything, all year"}
-            beat, rate, k, title, line = best
-            return {"title": title, "line": line.format(p=max(1, round(rate * 100)), n=c[k]),
-                    "beat": min(99, int(beat * 100))}
+                return {"title": "THE ALL-ROUNDER", "line": "a bit of everything, all year", "icon": "celeb"}
+            beat, rate, k, title, line, ic = best
+            b = min(99, max(60, int(beat * 100)))
+            return {"title": title, "line": line.format(b=b, n=c[k]), "beat": b, "icon": ic}
+
+        # Server Twin + Signature Words: TF-IDF vocabulary over 2026 human messages + 24-hour cosine similarity.
+        STOP_WORDS = {
+            "that", "this", "with", "have", "from", "they", "what", "your", "just", "like", "dont", "been", "were",
+            "will", "about", "there", "their", "would", "could", "should", "really", "think", "know", "when", "then",
+            "them", "into", "only", "some", "very", "much", "more", "also", "here", "well", "good", "yeah", "okay",
+            "lmao", "haha", "hahaha", "https", "http", "tenor", "giphy", "view", "discord", "com", "www", "youre",
+            "thats", "didnt", "cant", "wont", "isnt", "wasnt", "arent", "werent", "doesnt", "havent", "couldnt",
+            "wouldnt", "shouldnt", "still", "because", "going", "actually", "literally", "though", "something",
+            "someone", "anyone", "everyone", "nothing", "everything", "make", "made", "mean", "feel", "want", "need",
+            "look", "even", "back", "over", "after", "before", "time", "people", "thing", "things", "right", "never",
+            "always", "where", "which", "while", "being", "than", "other", "same", "wait", "said", "getting",
+        }
+        TOK_STRIP = re.compile(r"https?://\S+|<a?:\w+:\d+>|<[@#][!&]?\d+>")
+        TOK_WORD = re.compile(r"[a-z]{4,}")
+        active_set = {u for u in ranked if per[u]["msgs"] >= PERSONAL_MIN}
+        twin_pool = [u for u in ranked if per[u]["msgs"] >= VIDEO_MIN and self.shown(u)]
+        word_counts = defaultdict(Counter)
+        for uid, txt in self.q(
+                "SELECT user_id, content FROM messages WHERE ts >= ? AND ts < ? AND is_bot = 0 "
+                "AND content IS NOT NULL AND length(content) >= 4", (self.lo, self.hi)):
+            if uid not in active_set:
+                continue
+            cleaned = TOK_STRIP.sub(" ", txt.lower().replace("'", ""))
+            for w in TOK_WORD.findall(cleaned):
+                if w not in STOP_WORDS:
+                    word_counts[uid][w] += 1
+
+        df_counter = Counter()
+        for uid in twin_pool:
+            for w, cnt in word_counts[uid].items():
+                if cnt >= 2:
+                    df_counter[w] += 1
+        n_pool = max(1, len(twin_pool))
+        idf = {w: math.log((n_pool + 1) / (df + 1)) + 1.0 for w, df in df_counter.items() if 2 <= df <= n_pool * 0.72}
+
+        def tfidf_vec(uid):
+            items = [(w, cnt * idf[w]) for w, cnt in word_counts[uid].items() if w in idf and cnt >= 2]
+            items.sort(key=lambda kv: -kv[1])
+            top = dict(items[:60])
+            norm = math.sqrt(sum(v * v for v in top.values())) or 1.0
+            return {w: v / norm for w, v in top.items()}
+
+        def hour_vec(uid):
+            hrs = self.hours.get(uid, [0] * 24)
+            norm = math.sqrt(sum(x * x for x in hrs)) or 1.0
+            return [x / norm for x in hrs]
+
+        pool_w = {u: tfidf_vec(u) for u in twin_pool}
+        pool_h = {u: hour_vec(u) for u in twin_pool}
+
+        def top_words_for(u):
+            items = [(w, cnt * idf[w]) for w, cnt in word_counts[u].items() if w in idf and cnt >= 5]
+            items.sort(key=lambda kv: -kv[1])
+            return [w for w, _ in items[:3]]
+
+        def twin_for(u):
+            if not twin_pool:
+                return None
+            wu = pool_w[u] if u in pool_w else tfidf_vec(u)
+            hu = pool_h[u] if u in pool_h else hour_vec(u)
+            best = None
+            for v in twin_pool:
+                if v == u:
+                    continue
+                wv = pool_w[v]
+                hv = pool_h[v]
+                w_cos = sum(wu[w] * wv[w] for w in wu.keys() & wv.keys())
+                h_cos = sum(a * b for a, b in zip(hu, hv))
+                sim = 0.55 * h_cos + 0.45 * w_cos
+                if not best or sim > best[0]:
+                    best = (sim, v, w_cos, h_cos)
+            if not best or best[0] <= 0.25:
+                return None
+            sim, v, _, _ = best
+            shared_w = sorted(
+                ((wu[w] * pool_w[v][w], w) for w in (wu.keys() & pool_w[v].keys()) if word_counts[u][w] >= 2 and word_counts[v][w] >= 2),
+                reverse=True,
+            )
+            shared_h = max(range(24), key=lambda h: hu[h] * pool_h[v][h])
+            return {
+                **ref(v, max(1, min(99, round(sim * 100)))),
+                "score": max(1, min(99, round(sim * 100))),
+                "words": [w for _, w in shared_w[:3]],
+                "hour": shared_h,
+            }
 
         def most(counter, n_min=1):
             return max(counter.items(), key=lambda kv: kv[1], default=(None, 0))
@@ -926,6 +1022,9 @@ class Extract:
                 break
             p = known.get(str(u), {})
             days = self.day_counts.get(u, {})
+            months_arr = [0] * 12
+            for ds, n in days.items():
+                months_arr[int(ds[5:7]) - 1] += n
             busy = max(days.items(), key=lambda kv: kv[1]) if days else None
             hrs = self.hours.get(u, [0] * 24)
             mate = max(((min(n, ins[u].get(x, 0)), x) for x, n in outs[u].items() if self.shown(x)), default=(0, None))
@@ -936,6 +1035,7 @@ class Extract:
             people[str(u)] = {
                 "name": p.get("name", "you"), "avatar": p.get("avatar"), "video": c["msgs"] >= VIDEO_MIN,
                 "msgs": c["msgs"], "rank": rank[u], "of": len(per), "prev": prev.get(u, 0), "words": c["words"],
+                "months": months_arr, "top_words": top_words_for(u), "twin": twin_for(u),
                 "days": len(days), "streak": streak(days), "busiest": busy and {"day": busy[0], "n": busy[1]},
                 "hours": hrs, "peak": max(range(24), key=lambda h: hrs[h]),
                 "channels": [{"name": (self.channel_name(ch) or "a channel").split("｜")[-1], "n": n}

@@ -56,7 +56,7 @@ function seek(time) {
 
 // Big type is set by eye, but names and numbers vary from year to year: shrink anything that would
 // run past its panel or the screen edge until it fits.
-const FIT = ".mega, .big, .title, .h2, .h3, .cval, .cname, .llab, .chnum, .crun";
+const FIT = ".mega, .big, .title, .h2, .h3, .cval, .cname, .llab, .chnum, .crun, .pval, .pname";
 function fitAll(root) {
   root.classList.add("on");
   for (const el of root.querySelectorAll(FIT)) {
