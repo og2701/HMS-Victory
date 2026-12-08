@@ -16,11 +16,13 @@ chapter("p-msgs", "YOUR MESSAGES", "#38d9ff");
 chapter("p-when", "YOUR TIMES", "#a86bff");
 chapter("p-where", "YOUR CHANNELS", "#c6ff3d");
 chapter("p-people", "YOUR PEOPLE", "#ff4f9e");
+chapter("p-words", "YOUR WORDS", "#c6ff3d");
 chapter("p-twin", "YOUR TWIN", "#38d9ff");
 chapter("p-vibe", "YOUR VIBE", "#1fe08f");
 chapter("p-you", "THIS WAS YOU", "#ffc23d");
 chapter("p-hit", "YOUR BIGGEST HITS", "#38d9ff");
 chapter("p-trophies", "YOUR TROPHIES", "#ff7a2e");
+chapter("p-life", "SERVER LIFE", "#1fe08f");
 chapter("outro", "YOUR CARD", "#ff2e4d");
 
 // ---------------------------------------------------------------- components & helpers
@@ -223,6 +225,7 @@ function card(at = 0) {
 
   const chPct = ME.channels[0] ? `${Math.round((ME.channels[0].n / Math.max(1, ME.msgs)) * 100)}% of chat` : null;
   const yoY = ME.prev ? pct(ME.msgs, ME.prev) : null;
+  const sigWords = (ME.top_words || []).slice(0, 5);
 
   return h("div.pcard",
     floorBg,
@@ -264,13 +267,13 @@ function card(at = 0) {
             h("div.tiny", { style: { color: "var(--gold)" } }, ME.busiest ? `MAX ${dmy(ME.busiest.day)}` : "")))),
 
       // Row 1: People & Twin
-      h("div.pgrid", { style: { marginTop: "18px" } },
+      h("div.pgrid", { style: { marginTop: "16px" } },
         tile("BEST MATE", who(mate, mate ? `${fmt(mate.n)} replies` : null)),
-        tile(twin ? "SERVER TWIN" : "YOU REPLY MOST", twin ? who(twin, `${twin.score}% match`) : who(ME.you_reply, ME.you_reply ? `${fmt(ME.you_reply.n)} replies` : null)),
+        tile(twin ? "SERVER TWIN" : "YOU REPLY MOST", twin ? who(twin, `${twin.score}% · 6-signal match`) : who(ME.you_reply, ME.you_reply ? `${fmt(ME.you_reply.n)} replies` : null)),
         tile("BIGGEST FAN", who(ME.fan, ME.fan ? `${fmt(ME.fan.n)} reacts` : null))),
 
       // Row 2: Channel, Emoji, Medals / Top Highlight
-      h("div.pgrid", { style: { marginTop: "16px" } },
+      h("div.pgrid", { style: { marginTop: "14px" } },
         tile("TOP CHANNEL", h("div.pval", { style: { fontSize: "38px" } }, ME.channels[0] ? "#" + ME.channels[0].name : "-"),
           chPct ? h("div.ptiny", chPct) : null),
         tile("TOP EMOJI", h("div.row", { style: { gap: "12px", marginTop: "10px" } },
@@ -283,7 +286,18 @@ function card(at = 0) {
               ME.busiest ? h("div.ptiny", `${fmt(ME.busiest.n)} messages`) : null)),
 
       // Row 3: Personal Highlight Metrics
-      h("div.pgrid", { style: { marginTop: "16px" } }, ...extraTiles),
+      h("div.pgrid", { style: { marginTop: "14px" } }, ...extraTiles),
+
+      // Row 4: Signature Words Bar
+      sigWords.length ? h("div.pwords.px",
+        h("div.row", { style: { justifyContent: "space-between", alignItems: "center" } },
+          h("div.tiny", "SIGNATURE WORDS"),
+          ME.top_dow ? h("div.tiny", { style: { color: "var(--gold)" } }, `PEAK DAY · ${ME.top_dow.toUpperCase()}S`) : null),
+        h("div.pwords-row", sigWords.map(w => {
+          const txt = typeof w === "string" ? w : w.w;
+          const lift = typeof w === "object" && w.lift ? `${w.lift}×` : null;
+          return h("div.pword", h("span.pword-w", txt.toUpperCase()), lift ? h("span.pword-n", lift) : null);
+        }))) : null,
 
       // Footer Award Chips
       h("div.pfoot",
@@ -345,8 +359,9 @@ if (CARD_ONLY) {
         block(210, {}, kicker("YOUR BIGGEST DAY"),
           d ? h("div.title", { style: { marginTop: "12px" } }, `${d.getUTCDate()} ${MONTHS_LONG[d.getUTCMonth()].toUpperCase()}`) : null,
           d ? line(`${fmt(ME.busiest.n)} messages in one day`, 0.7, "h3") : null),
-        block(1560, {}, an(h("div.frame.px", h("div.in.px", { style: { padding: "24px 32px", display: "flex", alignItems: "center", justifyContent: "space-between" } },
-          h("div", h("div.tiny", "YOUR PEAK HOUR"), h("div.h2", { style: { marginTop: "6px" } }, "Busiest hour of your day")),
+        block(1540, {}, an(h("div.frame.px", h("div.in.px", { style: { padding: "24px 32px", display: "flex", alignItems: "center", justifyContent: "space-between" } },
+          h("div", h("div.tiny", "YOUR PEAK HOUR"),
+            h("div.h2", { style: { marginTop: "6px" } }, ME.top_dow ? `Busiest on ${ME.top_dow}s` : "Busiest hour of your day")),
           h("div.big.acc", hourName(ME.peak)))), "up", 2.2, 0.7)));
     },
     update(t, r) {
@@ -363,7 +378,7 @@ if (CARD_ONLY) {
     id: "p-where", ch: "p-where", dur: 4.8, fixed: true, boardGlow: 1.0,
     build(r) {
       const max = ME.channels[0] ? ME.channels[0].n : 1;
-      const topWords = ME.top_words || [];
+      const lm = ME.longest;
       r.append(h("div.scrim-mid"),
         block(210, {}, kicker("WHERE YOU TALKED"),
           an(h("div.title", { style: { marginTop: "16px" } }, ME.channels[0] ? "#" + ME.channels[0].name : "EVERYWHERE"), "up", 0.3, 0.7),
@@ -374,10 +389,14 @@ if (CARD_ONLY) {
               h("div.h3", { style: { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, "#" + c.name),
               h("div", { style: { height: "26px", marginTop: "10px" } }, an(h("div.pxbar", { style: { width: (c.n / max) * 100 + "%" } }), "growx", 1.2 + k * 0.15, 0.9))),
             h("div.h3.acc", { style: { width: "170px", flex: "none", textAlign: "right" } }, fmt(c.n))), "left", 1.0 + k * 0.15, 0.6))),
-        topWords.length ? block(1230, {}, kicker("YOUR SIGNATURE WORDS", 1.6),
-          h("div.row", { style: { gap: "16px", marginTop: "22px", flexWrap: "wrap" } },
-            topWords.map((w, i) => an(h("div.frame.px", h("div.in.px", { style: { padding: "18px 30px" } },
-              h("div.h2.acc", { style: { fontSize: "48px" } }, w.toUpperCase()))), "pop", 1.8 + i * 0.14, 0.55)))) : null);
+        lm ? block(1230, {}, kicker("YOUR LONGEST MESSAGE", 1.5),
+          an(h("div.frame.px", { style: { marginTop: "20px" } }, h("div.in.px", { style: { padding: "26px 32px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "20px" } },
+            h("div",
+              h("div.big.acc", { style: { fontSize: "92px" } }, fmt(lm.chars)),
+              h("div.tiny", { style: { marginTop: "8px" } }, "CHARACTERS IN ONE MESSAGE")),
+            h("div", { style: { textAlign: "right" } },
+              h("div.h3", dmyLong(lm.day)),
+              h("div.small", { style: { marginTop: "6px" } }, "Longest wall of text")))), "up", 1.7, 0.7)) : null);
     },
   });
 
@@ -403,35 +422,89 @@ if (CARD_ONLY) {
     },
   });
 
+  const topWords = ME.top_words || [];
+  if (topWords.length) {
+    scene({
+      id: "p-words", ch: "p-words", dur: 5.6, fixed: true, boardGlow: 1.0, pin: "diag",
+      build(r) {
+        const hero = typeof topWords[0] === "string" ? { w: topWords[0], n: 0, lift: 0 } : topWords[0];
+        const rest = topWords.slice(1, 7).map(x => typeof x === "string" ? { w: x, n: 0, lift: 0 } : x);
+        const st = ME.style;
+        r.append(h("div.scrim-mid"),
+          block(210, {}, kicker("YOUR VOCABULARY", 0.1), words("WORDS ONLY YOU SAY", "title", 0.2)),
+          block(470, {}, an(h("div.frame.acc.px", h("div.in.px", { style: { padding: "26px 32px", overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "20px" } },
+            h("div.sheen"),
+            h("div", { style: { minWidth: 0 } },
+              h("div.tiny", "YOUR #1 CATCHPHRASE"),
+              h("div.title.acc", { style: { fontSize: "84px", marginTop: "8px", lineHeight: ".95" } }, hero.w.toUpperCase())),
+            hero.lift ? h("div", { style: { textAlign: "right", flex: "none" } },
+              h("span.chip.new", { style: { fontSize: "24px" } }, `${hero.lift}× SERVER AVG`),
+              h("div.small", { style: { marginTop: "10px" } }, `${fmt(hero.n)} times`)) : null)), "pop", 0.4, 0.7)),
+          rest.length ? h("div.abs", { style: { left: "56px", right: "56px", top: "745px", display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: "16px" } },
+            rest.map((w, k) => an(h("div.frame.px", h("div.in.px", { style: { padding: "18px 24px" } },
+              h("div.row", { style: { justifyContent: "space-between", alignItems: "baseline", gap: "12px" } },
+                h("div.h2", { style: { fontSize: "42px", color: "var(--white)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, w.w.toUpperCase()),
+                w.lift ? h("div.tiny", { style: { color: "var(--acc)", flex: "none" } }, `${w.lift}×`) : null),
+              w.n ? h("div.small", { style: { marginTop: "6px", fontSize: "24px" } }, `${fmt(w.n)} messages`) : null)), "up", 0.85 + k * 0.1, 0.55))) : null,
+          st ? block(1265, {}, kicker("YOUR CHAT DNA", 1.5),
+            h("div", { style: { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "14px", marginTop: "16px" } },
+              stat("WORDS / MSG", String(st.wpm), 1.65, { size: "62px" }),
+              stat("DIRECT REPLIES", `${st.reply_pct}%`, 1.75, { size: "62px" }),
+              stat("QUESTIONS", `${st.q_pct}%`, 1.85, { size: "62px" }))) : null);
+      },
+      update(t, r) {
+        const sh = r.querySelector(".sheen");
+        if (sh) sh.style.transform = `translateX(${lerp(-95, 95, clamp((t - 0.9) / 2.2))}%)`;
+      },
+    });
+  }
+
   scene({
-    id: "p-twin", ch: "p-twin", dur: 5.4, fixed: true, boardGlow: 1.2, bloom: 0.95, pin: "diag",
+    id: "p-twin", ch: "p-twin", dur: 6.2, fixed: true, boardGlow: 1.2, bloom: 0.95, pin: "diag",
     build(r) {
       const tw = ME.twin;
+      const bars = tw && tw.bars ? [
+        ["POSTING CLOCK", tw.bars.clock],
+        ["SAME CHANNELS", tw.bars.channels],
+        ["CHAT STYLE", tw.bars.style],
+        ["WORDS & EMOJI", tw.bars.vibe],
+      ] : [];
       r.append(h("div.scrim-mid"),
-        block(210, {}, kicker("SEPARATED AT BIRTH", 0.1), words(tw ? "YOUR SERVER TWIN" : "ONE OF A KIND", "title", 0.2)),
-        tw ? block(520, {}, an(h("div.frame.acc.px", h("div.in.px", { style: { padding: "38px 34px", textAlign: "center", overflow: "hidden" } },
+        block(205, {}, kicker("SEPARATED AT BIRTH", 0.1), words(tw ? "YOUR SERVER TWIN" : "ONE OF A KIND", "title", 0.2)),
+        tw ? block(455, {}, an(h("div.frame.acc.px", h("div.in.px", { style: { padding: "28px 30px", textAlign: "center", overflow: "hidden" } },
           h("div.sheen"),
-          h("div.row", { style: { justifyContent: "center", gap: "28px" } },
-            avatar(ME.user, 190, 0.5, 0.8, "ring"),
+          h("div.row", { style: { justifyContent: "center", gap: "26px" } },
+            avatar(ME.user, 168, 0.5, 0.8, "ring"),
             an(h("div.frame.px", { style: { padding: "4px" } },
-              h("div.in.px", { style: { padding: "14px 20px" } },
-                h("div.big.acc", { style: { fontSize: "52px" } }, `${tw.score}%`),
+              h("div.in.px", { style: { padding: "12px 18px" } },
+                h("div.big.acc", { style: { fontSize: "50px" } }, `${tw.score}%`),
                 h("div.tiny", "MATCH"))), "pop", 0.9, 0.6),
-            avatar(tw.user, 190, 0.65, 0.8, "ring")),
-          h("div.title.pname", { style: { fontSize: "62px", marginTop: "32px" } }, tw.name),
-          h("div.h3", { style: { marginTop: "10px", color: "var(--mute)" } }, "Closest vocabulary and posting clock"))), "pop", 0.4, 0.7))
+            avatar(tw.user, 168, 0.65, 0.8, "ring")),
+          h("div.title.pname", { style: { fontSize: "58px", marginTop: "22px" } }, tw.name),
+          h("div.h3", { style: { marginTop: "8px", color: "var(--mute)", fontSize: "30px" } }, "Matched across 6 behaviour signals"))), "pop", 0.4, 0.7))
           : block(560, {}, an(h("div.frame.px", h("div.in.px", { style: { padding: "44px 36px", textAlign: "center" } },
               avatar(ME.user, 200, 0.5, 0.8, "ring"),
               h("div.h2", { style: { marginTop: "28px" } }, "Nobody quite talks like you"),
               h("div.small", { style: { marginTop: "12px" } }, "A completely original voice in the server this year"))), "pop", 0.4, 0.7)),
-        tw ? h("div.abs.col", { style: { left: "56px", right: "56px", top: "1100px", gap: "20px" } },
-          (tw.words || []).length ? an(h("div.frame.px", h("div.in.px", { style: { padding: "26px 32px" } },
-            h("div.tiny", "WORDS YOU BOTH SAY"),
-            h("div.row", { style: { gap: "14px", marginTop: "16px", flexWrap: "wrap" } },
-              tw.words.map(w => h("span.chip", { style: { fontSize: "24px", padding: "12px 18px" } }, w.toUpperCase()))))), "up", 1.4, 0.6) : null,
-          an(h("div.frame.px", h("div.in.px", { style: { padding: "26px 32px" } },
-            h("div.tiny", "SHARED RHYTHM"),
-            h("div.h3", { style: { marginTop: "10px" } }, "Both most active together around ", h("span.acc", hourName(tw.hour))))), "up", 1.65, 0.6)) : null);
+        tw ? h("div.abs.col", { style: { left: "56px", right: "56px", top: "950px", gap: "18px" } },
+          bars.length ? an(h("div.frame.px", h("div.in.px", { style: { padding: "22px 28px" } },
+            h("div.tiny", "SIGNAL BREAKDOWN"),
+            h("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: "16px 26px", marginTop: "16px" } },
+              bars.map(([lab, val], i) => h("div",
+                h("div.row", { style: { justifyContent: "space-between", alignItems: "baseline" } },
+                  h("div.tiny", { style: { fontSize: "16px", color: "var(--white)" } }, lab),
+                  h("div.h3.acc", { style: { fontSize: "28px" } }, `${val}%`)),
+                h("div", { style: { height: "18px", marginTop: "8px" } },
+                  an(h("div.pxbar", { style: { width: Math.max(8, val) + "%" } }), "growx", 1.2 + i * 0.12, 0.85))))))), "up", 1.1, 0.65) : null,
+          an(h("div.frame.px", h("div.in.px", { style: { padding: "22px 28px" } },
+            (tw.words || []).length ? h("div", { style: { marginBottom: "16px" } },
+              h("div.tiny", "WORDS YOU BOTH SAY"),
+              h("div.row", { style: { gap: "12px", marginTop: "12px", flexWrap: "wrap" } },
+                tw.words.map(w => h("span.chip", { style: { fontSize: "24px", padding: "10px 16px" } }, w.toUpperCase())))) : null,
+            h("div.row", { style: { justifyContent: "space-between", alignItems: "center", gap: "16px", flexWrap: "wrap" } },
+              h("div.h3", { style: { fontSize: "30px" } }, "Peak together at ", h("span.acc", hourName(tw.hour)),
+                tw.channel ? ` in #${tw.channel}` : ""),
+              tw.emoji ? h("div.row", { style: { gap: "8px" } }, h("div.tiny", "SHARED"), emojiEl(tw.emoji.e, tw.emoji.id, 38)) : null))), "up", 1.65, 0.6)) : null);
     },
     update(t, r) {
       const sh = r.querySelector(".sheen");
@@ -506,8 +579,11 @@ if (CARD_ONLY) {
       r.append(h("div.scrim-mid"),
         block(210, {}, kicker("YOUR TROPHIES"),
           ME.awards.length
-            ? h("div.col", { style: { gap: "12px", marginTop: "22px" } }, ME.awards.slice(0, 4).map((a, k) =>
-              an(h("div.lrow.listpanel", { style: { padding: "14px 22px" } }, icon("trophy", 42), h("div.h3", a)), "left", 0.35 + k * 0.14, 0.6)))
+            ? h("div.col", { style: { gap: "12px", marginTop: "22px" } }, ME.awards.slice(0, 4).map((a, k) => {
+              const ak = ME.award_icons?.[a];
+              return an(h("div.lrow.listpanel", { style: { padding: "14px 22px" } },
+                icon(ak && ICONS[ak] ? ak : "trophy", 42), h("div.h3", a)), "left", 0.35 + k * 0.14, 0.6);
+            }))
             : HIGH.length > 4
               ? h("div.col", { style: { gap: "12px", marginTop: "22px" } }, HIGH.slice(4, 7).map((x, k) =>
                 an(h("div.lrow.listpanel", { style: { padding: "14px 22px" } }, icon("trophy", 42),
@@ -533,6 +609,55 @@ if (CARD_ONLY) {
       r.querySelectorAll(".t-secret").forEach((el, i) => { el.style.color = `hsl(${(t * 140 + i * 40) % 360} 95% 68%)`; });
     },
   });
+
+  if (ME.life && (ME.life.bb || (ME.life.arcade && ME.life.arcade.length) || ME.life.wallet)) {
+    scene({
+      id: "p-life", ch: "p-life", dur: 5.8, fixed: true, boardGlow: 1.1, pin: "diag",
+      build(r) {
+        const lf = ME.life;
+        const bb = lf.bb;
+        const arcade = (lf.arcade || []).slice(0, 4);
+        const bbLabel = bb ? (bb.status === "winner" ? "2026 WINNER" : bb.status === "evicted" ? "EVICTED HOUSEMATE" : "HOUSEMATE") : "";
+        const footTiles = [];
+        if (lf.wallet) {
+          footTiles.push(stat(`UKPENCE · #${fmt(lf.wallet.rank)} RICH LIST`, fmt(lf.wallet.bal), 1.85, { size: "58px" }));
+        }
+        if (lf.roasts || lf.glazes) {
+          footTiles.push(an(h("div.frame.px", h("div.in.px", { style: { padding: "24px 28px" } },
+            h("div.row", { style: { gap: "24px", alignItems: "baseline" } },
+              h("div", { style: { flex: 1 } },
+                h("div.big", { style: { fontSize: "58px", color: "#ff5c77" } }, fmt(lf.roasts)),
+                h("div.tiny", { style: { marginTop: "8px" } }, "BOT ROASTS")),
+              h("div", { style: { flex: 1 } },
+                h("div.big", { style: { fontSize: "58px", color: "#1fe08f" } }, fmt(lf.glazes)),
+                h("div.tiny", { style: { marginTop: "8px" } }, "GLAZES"))))), "up", 1.95, 0.6));
+        }
+        if (lf.shuts && footTiles.length < 2) {
+          footTiles.push(stat("TOLD TO SHUT", fmt(lf.shuts), 1.95, { size: "58px" }));
+        }
+        r.append(h("div.scrim-mid"),
+          block(205, {}, kicker("BEYOND THE CHAT", 0.1), words("YOUR SERVER LIFE", "title", 0.2)),
+          bb ? block(465, {}, an(h("div.frame.acc.px", h("div.in.px", { style: { padding: "24px 30px", overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "20px" } },
+            h("div.sheen"),
+            h("div",
+              h("div.tiny", `BIG BROTHER ${YEAR}`),
+              h("div.h2", { style: { fontSize: "48px", marginTop: "6px", color: bb.status === "winner" ? "var(--gold)" : "var(--white)" } }, bbLabel),
+              h("div.small", { style: { marginTop: "8px" } }, `${fmt(bb.msgs)} house messages · ${fmt(bb.diary)} diary entries`)),
+            icon(bb.status === "winner" ? "trophy" : "eye_open", 76))), "pop", 0.4, 0.7)) : null,
+          arcade.length ? h("div.abs", { style: { left: "56px", right: "56px", top: bb ? "745px" : "475px", display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: "18px" } },
+            arcade.map((it, k) => an(h("div.frame.px", h("div.in.px", { style: { padding: "22px 26px" } },
+              h("div.tiny", it.label),
+              h("div.big.acc", { style: { fontSize: "64px", marginTop: "8px" } }, String(it.val).replace(/^\d+/, m => fmt(+m))),
+              h("div.small", { style: { marginTop: "8px", fontSize: "24px" } }, it.sub))), "up", 0.9 + k * 0.12, 0.6))) : null,
+          footTiles.length ? h("div.abs", { style: { left: "56px", right: "56px", top: bb ? "1255px" : "990px", display: "grid", gridTemplateColumns: `repeat(${footTiles.length}, minmax(0, 1fr))`, gap: "18px" } },
+            footTiles) : null);
+      },
+      update(t, r) {
+        const sh = r.querySelector(".sheen");
+        if (sh) sh.style.transform = `translateX(${lerp(-95, 95, clamp((t - 0.9) / 2.2))}%)`;
+      },
+    });
+  }
 
   scene({
     id: "p-card", ch: "outro", dur: 7.2, fixed: true, boardGlow: 1.2, pout: "radial",
