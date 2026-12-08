@@ -271,7 +271,7 @@ function card(at = 0) {
       // Row 1: People & Twin
       h("div.pgrid", { style: { marginTop: "16px" } },
         tile("BEST MATE", who(mate, mate ? `${fmt(mate.n)} replies` : null)),
-        tile(twin ? "SERVER TWIN" : "YOU REPLY MOST", twin ? who(twin, `${twin.score}% · ${twin.mutual_twin ? "mutual twin" : `${twin.signals || 10}-signal match`}`) : who(ME.you_reply, ME.you_reply ? `${fmt(ME.you_reply.n)} replies` : null)),
+        tile(twin ? "SERVER TWIN" : "YOU REPLY MOST", twin ? who(twin, `${twin.score}% · ${twin.mutual_twin ? "mutual twin" : `${twin.signals || 20}-signal match`}`) : who(ME.you_reply, ME.you_reply ? `${fmt(ME.you_reply.n)} replies` : null)),
         tile("BIGGEST FAN", who(ME.fan, ME.fan ? `${fmt(ME.fan.n)} reacts` : null))),
 
       // Row 2: Channel, Emoji, Medals / Top Highlight
@@ -514,66 +514,71 @@ if (CARD_ONLY) {
   }
 
   scene({
-    id: "p-twin", ch: "p-twin", dur: 6.2, fixed: true, boardGlow: 1.2, bloom: 0.95, pin: "diag",
+    id: "p-twin", ch: "p-twin", dur: 7.6, fixed: true, boardGlow: 1.2, bloom: 0.95, pin: "diag",
     build(r) {
       const tw = ME.twin;
-      const bars = tw && tw.bars ? [
-        ["POSTING CLOCK", tw.bars.clock],
-        ["SAME CHANNELS", tw.bars.channels],
-        ["CHAT STYLE", tw.bars.style],
-        ["WORDS & EMOJI", tw.bars.vibe],
-        ["SOCIAL CIRCLE", tw.bars.circle],
-        ["GAMES & RHYTHM", tw.bars.rhythm],
-      ].filter(x => x[1] != null) : [];
+      const CAT_COL = { time: "#38d9ff", write: "#c6ff3d", expr: "#ff4f9e", social: "#ffc23d" };
+      const bd = (tw && tw.breakdown) || [];
       const traits = (tw && tw.style_traits) || [];
       r.append(h("div.scrim-mid"),
-        block(195, {}, kicker("SEPARATED AT BIRTH", 0.1), words(tw ? "YOUR SERVER TWIN" : "ONE OF A KIND", "title", 0.2)),
-        tw ? block(410, {}, an(h("div.frame.acc.px", h("div.in.px", { style: { padding: "22px 26px", textAlign: "center", overflow: "hidden" } },
+        block(190, {}, kicker("SEPARATED AT BIRTH", 0.1), words(tw ? "YOUR SERVER TWIN" : "ONE OF A KIND", "title", 0.2)),
+        tw ? block(340, {}, an(h("div.frame.acc.px", h("div.in.px", { style: { padding: "18px 24px", overflow: "hidden" } },
           h("div.sheen"),
-          h("div.row", { style: { justifyContent: "center", gap: "24px" } },
-            avatar(ME.user, 148, 0.5, 0.8, "ring"),
-            an(h("div.frame.px", { style: { padding: "4px" } },
-              h("div.in.px", { style: { padding: "10px 16px" } },
-                h("div.big.acc", { style: { fontSize: "46px" } }, `${tw.score}%`),
-                h("div.tiny", "MATCH"))), "pop", 0.9, 0.6),
-            avatar(tw.user, 148, 0.65, 0.8, "ring")),
-          h("div.title.pname", { style: { fontSize: "52px", marginTop: "16px" } }, tw.name),
-          h("div.h3", { style: { marginTop: "6px", color: tw.mutual_twin ? "var(--acc)" : "var(--mute)", fontSize: "26px" } },
-            tw.mutual_twin ? `Mutual 1-to-1 twin · ${tw.signals || 10} behaviour signals` : `Matched across ${tw.signals || 10} behaviour signals`))), "pop", 0.4, 0.7))
+          h("div.row", { style: { gap: "20px", alignItems: "center" } },
+            h("div.row", { style: { gap: "12px", alignItems: "center", flex: "none" } },
+              avatar(ME.user, 114, 0.5, 0.8, "ring"),
+              an(h("div.frame.px", { style: { padding: "3px" } },
+                h("div.in.px", { style: { padding: "8px 12px", textAlign: "center" } },
+                  h("div.big.acc", { style: { fontSize: "40px" } }, `${tw.score}%`),
+                  h("div.tiny", { style: { fontSize: "12px" } }, "MATCH"))), "pop", 0.9, 0.6),
+              avatar(tw.user, 114, 0.65, 0.8, "ring")),
+            h("div", { style: { flex: 1, minWidth: 0 } },
+              h("div.title.pname", { style: { fontSize: "42px", lineHeight: "1.05" } }, tw.name),
+              h("div.h3", { style: { marginTop: "6px", color: tw.mutual_twin ? "var(--acc)" : "var(--mute)", fontSize: "23px" } },
+                tw.mutual_twin ? `Mutual 1-to-1 twin · ${tw.signals || 20} signals` : `Matched across ${tw.signals || 20} signals`))))), "pop", 0.4, 0.7))
           : block(560, {}, an(h("div.frame.px", h("div.in.px", { style: { padding: "44px 36px", textAlign: "center" } },
               avatar(ME.user, 200, 0.5, 0.8, "ring"),
               h("div.h2", { style: { marginTop: "28px" } }, "Nobody quite talks like you"),
               h("div.small", { style: { marginTop: "12px" } }, "A completely original voice in the server this year"))), "pop", 0.4, 0.7)),
-        tw ? h("div.abs.col", { style: { left: "56px", right: "56px", top: "790px", gap: "14px" } },
-          bars.length ? an(h("div.frame.px", h("div.in.px", { style: { padding: "18px 24px" } },
-            h("div.tiny", "10-SIGNAL BREAKDOWN"),
+        tw ? h("div.abs.col", { style: { left: "56px", right: "56px", top: "518px", gap: "18px" } },
+          bd.length ? an(h("div.frame.px", h("div.in.px", { style: { padding: "16px 22px" } },
+            h("div.row", { style: { justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" } },
+              h("div.tiny", { style: { fontSize: "15px" } }, `${bd.length}-SIGNAL BEHAVIOURAL BREAKDOWN`),
+              h("div.row", { style: { gap: "12px" } },
+                [["TIMING", CAT_COL.time], ["WRITING", CAT_COL.write], ["EXPRESSION", CAT_COL.expr], ["SOCIAL", CAT_COL.social]].map(([t, c]) =>
+                  h("div.row", { style: { gap: "5px", alignItems: "center" } },
+                    h("span", { style: { width: "10px", height: "10px", background: c, display: "inline-block" } }),
+                    h("span.tiny", { style: { fontSize: "12px", color: "#cfd5f0" } }, t))))),
             h("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: "10px 24px", marginTop: "12px" } },
-              bars.map(([lab, val], i) => h("div",
-                h("div.row", { style: { justifyContent: "space-between", alignItems: "baseline" } },
-                  h("div.tiny", { style: { fontSize: "15px", color: "var(--white)" } }, lab),
-                  h("div.h3.acc", { style: { fontSize: "24px" } }, `${val}%`)),
-                h("div", { style: { height: "14px", marginTop: "5px" } },
-                  an(h("div.pxbar", { style: { width: Math.max(8, val) + "%" } }), "growx", 1.1 + i * 0.1, 0.8))))))), "up", 1.0, 0.65) : null,
-          traits.length ? an(h("div.frame.px", h("div.in.px", { style: { padding: "18px 24px" } },
-            h("div.tiny", "WHAT CHAT STYLE MEASURES"),
-            h("div", { style: { fontSize: "20px", color: "#b8c0de", marginTop: "6px" } },
-              "Msg length · replies · edits · caps · GIFs · photos · questions · swears · late nights"),
-            h("div", { style: { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "10px", marginTop: "12px" } },
+              bd.map((s, i) => {
+                const col = CAT_COL[s.cat] || "var(--acc)";
+                const pctVal = s.pct == null ? 0 : s.pct;
+                return h("div",
+                  h("div.row", { style: { justifyContent: "space-between", alignItems: "baseline", gap: "8px" } },
+                    h("div.tiny", { style: { fontSize: "13px", color: "var(--white)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, s.label),
+                    h("div.h3", { style: { fontSize: "19px", color: s.pct == null ? "var(--mute)" : col, flex: "none" } },
+                      s.pct == null ? "—" : `${s.pct}%`)),
+                  h("div", { style: { height: "10px", marginTop: "4px", background: "rgba(255,255,255,.06)" } },
+                    s.pct == null ? null : an(h("div.pxbar.c-" + (s.cat || "time"), { style: { width: Math.max(6, pctVal) + "%" } }), "growx", 0.65 + i * 0.035, 0.7)));
+              })))), "up", 0.7, 0.65) : null,
+          traits.length ? an(h("div.frame.px", h("div.in.px", { style: { padding: "16px 22px" } },
+            h("div.tiny", "CLOSEST SHARED HABITS"),
+            h("div", { style: { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "10px", marginTop: "10px" } },
               traits.map(tr => h("div", { style: { padding: "10px 12px", background: "rgba(255,255,255,.05)", boxShadow: "inset 0 0 0 1px rgba(255,255,255,.1)" } },
                 h("div.tiny", { style: { fontSize: "13px", color: "var(--gold)" } }, tr.label),
-                h("div", { style: { marginTop: "6px", fontSize: "22px", fontWeight: 800, color: "var(--white)" } },
+                h("div", { style: { marginTop: "6px", fontSize: "21px", fontWeight: 800, color: "var(--white)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } },
                   `YOU ${tr.you}`,
-                  h("span", { style: { color: "var(--acc)", fontWeight: 700, fontSize: "19px", marginLeft: "8px" } }, `TWIN ${tr.them}`))))))), "up", 1.35, 0.6) : null,
-          an(h("div.frame.px", h("div.in.px", { style: { padding: "18px 24px" } },
-            (tw.words || []).length ? h("div", { style: { marginBottom: "12px" } },
+                  h("span", { style: { color: "var(--acc)", fontWeight: 700, fontSize: "18px", marginLeft: "8px" } }, `TWIN ${tr.them}`))))))), "up", 1.25, 0.6) : null,
+          an(h("div.frame.px", h("div.in.px", { style: { padding: "16px 22px" } },
+            (tw.words || []).length ? h("div", { style: { marginBottom: "10px" } },
               h("div.tiny", "WORDS YOU BOTH SAY"),
               h("div.row", { style: { gap: "10px", marginTop: "8px", flexWrap: "wrap" } },
-                tw.words.map(w => h("span.chip", { style: { fontSize: "22px", padding: "8px 14px" } }, w.toUpperCase())))) : null,
+                tw.words.map(w => h("span.chip", { style: { fontSize: "21px", padding: "7px 13px" } }, w.toUpperCase())))) : null,
             h("div.row", { style: { justifyContent: "space-between", alignItems: "center", gap: "14px", flexWrap: "wrap" } },
-              h("div.h3", { style: { fontSize: "26px" } }, "Peak at ", h("span.acc", hourName(tw.hour)),
+              h("div.h3", { style: { fontSize: "25px" } }, "Peak at ", h("span.acc", hourName(tw.hour)),
                 tw.channel ? ` in #${tw.channel}` : "",
                 tw.mutual ? ` · Shared mate: ${tw.mutual}` : ""),
-              tw.emoji ? h("div.row", { style: { gap: "8px" } }, h("div.tiny", "SHARED"), emojiEl(tw.emoji.e, tw.emoji.id, 34)) : null))), "up", 1.7, 0.6)) : null);
+              tw.emoji ? h("div.row", { style: { gap: "8px" } }, h("div.tiny", "SHARED"), emojiEl(tw.emoji.e, tw.emoji.id, 34)) : null))), "up", 1.55, 0.6)) : null);
     },
     update(t, r) {
       const sh = r.querySelector(".sheen");

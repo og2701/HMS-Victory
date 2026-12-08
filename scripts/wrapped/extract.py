@@ -1273,9 +1273,11 @@ class Extract:
             if reactor in active_set and author != reactor and self.shown(author):
                 circle_map[reactor][author] += n * 0.5
 
-        # 10-Signal Multi-Dimensional Server Twin:
-        #   1) 24-hour clock     2) lift-weighted vocab   3) channel hangouts   4) 14-feature chat style   5) typed emojis
-        #   6) reaction taste    7) shared social circle  8) daily+dow calendar 9) arcade & bot profile   10) voice rooms
+        # 20-Signal Behavioural Server Twin:
+        #   Timing (5): 24h clock, weekdays, seasons, exact days, reply speed
+        #   Writing (7): msg length, burstiness, reply habit, edits, questions, tone/caps, swear & banter
+        #   Expression (4): lift vocab, media mix, typed emojis, reaction taste
+        #   Social (4): channels, social circle, give/get react balance, games & voice
         def l2_dict(pairs):
             d = dict(pairs)
             norm = math.sqrt(sum(v * v for v in d.values())) or 1.0
@@ -1286,11 +1288,39 @@ class Extract:
             return [x / norm for x in vals]
 
         def vocab_vec(u):
-            scored = word_scores_for(u, min_cnt=3, min_srv=8, min_lift=1.15)[:80]
-            return l2_dict((w, sc) for sc, w, _, _ in scored)
+            m_u = max(per[u]["msgs"], 1)
+            scored = []
+            for w, cnt in word_msgs[u].items():
+                scnt = srv_word_msgs[w]
+                if cnt < 3 or scnt < 5:
+                    continue
+                s_rate = scnt / total_human_msgs
+                if s_rate > 0.25:
+                    continue
+                lift = (cnt / m_u) / s_rate
+                if lift < 0.8:
+                    continue
+                scored.append((math.log1p(cnt) * math.sqrt(lift), w))
+            scored.sort(reverse=True)
+            return l2_dict((w, sc) for sc, w in scored[:350])
 
         def hour_vec(u):
             return l2_list(self.hours.get(u, [0] * 24))
+
+        def weekday_vec(u):
+            d_arr = [0] * 7
+            for ds, n in self.day_counts.get(u, {}).items():
+                d_arr[date.fromisoformat(ds).weekday()] += n
+            return l2_list(d_arr)
+
+        def month_vec(u):
+            m_arr = [0] * 12
+            for ds, n in self.day_counts.get(u, {}).items():
+                m_arr[int(ds[5:7]) - 1] += n
+            return l2_list(m_arr)
+
+        def day_vec(u):
+            return l2_dict(self.day_counts.get(u, {}).items())
 
         def chan_vec(u):
             return l2_dict(self.channels_seen.get(u, Counter()).most_common(15))
@@ -1301,15 +1331,7 @@ class Extract:
         def react_vec(u):
             return l2_dict((k, math.sqrt(n)) for k, n in react_taste.get(u, Counter()).most_common(30))
 
-        def calendar_vec(u):
-            days = self.day_counts.get(u, {})
-            day_v = l2_dict(days.items())
-            d_arr = [0] * 7
-            for ds, n in days.items():
-                d_arr[date.fromisoformat(ds).weekday()] += n
-            return (day_v, l2_list(d_arr))
-
-        def games_vec(u):
+        def server_life_vec(u):
             feats = []
             if u in wordle_s and wordle_s[u][0] > 0:
                 feats.append(("wordle", math.log1p(wordle_s[u][0])))
@@ -1329,64 +1351,73 @@ class Extract:
                 feats.append(("pvp", math.log1p(pvp_w[u] + pvp_l[u])))
             if u in casino and casino[u]["games"] > 0:
                 feats.append(("casino", math.log1p(casino[u]["games"])))
-            if bb_msgs[u] > 0:
+            if u in bb_status and bb_msgs[u] > 0:
                 feats.append(("bb", math.log1p(bb_msgs[u])))
             if roasts[u] > 0:
                 feats.append(("roasts", math.log1p(roasts[u])))
             if glazes[u] > 0:
                 feats.append(("glazes", math.log1p(glazes[u])))
+            if per[u]["voice"] > 0:
+                feats.append(("voice_notes", math.log1p(per[u]["voice"])))
             for cname, cnt in cmd_uses.get(u, Counter()).most_common(10):
                 feats.append(("cmd:" + cname, math.log1p(cnt)))
+            for ch_id, cnt in voice_ch.get(u, Counter()).most_common(10):
+                feats.append(("vc:" + str(ch_id), math.log1p(cnt)))
             return l2_dict(feats) if feats else {}
 
-        def voice_vec(u):
-            vc = voice_ch.get(u)
-            return l2_dict(vc.most_common(10)) if vc else {}
-
-        STYLE_SPECS = (
-            ("words", "WORDS / MSG", "dec"),
-            ("replies", "REPLIES", "pct"),
-            ("edited", "EDITS", "pct"),
-            ("questions", "QUESTIONS", "pct"),
-            ("caps", "ALL CAPS", "pct"),
-            ("laugh_only", "LAUGHS", "pct"),
-            ("dry", "DRY REPLIES", "pct"),
-            ("swear_msgs", "SWEARS", "pct"),
-            ("gifs", "GIFS", "pct"),
-            ("links", "LINKS", "pct"),
-            ("files", "PHOTOS", "pct"),
-            ("stickers", "STICKERS", "pct"),
-            ("night", "LATE NIGHT", "pct"),
-            ("weekend", "WEEKENDS", "pct"),
+        med_default = med_pool_vals[len(med_pool_vals) // 2] if med_pool_vals else 40
+        SCALAR_SPECS = (
+            ("reply_speed", "REPLY SPEED", "spd", lambda u, c, m: math.log1p(reply_med.get(u, med_default))),  # 0
+            ("msg_len", "WORDS / MSG", "dec", lambda u, c, m: c["words"] / m),                              # 1
+            ("burst", "BURSTINESS", "xdec", lambda u, c, m: burst_avg.get(u, 1.0)),                         # 2
+            ("replies", "REPLIES", "pct", lambda u, c, m: c["replies"] / m),                                # 3
+            ("edits", "EDITS", "pct", lambda u, c, m: c["edited"] / m),                                     # 4
+            ("questions", "QUESTIONS", "pct", lambda u, c, m: c["questions"] / m),                          # 5
+            ("excl", "EXCLAMATIONS", "pct", lambda u, c, m: excl[u] / m),                                   # 6
+            ("ellip", "ELLIPSES", "pct", lambda u, c, m: ellip[u] / m),                                     # 7
+            ("caps", "ALL CAPS", "pct", lambda u, c, m: c["caps"] / m),                                     # 8
+            ("sorry", "SORRYs", "pct", lambda u, c, m: c["sorry"] / m),                                     # 9
+            ("swear_msgs", "SWEARS", "pct", lambda u, c, m: c["swear_msgs"] / m),                           # 10
+            ("laugh_only", "LAUGHS", "pct", lambda u, c, m: c["laugh_only"] / m),                           # 11
+            ("dry", "DRY REPLIES", "pct", lambda u, c, m: c["dry"] / m),                                    # 12
+            ("files", "PHOTOS", "pct", lambda u, c, m: c["files"] / m),                                     # 13
+            ("gifs", "GIFS", "pct", lambda u, c, m: c["gifs"] / m),                                         # 14
+            ("stickers", "STICKERS", "pct", lambda u, c, m: c["stickers"] / m),                             # 15
+            ("links", "LINKS", "pct", lambda u, c, m: c["links"] / m),                                      # 16
+            ("react_gave", "REACTS GIVEN", "pct", lambda u, c, m: gave[u] / m),                             # 17
+            ("react_got", "REACTS GOT", "pct", lambda u, c, m: got[u] / m),                                 # 18
+            ("night", "LATE NIGHT", "pct", lambda u, c, m: c["night"] / m),                                 # 19
+            ("weekend", "WEEKENDS", "pct", lambda u, c, m: c["weekend"] / m),                               # 20
         )
 
-        def raw_style(u):
+        def raw_scalars(u):
             c = per[u]
             m = max(c["msgs"], 1)
-            return [c[k] / m for k, _, _ in STYLE_SPECS]
+            return [fn(u, c, m) for _, _, _, fn in SCALAR_SPECS]
 
-        style_raw_pool = {u: raw_style(u) for u in twin_pool}
+        sc_raw_pool = {u: raw_scalars(u) for u in twin_pool}
         n_tp = max(len(twin_pool), 1)
-        style_mean = [sum(style_raw_pool[u][i] for u in twin_pool) / n_tp for i in range(len(STYLE_SPECS))]
-        style_std = [
-            max(math.sqrt(sum((style_raw_pool[u][i] - style_mean[i]) ** 2 for u in twin_pool) / n_tp), 1e-6)
-            for i in range(len(STYLE_SPECS))
+        sc_mean = [sum(sc_raw_pool[u][i] for u in twin_pool) / n_tp for i in range(len(SCALAR_SPECS))]
+        sc_std = [
+            max(math.sqrt(sum((sc_raw_pool[u][i] - sc_mean[i]) ** 2 for u in twin_pool) / n_tp), 1e-6)
+            for i in range(len(SCALAR_SPECS))
         ]
 
-        def style_data(u):
-            r = style_raw_pool[u] if u in style_raw_pool else raw_style(u)
-            zs = [max(-3.0, min(3.0, (r[i] - style_mean[i]) / style_std[i])) for i in range(len(STYLE_SPECS))]
-            return (l2_list(zs), zs, r)
+        def scalar_data(u):
+            r = sc_raw_pool[u] if u in sc_raw_pool else raw_scalars(u)
+            zs = [max(-3.0, min(3.0, (r[i] - sc_mean[i]) / sc_std[i])) for i in range(len(SCALAR_SPECS))]
+            return (zs, r)
 
         pool_w = {u: vocab_vec(u) for u in twin_pool}
         pool_h = {u: hour_vec(u) for u in twin_pool}
+        pool_dow = {u: weekday_vec(u) for u in twin_pool}
+        pool_mo = {u: month_vec(u) for u in twin_pool}
+        pool_day = {u: day_vec(u) for u in twin_pool}
         pool_ch = {u: chan_vec(u) for u in twin_pool}
         pool_em = {u: emoji_vec(u) for u in twin_pool}
         pool_rx = {u: react_vec(u) for u in twin_pool}
-        pool_cal = {u: calendar_vec(u) for u in twin_pool}
-        pool_gm = {u: games_vec(u) for u in twin_pool}
-        pool_vc = {u: voice_vec(u) for u in twin_pool}
-        pool_st_all = {u: style_data(u) for u in twin_pool}
+        pool_sl = {u: server_life_vec(u) for u in twin_pool}
+        pool_sc = {u: scalar_data(u) for u in twin_pool}
 
         def dot_d(a, b):
             return sum(a[k] * b[k] for k in (a.keys() & b.keys()))
@@ -1411,57 +1442,99 @@ class Extract:
             best_m = max(mutual_candidates)[1] if mutual_candidates else None
             return min(1.0, math.sqrt(max(0.0, c_cos)) * 1.25), best_m
 
-        def fmt_style_val(val, fmt_kind):
-            if fmt_kind == "dec":
+        def fmt_trait_val(u, idx_s, val, fkind):
+            if fkind == "spd":
+                sec = reply_med.get(u, med_default)
+                return f"{sec}s" if sec < 60 else f"{sec // 60}m {sec % 60}s"
+            if fkind == "dec":
                 return f"{val:.1f}"
+            if fkind == "xdec":
+                return f"{val:.2f}×"
             pct_v = val * 100
             return f"{pct_v:.1f}%" if pct_v < 10 else f"{round(pct_v)}%"
+
+        SIGNAL_SPECS = (
+            ("clock", "24H CLOCK", "time", 0.09),
+            ("weekday", "WEEKDAYS", "time", 0.04),
+            ("months", "SEASONS", "time", 0.04),
+            ("days", "SAME DAYS", "time", 0.05),
+            ("reply_speed", "REPLY SPEED", "time", 0.04),
+            ("msg_len", "MSG LENGTH", "write", 0.05),
+            ("burst", "BURSTINESS", "write", 0.04),
+            ("replies", "REPLY HABIT", "write", 0.05),
+            ("edits", "EDIT HABIT", "write", 0.03),
+            ("questions", "QUESTIONS", "write", 0.04),
+            ("tone", "TONE & CAPS", "write", 0.04),
+            ("banter", "SWEAR & BANTER", "write", 0.04),
+            ("vocab", "VOCABULARY", "expr", 0.10),
+            ("media", "MEDIA MIX", "expr", 0.04),
+            ("emoji", "TYPED EMOJIS", "expr", 0.05),
+            ("reacts", "REACTION TASTE", "expr", 0.06),
+            ("channels", "CHANNELS", "social", 0.07),
+            ("circle", "SOCIAL CIRCLE", "social", 0.06),
+            ("react_bal", "GIVE / GET REACTS", "social", 0.03),
+            ("server_life", "GAMES & VOICE", "social", 0.04),
+        )
 
         def pair_metrics(u, v):
             wu = pool_w[u] if u in pool_w else vocab_vec(u)
             hu = pool_h[u] if u in pool_h else hour_vec(u)
+            dwu = pool_dow[u] if u in pool_dow else weekday_vec(u)
+            mou = pool_mo[u] if u in pool_mo else month_vec(u)
+            dyu = pool_day[u] if u in pool_day else day_vec(u)
             chu = pool_ch[u] if u in pool_ch else chan_vec(u)
             emu = pool_em[u] if u in pool_em else emoji_vec(u)
             rxu = pool_rx[u] if u in pool_rx else react_vec(u)
-            day_u, dow_u = pool_cal[u] if u in pool_cal else calendar_vec(u)
-            gmu = pool_gm[u] if u in pool_gm else games_vec(u)
-            vcu = pool_vc[u] if u in pool_vc else voice_vec(u)
-            stu = pool_st_all[u][0] if u in pool_st_all else style_data(u)[0]
+            slu = pool_sl[u] if u in pool_sl else server_life_vec(u)
+            zu = pool_sc[u][0] if u in pool_sc else scalar_data(u)[0]
 
             wv = pool_w[v] if v in pool_w else vocab_vec(v)
             hv = pool_h[v] if v in pool_h else hour_vec(v)
+            dwv = pool_dow[v] if v in pool_dow else weekday_vec(v)
+            mov = pool_mo[v] if v in pool_mo else month_vec(v)
+            dyv = pool_day[v] if v in pool_day else day_vec(v)
             chv = pool_ch[v] if v in pool_ch else chan_vec(v)
             emv = pool_em[v] if v in pool_em else emoji_vec(v)
             rxv = pool_rx[v] if v in pool_rx else react_vec(v)
-            day_v, dow_v = pool_cal[v] if v in pool_cal else calendar_vec(v)
-            gmv = pool_gm[v] if v in pool_gm else games_vec(v)
-            vcv = pool_vc[v] if v in pool_vc else voice_vec(v)
-            stv = pool_st_all[v][0] if v in pool_st_all else style_data(v)[0]
+            slv = pool_sl[v] if v in pool_sl else server_life_vec(v)
+            zv = pool_sc[v][0] if v in pool_sc else scalar_data(v)[0]
 
-            h_cos = max(0.0, dot_l(hu, hv))
-            w_sim = min(1.0, math.sqrt(max(0.0, dot_d(wu, wv))) * 1.45)
-            ch_cos = max(0.0, dot_d(chu, chv))
-            st_sim = max(0.0, min(1.0, 0.5 * (1.0 + dot_l(stu, stv))))
-            em_sim = min(1.0, math.sqrt(max(0.0, dot_d(emu, emv))) * 1.15)
-            rx_sim = min(1.0, math.sqrt(max(0.0, dot_d(rxu, rxv))) * 1.15)
+            s1 = lambda idx: math.exp(-0.55 * abs(zu[idx] - zv[idx]))
+            s_grp = lambda idxs: math.exp(-0.45 * math.sqrt(sum((zu[i] - zv[i]) ** 2 for i in idxs) / len(idxs)))
+
             ci_sim, mutual_id = circle_sim(u, v)
-            cal_sim = 0.65 * max(0.0, dot_d(day_u, day_v)) + 0.35 * max(0.0, dot_l(dow_u, dow_v))
-            gm_sim = max(0.0, dot_d(gmu, gmv)) if (gmu or gmv) else 0.0
-            vc_sim = max(0.0, dot_d(vcu, vcv)) if (vcu or vcv) else 0.0
+            sv = {
+                "clock": max(0.0, dot_l(hu, hv)),
+                "weekday": max(0.0, dot_l(dwu, dwv)),
+                "months": max(0.0, dot_l(mou, mov)),
+                "days": max(0.0, dot_d(dyu, dyv)),
+                "reply_speed": s1(0) if (u in reply_med and v in reply_med) else None,
+                "msg_len": s1(1),
+                "burst": s1(2),
+                "replies": s1(3),
+                "edits": s1(4),
+                "questions": s1(5),
+                "tone": s_grp((6, 7, 8, 9)),
+                "banter": s_grp((10, 11, 12)),
+                "vocab": min(1.0, math.sqrt(max(0.0, dot_d(wu, wv))) * 1.45),
+                "media": s_grp((13, 14, 15, 16)),
+                "emoji": min(1.0, math.sqrt(max(0.0, dot_d(emu, emv))) * 1.15),
+                "reacts": min(1.0, math.sqrt(max(0.0, dot_d(rxu, rxv))) * 1.15),
+                "channels": max(0.0, dot_d(chu, chv)),
+                "circle": ci_sim,
+                "react_bal": s_grp((17, 18)),
+                "server_life": max(0.0, dot_d(slu, slv)) if (slu or slv) else None,
+            }
 
-            w_tot = 0.15 + 0.16 + 0.12 + 0.15 + 0.08 + 0.09 + 0.10 + 0.06
-            num = (
-                0.15 * h_cos + 0.16 * w_sim + 0.12 * ch_cos + 0.15 * st_sim
-                + 0.08 * em_sim + 0.09 * rx_sim + 0.10 * ci_sim + 0.06 * cal_sim
-            )
-            if gmu or gmv:
-                w_tot += 0.06
-                num += 0.06 * gm_sim
-            if vcu or vcv:
-                w_tot += 0.03
-                num += 0.03 * vc_sim
-            sim = num / w_tot
-            return (sim, h_cos, ch_cos, st_sim, w_sim, em_sim, rx_sim, ci_sim, cal_sim, gm_sim, bool(gmu or gmv), mutual_id)
+            w_tot = 0.0
+            num = 0.0
+            for k, _, _, wt in SIGNAL_SPECS:
+                val = sv[k]
+                if val is not None:
+                    w_tot += wt
+                    num += wt * val
+            sim = num / w_tot if w_tot else 0.0
+            return (sim, sv, mutual_id)
 
         # Symmetric 1-to-1 mutual twin matching across twin_pool:
         # greedy highest-similarity edges lock in mutual pairs so twin(A) == B iff twin(B) == A.
@@ -1478,6 +1551,8 @@ class Extract:
                 mutual_pair[u_a] = (u_b, m_ab, True)
                 mutual_pair[u_b] = (u_a, m_ab, True)
 
+        TRAIT_INDICES = (0, 1, 2, 3, 4, 5, 8, 10, 11, 12, 13, 14, 15, 16, 19, 20)
+
         def twin_for(u):
             if not twin_pool:
                 return None
@@ -1486,7 +1561,7 @@ class Extract:
             chu = pool_ch[u] if u in pool_ch else chan_vec(u)
             emu = pool_em[u] if u in pool_em else emoji_vec(u)
             rxu = pool_rx[u] if u in pool_rx else react_vec(u)
-            stu, zu, ru = pool_st_all[u] if u in pool_st_all else style_data(u)
+            zu, ru = pool_sc[u] if u in pool_sc else scalar_data(u)
 
             if u in mutual_pair:
                 v, m_uv, is_mutual = mutual_pair[u]
@@ -1502,7 +1577,7 @@ class Extract:
                     return None
                 v, m_uv, is_mutual = best[1], best[2], False
 
-            sim, h_cos, ch_cos, st_sim, w_sim, em_sim, rx_sim, ci_sim, cal_sim, gm_sim, has_gm, mutual_id = m_uv
+            sim, sv, mutual_id = m_uv
             wv = pool_w[v]
             shared_w = sorted(
                 ((wu[w] * wv[w], w) for w in (wu.keys() & wv.keys()) if word_msgs[u][w] >= 3 and word_msgs[v][w] >= 3),
@@ -1531,36 +1606,39 @@ class Extract:
                 shared_em_k = max((rxu.keys() & rxv.keys()), key=lambda e: rxu[e] * rxv[e], default=None)
 
             # Top 3 concrete chat-style traits that u and v share cleanly.
-            _, zv, rv = pool_st_all[v]
+            zv, rv = pool_sc[v]
             trait_cands = []
-            for idx_s, (_, label, fkind) in enumerate(STYLE_SPECS):
-                if fkind == "dec":
+            for idx_s in TRAIT_INDICES:
+                _, label, fkind, _ = SCALAR_SPECS[idx_s]
+                if fkind == "spd":
+                    if u not in reply_med or v not in reply_med:
+                        continue
+                elif fkind == "dec":
                     if ru[idx_s] < 1.0 and rv[idx_s] < 1.0:
                         continue
-                elif ru[idx_s] < 0.005 and rv[idx_s] < 0.005:
-                    continue
+                elif fkind == "pct":
+                    if ru[idx_s] < 0.005 and rv[idx_s] < 0.005:
+                        continue
                 z_u, z_v = zu[idx_s], zv[idx_s]
                 same_side = (1.0 + 0.35 * min(abs(z_u), abs(z_v))) if z_u * z_v > 0 else 0.75
                 sc = (1.0 / (0.25 + abs(z_u - z_v))) * same_side
-                trait_cands.append((sc, label, fmt_style_val(ru[idx_s], fkind), fmt_style_val(rv[idx_s], fkind)))
+                trait_cands.append((sc, label, fmt_trait_val(u, idx_s, ru[idx_s], fkind), fmt_trait_val(v, idx_s, rv[idx_s], fkind)))
             trait_cands.sort(reverse=True)
             style_traits = [{"label": lb, "you": yv, "them": tv} for _, lb, yv, tv in trait_cands[:3]]
+
+            breakdown = [
+                {"k": k, "label": lb, "cat": cat, "pct": round(sv[k] * 100) if sv[k] is not None else None}
+                for k, lb, cat, _ in SIGNAL_SPECS
+            ]
 
             mutual_name = known.get(str(mutual_id), {}).get("name") if mutual_id else None
             score = max(1, min(99, round(sim * 100)))
             return {
                 **ref(v, score),
                 "score": score,
-                "signals": 10,
+                "signals": len(SIGNAL_SPECS),
                 "mutual_twin": is_mutual,
-                "bars": {
-                    "clock": round(h_cos * 100),
-                    "channels": round(ch_cos * 100),
-                    "style": round(st_sim * 100),
-                    "vibe": round((0.45 * w_sim + 0.25 * em_sim + 0.30 * rx_sim) * 100),
-                    "circle": round(ci_sim * 100),
-                    "rhythm": round((0.55 * cal_sim + 0.45 * gm_sim) * 100) if has_gm else round(cal_sim * 100),
-                },
+                "breakdown": breakdown,
                 "style_traits": style_traits,
                 "words": [w for _, w in shared_w[:3]],
                 "channel": (self.channel_name(shared_ch_id) or "").split("｜")[-1] if shared_ch_id else None,
@@ -1621,7 +1699,7 @@ class Extract:
             bb_st = bb_status.get(u)
             bb_m = bb_msgs.get(u, 0)
             bb_d = bb_diary.get(u, 0)
-            bb = {"status": bb_st or ("housemate" if bb_m else None), "msgs": bb_m, "diary": bb_d} if (bb_st or bb_m) else None
+            bb = {"status": bb_st, "msgs": bb_m, "diary": bb_d} if bb_st else None
             r_cnt, g_cnt, s_cnt = roasts.get(u, 0), glazes.get(u, 0), shuts_got.get(u, 0)
             if not (wallet or bb or arcade or r_cnt or g_cnt or s_cnt):
                 return None
