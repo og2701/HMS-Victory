@@ -926,95 +926,343 @@ class Extract:
             b = min(99, max(60, int(beat * 100)))
             return {"title": title, "line": line.format(b=b, n=c[k]), "beat": b, "icon": ic}
 
-        # Server Twin + Signature Words: TF-IDF vocabulary over 2026 human messages + 24-hour cosine similarity.
+        # Signature Words (server-lift vocabulary) + Longest Message in a single pass over 2026 human messages.
         STOP_WORDS = {
             "that", "this", "with", "have", "from", "they", "what", "your", "just", "like", "dont", "been", "were",
             "will", "about", "there", "their", "would", "could", "should", "really", "think", "know", "when", "then",
             "them", "into", "only", "some", "very", "much", "more", "also", "here", "well", "good", "yeah", "okay",
-            "lmao", "haha", "hahaha", "https", "http", "tenor", "giphy", "view", "discord", "com", "www", "youre",
-            "thats", "didnt", "cant", "wont", "isnt", "wasnt", "arent", "werent", "doesnt", "havent", "couldnt",
-            "wouldnt", "shouldnt", "still", "because", "going", "actually", "literally", "though", "something",
-            "someone", "anyone", "everyone", "nothing", "everything", "make", "made", "mean", "feel", "want", "need",
-            "look", "even", "back", "over", "after", "before", "time", "people", "thing", "things", "right", "never",
-            "always", "where", "which", "while", "being", "than", "other", "same", "wait", "said", "getting",
+            "still", "because", "going", "actually", "literally", "though", "something", "someone", "anyone", "everyone",
+            "nothing", "everything", "make", "made", "mean", "feel", "want", "need", "look", "even", "back", "over",
+            "after", "before", "time", "people", "thing", "things", "right", "never", "always", "where", "which",
+            "while", "being", "than", "other", "same", "wait", "said", "getting", "doing", "trying", "saying", "coming",
+            "having", "making", "taking", "seeing", "knowing", "looking", "thinking", "didnt", "cant", "wont", "isnt",
+            "wasnt", "arent", "werent", "doesnt", "havent", "hadnt", "couldnt", "wouldnt", "shouldnt", "youre", "thats",
+            "theres", "theyre", "whats", "lets", "gonna", "wanna", "gotta", "kinda", "sorta", "dunno", "prolly",
+            "maybe", "probably", "pretty", "quite", "rather", "almost", "already", "might", "must", "shall", "used",
+            "work", "working", "works", "worked", "year", "years", "today", "tomorrow", "yesterday", "tonight",
+            "morning", "night", "week", "month", "days", "hours", "hour", "mins", "minutes", "first", "last", "next",
+            "soon", "later", "once", "ever", "many", "most", "such", "both", "each", "every", "either", "neither",
+            "none", "plus", "basically", "honestly", "seriously", "definitely", "totally", "obviously", "apparently",
+            "generally", "usually", "especially", "although", "unless", "until", "since", "during", "without", "within",
+            "through", "between", "among", "around", "against", "under", "above", "below", "down", "away", "again",
+            "further", "true", "false", "real", "nice", "cool", "great", "best", "better", "worse", "worst", "hard",
+            "easy", "long", "high", "little", "small", "large", "sure", "fine", "fair", "alright", "lmao", "lmfao",
+            "rofl", "haha", "hahaha", "hahahaha", "hehe", "tmrw", "smth", "smthn", "bout", "wut", "yall", "nope",
+            "yeah", "yep", "yup", "fuck", "shit", "bitch", "damn", "hell", "crap", "arse", "dick", "cock", "piss",
+            "twat", "wank", "cunt", "https", "http", "tenor", "giphy", "view", "discord", "discordapp", "html", "webp",
+            "attachment", "attachments", "media", "channel", "server", "thread", "message", "give", "gave", "take",
+            "took", "come", "came", "knew", "tell", "told", "find", "found", "keep", "kept", "start", "started", "stop",
+            "stopped", "seem", "seems", "call", "called", "play", "played", "playing", "read", "write", "post", "posted",
+            "send", "sent", "watch", "watched", "looked", "seen", "felt", "love", "hate", "hope", "wish", "help",
+            "tried", "guess", "meant", "remember", "forget", "forgot", "hear", "heard", "talk", "talking", "talked",
+            "listen", "live", "living", "turn", "turned", "move", "moved", "open", "close", "closed", "show", "shown",
+            "check", "checked", "wrong", "left", "home", "house", "room", "hand", "head", "face", "name", "part",
+            "place", "point", "case", "fact", "idea", "sort", "kind", "type", "stuff", "half", "full", "whole", "done",
+            "went", "gone", "does", "need", "needs", "want", "wants", "gets", "makes", "goes",
         }
         TOK_STRIP = re.compile(r"https?://\S+|<a?:\w+:\d+>|<[@#][!&]?\d+>")
         TOK_WORD = re.compile(r"[a-z]{4,}")
         active_set = {u for u in ranked if per[u]["msgs"] >= PERSONAL_MIN}
         twin_pool = [u for u in ranked if per[u]["msgs"] >= VIDEO_MIN and self.shown(u)]
-        word_counts = defaultdict(Counter)
-        for uid, txt in self.q(
-                "SELECT user_id, content FROM messages WHERE ts >= ? AND ts < ? AND is_bot = 0 "
+        word_msgs = defaultdict(Counter)
+        srv_word_msgs = Counter()
+        total_human_msgs = 0
+        longest_msg = {}
+        for uid, txt, lday in self.q(
+                "SELECT user_id, content, local_day FROM messages WHERE ts >= ? AND ts < ? AND is_bot = 0 "
                 "AND content IS NOT NULL AND length(content) >= 4", (self.lo, self.hi)):
-            if uid not in active_set:
-                continue
+            total_human_msgs += 1
             cleaned = TOK_STRIP.sub(" ", txt.lower().replace("'", ""))
-            for w in TOK_WORD.findall(cleaned):
-                if w not in STOP_WORDS:
-                    word_counts[uid][w] += 1
+            if uid in active_set:
+                plain_len = len(TOK_STRIP.sub("", txt).strip())
+                if plain_len > longest_msg.get(uid, (0, ""))[0]:
+                    longest_msg[uid] = (plain_len, lday)
+            uniq = {w for w in TOK_WORD.findall(cleaned) if w not in STOP_WORDS}
+            if not uniq:
+                continue
+            for w in uniq:
+                srv_word_msgs[w] += 1
+                if uid in active_set:
+                    word_msgs[uid][w] += 1
 
-        df_counter = Counter()
-        for uid in twin_pool:
-            for w, cnt in word_counts[uid].items():
-                if cnt >= 2:
-                    df_counter[w] += 1
-        n_pool = max(1, len(twin_pool))
-        idf = {w: math.log((n_pool + 1) / (df + 1)) + 1.0 for w, df in df_counter.items() if 2 <= df <= n_pool * 0.72}
+        total_human_msgs = max(total_human_msgs, 1)
 
-        def tfidf_vec(uid):
-            items = [(w, cnt * idf[w]) for w, cnt in word_counts[uid].items() if w in idf and cnt >= 2]
-            items.sort(key=lambda kv: -kv[1])
-            top = dict(items[:60])
-            norm = math.sqrt(sum(v * v for v in top.values())) or 1.0
-            return {w: v / norm for w, v in top.items()}
-
-        def hour_vec(uid):
-            hrs = self.hours.get(uid, [0] * 24)
-            norm = math.sqrt(sum(x * x for x in hrs)) or 1.0
-            return [x / norm for x in hrs]
-
-        pool_w = {u: tfidf_vec(u) for u in twin_pool}
-        pool_h = {u: hour_vec(u) for u in twin_pool}
+        def word_scores_for(u, min_cnt=5, min_srv=12, min_lift=1.8):
+            m_u = max(per[u]["msgs"], 1)
+            scored = []
+            for w, cnt in word_msgs[u].items():
+                scnt = srv_word_msgs[w]
+                if cnt < min_cnt or scnt < min_srv:
+                    continue
+                s_rate = scnt / total_human_msgs
+                if s_rate > 0.12:
+                    continue
+                lift = (cnt / m_u) / s_rate
+                if lift < min_lift:
+                    continue
+                scored.append((lift * math.log1p(cnt), w, cnt, lift))
+            scored.sort(reverse=True)
+            return scored
 
         def top_words_for(u):
-            items = [(w, cnt * idf[w]) for w, cnt in word_counts[u].items() if w in idf and cnt >= 5]
-            items.sort(key=lambda kv: -kv[1])
-            return [w for w, _ in items[:3]]
+            scored = word_scores_for(u, min_cnt=5, min_srv=12, min_lift=1.8)
+            if len(scored) < 8:
+                seen = {w for _, w, _, _ in scored}
+                for item in word_scores_for(u, min_cnt=3, min_srv=6, min_lift=1.2):
+                    if item[1] not in seen:
+                        scored.append(item)
+                        seen.add(item[1])
+            return [{"w": w, "n": cnt, "lift": round(lift, 1)} for _, w, cnt, lift in scored[:8]]
+
+        # 6-Signal Multi-Dimensional Server Twin:
+        #   1) 24-hour posting clock        2) lift-weighted vocabulary    3) channel hangouts
+        #   4) emoji fingerprint            5) 9-feature z-scored style    6) 12-month + 7-weekday rhythm
+        def l2_dict(pairs):
+            d = dict(pairs)
+            norm = math.sqrt(sum(v * v for v in d.values())) or 1.0
+            return {k: v / norm for k, v in d.items()}
+
+        def l2_list(vals):
+            norm = math.sqrt(sum(x * x for x in vals)) or 1.0
+            return [x / norm for x in vals]
+
+        def vocab_vec(u):
+            scored = word_scores_for(u, min_cnt=3, min_srv=8, min_lift=1.15)[:80]
+            return l2_dict((w, sc) for sc, w, _, _ in scored)
+
+        def hour_vec(u):
+            return l2_list(self.hours.get(u, [0] * 24))
+
+        def chan_vec(u):
+            return l2_dict(self.channels_seen.get(u, Counter()).most_common(15))
+
+        def emoji_vec(u):
+            return l2_dict((k, math.sqrt(n)) for k, n in emoji.get(u, Counter()).most_common(30))
+
+        def temporal_vec(u):
+            days = self.day_counts.get(u, {})
+            m_arr = [0] * 12
+            d_arr = [0] * 7
+            for ds, n in days.items():
+                m_arr[int(ds[5:7]) - 1] += n
+                d_arr[date.fromisoformat(ds).weekday()] += n
+            return l2_list(l2_list(m_arr) + l2_list(d_arr))
+
+        STYLE_KEYS = ("words", "replies", "questions", "caps", "swear_msgs", "gifs", "files", "stickers", "dry")
+
+        def raw_style(u):
+            c = per[u]
+            m = max(c["msgs"], 1)
+            return [c[k] / m for k in STYLE_KEYS]
+
+        style_raw_pool = {u: raw_style(u) for u in twin_pool}
+        n_tp = max(len(twin_pool), 1)
+        style_mean = [sum(style_raw_pool[u][i] for u in twin_pool) / n_tp for i in range(len(STYLE_KEYS))]
+        style_std = [
+            max(math.sqrt(sum((style_raw_pool[u][i] - style_mean[i]) ** 2 for u in twin_pool) / n_tp), 1e-6)
+            for i in range(len(STYLE_KEYS))
+        ]
+
+        def style_vec(u):
+            r = raw_style(u)
+            zs = [max(-3.0, min(3.0, (r[i] - style_mean[i]) / style_std[i])) for i in range(len(STYLE_KEYS))]
+            return l2_list(zs)
+
+        pool_w = {u: vocab_vec(u) for u in twin_pool}
+        pool_h = {u: hour_vec(u) for u in twin_pool}
+        pool_ch = {u: chan_vec(u) for u in twin_pool}
+        pool_em = {u: emoji_vec(u) for u in twin_pool}
+        pool_st = {u: style_vec(u) for u in twin_pool}
+        pool_tm = {u: temporal_vec(u) for u in twin_pool}
+
+        def dot_d(a, b):
+            return sum(a[k] * b[k] for k in (a.keys() & b.keys()))
+
+        def dot_l(a, b):
+            return sum(x * y for x, y in zip(a, b))
 
         def twin_for(u):
             if not twin_pool:
                 return None
-            wu = pool_w[u] if u in pool_w else tfidf_vec(u)
+            wu = pool_w[u] if u in pool_w else vocab_vec(u)
             hu = pool_h[u] if u in pool_h else hour_vec(u)
+            chu = pool_ch[u] if u in pool_ch else chan_vec(u)
+            emu = pool_em[u] if u in pool_em else emoji_vec(u)
+            stu = pool_st[u] if u in pool_st else style_vec(u)
+            tmu = pool_tm[u] if u in pool_tm else temporal_vec(u)
             best = None
             for v in twin_pool:
                 if v == u:
                     continue
-                wv = pool_w[v]
-                hv = pool_h[v]
-                w_cos = sum(wu[w] * wv[w] for w in wu.keys() & wv.keys())
-                h_cos = sum(a * b for a, b in zip(hu, hv))
-                sim = 0.55 * h_cos + 0.45 * w_cos
+                h_cos = max(0.0, dot_l(hu, pool_h[v]))
+                ch_cos = max(0.0, dot_d(chu, pool_ch[v]))
+                w_cos = max(0.0, dot_d(wu, pool_w[v]))
+                em_cos = max(0.0, dot_d(emu, pool_em[v]))
+                w_sim = min(1.0, math.sqrt(w_cos) * 1.45)
+                em_sim = min(1.0, math.sqrt(em_cos) * 1.15)
+                st_sim = max(0.0, min(1.0, 0.5 * (1.0 + dot_l(stu, pool_st[v]))))
+                tm_cos = max(0.0, dot_l(tmu, pool_tm[v]))
+                sim = 0.22 * h_cos + 0.22 * w_sim + 0.18 * ch_cos + 0.14 * em_sim + 0.14 * st_sim + 0.10 * tm_cos
                 if not best or sim > best[0]:
-                    best = (sim, v, w_cos, h_cos)
+                    best = (sim, v, h_cos, ch_cos, st_sim, w_sim, em_sim, tm_cos)
             if not best or best[0] <= 0.25:
                 return None
-            sim, v, _, _ = best
+            sim, v, h_cos, ch_cos, st_sim, w_sim, em_sim, _ = best
+            wv = pool_w[v]
             shared_w = sorted(
-                ((wu[w] * pool_w[v][w], w) for w in (wu.keys() & pool_w[v].keys()) if word_counts[u][w] >= 2 and word_counts[v][w] >= 2),
+                ((wu[w] * wv[w], w) for w in (wu.keys() & wv.keys()) if word_msgs[u][w] >= 3 and word_msgs[v][w] >= 3),
                 reverse=True,
             )
+            if len(shared_w) < 3:
+                seen_sw = {w for _, w in shared_w}
+                extra = []
+                for w in (word_msgs[u].keys() & word_msgs[v].keys()):
+                    if w in seen_sw or word_msgs[u][w] < 5 or word_msgs[v][w] < 5:
+                        continue
+                    s_rate = srv_word_msgs[w] / total_human_msgs
+                    if s_rate > 0.12:
+                        continue
+                    sc = min(word_msgs[u][w], word_msgs[v][w]) / max(srv_word_msgs[w], 1)
+                    extra.append((sc, w))
+                extra.sort(reverse=True)
+                shared_w.extend(extra[:3 - len(shared_w)])
             shared_h = max(range(24), key=lambda h: hu[h] * pool_h[v][h])
+            chv = pool_ch[v]
+            shared_ch_id = max((chu.keys() & chv.keys()), key=lambda c: chu[c] * chv[c], default=None)
+            emv = pool_em[v]
+            shared_em_k = max((emu.keys() & emv.keys()), key=lambda e: emu[e] * emv[e], default=None)
+            score = max(1, min(99, round(sim * 100)))
             return {
-                **ref(v, max(1, min(99, round(sim * 100)))),
-                "score": max(1, min(99, round(sim * 100))),
+                **ref(v, score),
+                "score": score,
+                "bars": {
+                    "clock": round(h_cos * 100),
+                    "channels": round(ch_cos * 100),
+                    "style": round(st_sim * 100),
+                    "vibe": round((0.60 * w_sim + 0.40 * em_sim) * 100),
+                },
                 "words": [w for _, w in shared_w[:3]],
+                "channel": (self.channel_name(shared_ch_id) or "").split("｜")[-1] if shared_ch_id else None,
+                "emoji": {"e": shared_em_k[0], "id": str(shared_em_k[1]) if shared_em_k[1] else None} if shared_em_k else None,
                 "hour": shared_h,
+            }
+
+        # Server Life: Economy wallet, Big Brother housemate log, Arcade / Minigames, Bot Roasts & Glazes, Shuts.
+        def safe_q(sql, params=()):
+            try:
+                return self.q(sql, params, db=self.db)
+            except sqlite3.OperationalError:
+                return []
+
+        wallets = {}
+        rich_rows = safe_q("SELECT user_id, balance FROM ukpence WHERE balance > 0 ORDER BY balance DESC")
+        for idx_r, (uid_s, bal) in enumerate(rich_rows, 1):
+            try:
+                wallets[int(uid_s)] = (int(bal), idx_r)
+            except ValueError:
+                pass
+
+        bb_status = {}
+        for uid_s, st in safe_q("SELECT user_id, status FROM bb_housemates WHERE joined_at >= ? AND joined_at < ?", (self.lo, self.hi)):
+            bb_status[int(uid_s)] = st
+        bb_msgs = Counter({int(u): n for u, n in safe_q("SELECT user_id, COUNT(*) FROM bb_messages WHERE at >= ? AND at < ? GROUP BY 1", (self.lo, self.hi))})
+        bb_diary = Counter({int(u): n for u, n in safe_q("SELECT user_id, COUNT(*) FROM bb_diary WHERE created_at >= ? AND created_at < ? GROUP BY 1", (self.lo, self.hi))})
+
+        roasts = Counter({int(u): n for u, n in safe_q("SELECT target_id, COUNT(*) FROM recent_roasts WHERE target_id IS NOT NULL AND created_at >= ? AND created_at < ? GROUP BY 1", (self.lo, self.hi)) if u})
+        glazes = Counter({int(u): n for u, n in safe_q("SELECT target_id, COUNT(*) FROM recent_glazes WHERE target_id IS NOT NULL AND created_at >= ? AND created_at < ? GROUP BY 1", (self.lo, self.hi)) if u})
+        shuts_got = Counter({int(u): n for u, n in safe_q("SELECT user_id, count FROM shut_counts WHERE count > 0") if str(u).isdigit()})
+
+        wordle_s = {int(u): (n, s or 0) for u, n, s in safe_q("SELECT user_id, COUNT(*), SUM(solved) FROM wordle_results WHERE opened_at >= ? AND opened_at < ? GROUP BY 1", (self.lo, self.hi))}
+        xword_s = {int(u): (n, s or 0) for u, n, s in safe_q("SELECT user_id, COUNT(*), SUM(solved) FROM crossword_results WHERE opened_at >= ? AND opened_at < ? GROUP BY 1", (self.lo, self.hi))}
+        kart_s = {int(u): (n, w or 0) for u, n, w in safe_q(
+            "SELECT kr.user_id, COUNT(*), SUM(CASE WHEN kr.place = 1 THEN 1 ELSE 0 END) "
+            "FROM kart_results kr JOIN kart_races k ON k.id = kr.race_id "
+            "WHERE kr.user_id IS NOT NULL AND k.ended >= ? AND k.ended < ? GROUP BY 1", (self.lo, self.hi))}
+        spit_s = {int(u): (best or 0, n) for u, best, n in safe_q("SELECT user_id, MAX(score), COUNT(*) FROM spitfire_runs WHERE started >= ? AND started < ? GROUP BY 1", (self.lo, self.hi))}
+        paper_s = {int(u): (best or 0, n) for u, best, n in safe_q("SELECT user_id, MAX(score), COUNT(*) FROM paperboy_runs WHERE started >= ? AND started < ? GROUP BY 1", (self.lo, self.hi))}
+        climb_s = {int(u): (best or 0, n) for u, best, n in safe_q("SELECT user_id, MAX(height), COUNT(*) FROM climb_runs WHERE started >= ? AND started < ? GROUP BY 1", (self.lo, self.hi))}
+        guessr_s = {int(u): (d, pts or 0) for u, d, pts in safe_q("SELECT user_id, COUNT(DISTINCT date), COALESCE(SUM(score), 0) FROM guessr_guesses WHERE at >= ? AND at < ? GROUP BY 1", (self.lo, self.hi))}
+        county_s = Counter({int(u): n for u, n in safe_q("SELECT user_id, COUNT(*) FROM county_instances WHERE caught_at >= ? AND caught_at < ? GROUP BY 1", (self.lo, self.hi))})
+        pvp_w, pvp_l = Counter(), Counter()
+        for w_id, l_id in safe_q("SELECT winner_id, loser_id FROM pvp_results WHERE outcome = 'win' AND timestamp >= ? AND timestamp < ?", (self.lo, self.hi)):
+            if w_id:
+                pvp_w[int(w_id)] += 1
+            if l_id:
+                pvp_l[int(l_id)] += 1
+
+        # Rank boards for picking each person's 4 standout arcade highlights cleanly.
+        arc_boards = {
+            "wordle": sorted((v[1], v[0]) for v in wordle_s.values()),
+            "xword": sorted(v[1] for v in xword_s.values()),
+            "kart": sorted((v[1], v[0]) for v in kart_s.values()),
+            "spitfire": sorted(v[0] for v in spit_s.values()),
+            "paperboy": sorted(v[0] for v in paper_s.values()),
+            "climb": sorted(v[0] for v in climb_s.values()),
+            "guessr": sorted((v[0], v[1]) for v in guessr_s.values()),
+            "counties": sorted(county_s.values()),
+            "pvp": sorted((pvp_w[u] + pvp_l[u]) for u in (pvp_w.keys() | pvp_l.keys())),
+            "casino": sorted(v["games"] for v in casino.values()),
+        }
+
+        def arc_pct(key, val):
+            b = arc_boards[key]
+            return (bisect.bisect_left(b, val) + 1) / len(b) if b else 0.0
+
+        def life_for(u):
+            cands = []
+            if u in wordle_s and wordle_s[u][0] > 0:
+                n, s = wordle_s[u]
+                cands.append((arc_pct("wordle", (s, n)), s, {"k": "wordle", "label": "WORDLE", "val": f"{s}/{n}", "sub": "puzzles solved"}))
+            if u in xword_s and xword_s[u][0] > 0:
+                n, s = xword_s[u]
+                cands.append((arc_pct("xword", s), s, {"k": "xword", "label": "CROSSWORD", "val": fmt_n(s), "sub": f"clues · {n} boards"}))
+            if u in kart_s and kart_s[u][0] > 0:
+                n, w = kart_s[u]
+                cands.append((arc_pct("kart", (w, n)), n, {"k": "kart", "label": "KART RACING", "val": f"{w} wins" if w else f"{n} races", "sub": f"{n} races run" if w else "best effort"}))
+            if u in spit_s and spit_s[u][0] > 0:
+                best, n = spit_s[u]
+                cands.append((arc_pct("spitfire", best), n, {"k": "spitfire", "label": "SPITFIRE", "val": fmt_n(best), "sub": f"best score · {n} runs"}))
+            if u in paper_s and paper_s[u][0] > 0:
+                best, n = paper_s[u]
+                cands.append((arc_pct("paperboy", best), n, {"k": "paperboy", "label": "PAPERBOY", "val": fmt_n(best), "sub": f"best run · {n} rounds"}))
+            if u in climb_s and climb_s[u][0] > 0:
+                best, n = climb_s[u]
+                cands.append((arc_pct("climb", best), n, {"k": "climb", "label": "CLIMB", "val": f"{fmt_n(best)}m", "sub": f"peak height · {n} runs"}))
+            if u in guessr_s and guessr_s[u][0] > 0:
+                d, pts = guessr_s[u]
+                cands.append((arc_pct("guessr", (d, pts)), d, {"k": "guessr", "label": "UK GUESSR", "val": f"{d} days", "sub": f"{fmt_n(pts)} pts total"}))
+            if county_s[u] > 0:
+                n = county_s[u]
+                cands.append((arc_pct("counties", n), n, {"k": "counties", "label": "COUNTIES", "val": fmt_n(n), "sub": "caught this year"}))
+            if pvp_w[u] + pvp_l[u] > 0:
+                w, l = pvp_w[u], pvp_l[u]
+                cands.append((arc_pct("pvp", w + l), w + l, {"k": "pvp", "label": "PVP ARENA", "val": f"{w}-{l}", "sub": f"{round(w * 100 / max(w + l, 1))}% win rate"}))
+            if u in casino and casino[u]["games"] >= 5:
+                cs = casino[u]
+                cands.append((arc_pct("casino", cs["games"]) * 0.85, cs["games"], {"k": "casino", "label": "CASINO", "val": f"{fmt_n(cs['games'])} hands", "sub": f"net {cs['net']:+,}p"}))
+            cands.sort(key=lambda x: (x[0], x[1]), reverse=True)
+            arcade = [item for _, _, item in cands[:4]]
+            wallet = wallets.get(u)
+            bb_st = bb_status.get(u)
+            bb_m = bb_msgs.get(u, 0)
+            bb_d = bb_diary.get(u, 0)
+            bb = {"status": bb_st or ("housemate" if bb_m else None), "msgs": bb_m, "diary": bb_d} if (bb_st or bb_m) else None
+            r_cnt, g_cnt, s_cnt = roasts.get(u, 0), glazes.get(u, 0), shuts_got.get(u, 0)
+            if not (wallet or bb or arcade or r_cnt or g_cnt or s_cnt):
+                return None
+            return {
+                "wallet": {"bal": wallet[0], "rank": wallet[1]} if wallet else None,
+                "bb": bb,
+                "arcade": arcade,
+                "roasts": r_cnt,
+                "glazes": g_cnt,
+                "shuts": s_cnt,
             }
 
         def most(counter, n_min=1):
             return max(counter.items(), key=lambda kv: kv[1], default=(None, 0))
 
+        DOW_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
         people = {}
         for u in ranked:
             c = per[u]
@@ -1023,20 +1271,32 @@ class Extract:
             p = known.get(str(u), {})
             days = self.day_counts.get(u, {})
             months_arr = [0] * 12
+            dow_arr = [0] * 7
             for ds, n in days.items():
                 months_arr[int(ds[5:7]) - 1] += n
+                dow_arr[date.fromisoformat(ds).weekday()] += n
             busy = max(days.items(), key=lambda kv: kv[1]) if days else None
+            top_dow = DOW_NAMES[max(range(7), key=lambda d: dow_arr[d])] if days else None
             hrs = self.hours.get(u, [0] * 24)
             mate = max(((min(n, ins[u].get(x, 0)), x) for x, n in outs[u].items() if self.shown(x)), default=(0, None))
             you_reply, reply_you = most(outs[u]), most(ins[u])
             fan = max(((n, a) for (a, b), n in fans.items() if b == u and self.shown(a)), default=(0, None))
             top_e = emoji[u].most_common(1)
             sw = top_swear.get(u)
+            lm = longest_msg.get(u)
+            m_tot = max(c["msgs"], 1)
             people[str(u)] = {
                 "name": p.get("name", "you"), "avatar": p.get("avatar"), "video": c["msgs"] >= VIDEO_MIN,
                 "msgs": c["msgs"], "rank": rank[u], "of": len(per), "prev": prev.get(u, 0), "words": c["words"],
                 "months": months_arr, "top_words": top_words_for(u), "twin": twin_for(u),
                 "days": len(days), "streak": streak(days), "busiest": busy and {"day": busy[0], "n": busy[1]},
+                "top_dow": top_dow,
+                "longest": lm and {"chars": lm[0], "day": lm[1]},
+                "style": {
+                    "wpm": round(c["words"] / m_tot, 1),
+                    "reply_pct": round(c["replies"] * 100 / m_tot),
+                    "q_pct": round(c["questions"] * 100 / m_tot),
+                },
                 "hours": hrs, "peak": max(range(24), key=lambda h: hrs[h]),
                 "channels": [{"name": (self.channel_name(ch) or "a channel").split("｜")[-1], "n": n}
                              for ch, n in self.channels_seen.get(u, Counter()).most_common(3)],
@@ -1048,8 +1308,11 @@ class Extract:
                 "reacts": got[u], "laughs": laughs[u], "hearts": hearts[u],
                 "swears": c["swears"], "top_swear": sw and {"w": re.sub(r"[aeiou]", "*", sw[0], count=1), "n": sw[1]},
                 "poo": c["poo"], "gifs": c["gifs"], "stickers": c["stickers"], "voice": c["voice"],
-                "awards": [a["title"] for a in won.get(u, [])], "medals": {k.lower(): medals[u][k] for k in ("Gold", "Silver", "Bronze", "Secret")},
+                "awards": [a["title"] for a in won.get(u, [])],
+                "award_icons": {a["title"]: a.get("icon") or a["key"] for a in won.get(u, [])},
+                "medals": {k.lower(): medals[u][k] for k in ("Gold", "Silver", "Bronze", "Secret")},
                 "hof": hof[u], "casino": casino.get(u), "persona": persona(u, c), "highlights": highlights(u),
+                "life": life_for(u),
                 "hits": hits(u) if c["msgs"] >= VIDEO_MIN else [],
                 "circle": circle(u),
                 "first": self.first_text.get(u) and {"text": self.first_text[u][0], "day": self.first_text[u][1]},
