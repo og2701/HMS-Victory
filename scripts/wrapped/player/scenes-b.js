@@ -11,7 +11,7 @@ scene({
     r.append(h("div.scrim-mid"),
       block(230, {}, kicker("WHAT WE TALKED ABOUT"), words("THE YEAR IN WORDS", "title", 0.2),
         line("The words that jumped out each month, compared with the rest of the year", 0.5, "small")),
-      h("div.abs.col", { style: { left: "56px", right: "56px", top: "480px", gap: "8px" } },
+      h("div.abs.col", { style: { left: "56px", right: "56px", top: "450px", gap: "4px" } },
         rows.map((m, k) => {
           const at = 0.5 + k * 0.38;
           return an(h("div.mrow",
@@ -65,6 +65,7 @@ if (SW && SW.n) {
     build(r) {
       const max = SW.words[0].n;
       r._cv = canvasLayer();
+      r._cv.classList.add("no-blender");
       r.append(h("div.scrim-mid"), r._cv,
         block(230, {}, kicker("THE SWEAR JAR"), h("div.title", roll(SW.n, 0.3, 1.6), " SWEARS"),
           h("div.row", { style: { gap: "18px", marginTop: "14px" } }, line(`one in every ${SW.every} messages`, 0.7, "h3"),
@@ -157,25 +158,35 @@ scene({
 });
 
 scene({
-  id: "longest", ch: "words", dur: 5.2, boardGlow: 0.7,
+  id: "longest", ch: "words", dur: 7.2, boardGlow: 0.7,
   build(r) {
     const L = WD.longest;
     const doc = h("div.doclines");
-    const lens = (L.lines && L.lines.length ? L.lines : [400]).flatMap(n => n === 0 ? [0] : Array.from({ length: Math.ceil(n / 42) }, (_, i) => (i === Math.ceil(n / 42) - 1 ? (n % 42 || 42) : 42)));
-    for (let rep = 0; rep < 3; rep++) lens.forEach((n, i) => doc.append(h("div.dl", { style: { width: n ? (n / 42) * 100 * (0.82 + hash(i + rep) * 0.18) + "%" : "0", height: n ? "26px" : "18px" } })));
+    if (L.text) {
+      doc.append(h("div", {
+        style: {
+          fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: "21px", lineHeight: "1.42",
+          color: "#151a30", whiteSpace: "pre-wrap", wordBreak: "break-word", fontWeight: "600",
+        },
+      }, L.text));
+    } else {
+      const lens = (L.lines && L.lines.length ? L.lines : [400]).flatMap(n => n === 0 ? [0] : Array.from({ length: Math.ceil(n / 42) }, (_, i) => (i === Math.ceil(n / 42) - 1 ? (n % 42 || 42) : 42)));
+      for (let rep = 0; rep < 3; rep++) lens.forEach((n, i) => doc.append(h("div.dl", { style: { width: n ? (n / 42) * 100 * (0.82 + hash(i + rep) * 0.18) + "%" : "0", height: n ? "26px" : "18px" } })));
+    }
     r._doc = doc;
     r.append(h("div.scrim-top", { style: { height: "600px" } }),
       block(230, {}, kicker("THE LONGEST MESSAGE"), words("STILL READING IT", "title", 0.2)),
-      h("div.abs", { style: { left: "110px", right: "110px", top: "540px", height: "860px" } },
+      h("div.abs", { style: { left: "90px", right: "90px", top: "510px", height: "900px" } },
         h("div.frame.px", { style: { height: "100%" } },
-          h("div.in.px", { style: { padding: "40px", overflow: "hidden", background: "rgba(240,242,255,.94)" } }, doc))),
+          h("div.in.px", { style: { padding: "32px 36px", overflow: "hidden", background: "rgba(240,242,255,.95)" } }, doc))),
       h("div.abs", { style: { left: "70px", top: "700px", transform: "rotate(-8deg)" } },
         an(h("div.stamp", { style: { fontSize: "54px" } }, `${fmt(L.chars)} CHARACTERS`), "slam", 1.5, 0.45)),
       block(1470, {}, html(`${fmt(L.words)} words from ${b(name(L.user))} on ${dmyLong(L.day)}.`, 2.2, "h3"),
-        line("We won't read it out.", 2.8, "body")));
+        line(L.text ? "An actual script, typed straight into chat." : "We won't read it out.", 2.8, "body")));
   },
   update(t, r) {
-    r._doc.style.transform = `translateY(${-E.inCubic(prog(t, 0.3, 5.6)) * 1800}px)`;
+    const travel = Math.max(900, (r._doc.scrollHeight || 2200) - 820);
+    r._doc.style.transform = `translateY(${-E.inOutSine(prog(t, 0.35, 6.2)) * travel}px)`;
   },
 });
 
@@ -532,25 +543,98 @@ if ((GM.daily && GM.daily.length) || GM.skyrim) {
 const BB = DATA.big_brother;
 if (BB) {
   scene({
-    id: "big-brother", ch: "games", dur: 6.8, boardGlow: 0.6, bloom: 1.1, pin: "radial",
+    id: "big-brother", ch: "games", dur: 7.4, boardGlow: 0.6, bloom: 1.1, pin: "radial",
     build(r) {
       const days = Math.round((new Date(BB.ended) - new Date(BB.started)) / 864e5) + 1;
+      const evs = BB.evictions || 21, fin = Math.max(1, BB.housemates - evs);
       r.append(h("div.scrim-mid"),
-        h("div.abs.center", { style: { left: 0, right: 0, top: "200px" } }, h("div.eye", icon("eye_open", 280))),
-        block(560, { textAlign: "center" }, an(h("div.kick", { style: { justifyContent: "center", color: "var(--red)" } }, "BIG BROTHER"), "fade", 0.6, 0.4),
+        h("div.abs.center", { style: { left: 0, right: 0, top: "210px" } }, h("div.eye", icon("eye_open", 280))),
+        block(580, { textAlign: "center" }, an(h("div.kick", { style: { justifyContent: "center", color: "var(--red)" } }, "BIG BROTHER"), "fade", 0.6, 0.4),
           h("div.title", { style: { marginTop: "18px" } }, split(`${days} DAYS. ${BB.housemates} HOUSEMATES.`, "up", 0.8, 0.03, 0.6))),
-        h("div.abs", { style: { left: "56px", right: "56px", top: "860px", display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: "22px" } },
+        h("div.abs", { style: { left: "56px", right: "56px", top: "900px", display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: "24px" } },
           [["MESSAGES IN THE HOUSE", BB.messages], ["VOTES CAST", BB.votes], ["DIARY ROOM ENTRIES", BB.diary], ["CHALLENGES", BB.challenges]].map(([k, v], i) =>
-            an(h("div.frame.px", h("div.in.px", { style: { padding: "26px 30px" } }, h("div.big", { style: { fontSize: "100px" } }, roll(v, 1.4 + i * 0.1, 1.3)), h("div.tiny", k))), "up", 1.3 + i * 0.1, 0.6))),
-        BB.winner ? block(1330, { textAlign: "center" }, an(h("div.center", h("div.kick", { style: { justifyContent: "center" } }, "THE WINNER"),
-          h("div", { style: { marginTop: "22px" } }, avatar(BB.winner, 220, 3.0, 0.9, "ring")),
-          h("div.h2", { style: { marginTop: "18px" } }, name(BB.winner))), "pop", 2.8, 0.7)) : null);
+            an(h("div.frame.px", h("div.in.px", { style: { padding: "32px 30px" } }, h("div.big", { style: { fontSize: "110px" } }, roll(v, 1.4 + i * 0.1, 1.3)), h("div.tiny", k))), "up", 1.3 + i * 0.1, 0.6))),
+        block(1520, { textAlign: "center" },
+          html(`${b(String(evs))} evicted one by one. ${b(String(fin))} made the final.`, 2.4, "h3")));
     },
     update(t, r) {
       const lid = 1 - E.outCubic(prog(t, 0.2, 0.6)) + pulse(t, 4.6, 4.75, 0.1);
       r.querySelector(".eye").style.transform = `scaleY(${clamp(1 - lid, 0.06, 1)})`;
     },
   });
+
+  if (BB.cast && BB.cast.length) {
+    const evTotal = BB.cast.filter(x => x.evicted != null).length || 21;
+    scene({
+      id: "big-brother-evictions", ch: "games", dur: 11.0, fixed: true, boardGlow: 0.7, bloom: 0.95, pin: "rows",
+      build(r) {
+        r.append(h("div.scrim-mid"),
+          block(210, {}, kicker("ORDER OF EVICTION", 0.1), words(`${BB.housemates} ENTERED. ${BB.housemates - evTotal} SURVIVED.`, "title", 0.2),
+            line("Evicted in order, down to the final five", 0.5, "small")),
+          r._grid = h("div.bbgrid", BB.cast.map((m, i) => {
+            const tile = an(h("div.bbtile.px" + (m.winner ? ".bbwin" : ""),
+              h("div.bbav", avatar(m.user, 74, 0.25 + i * 0.025, 0.45, "ring"),
+                m.evicted != null ? h("div.bbtag.ev", `OUT #${m.evicted}`)
+                  : h("div.bbtag." + (m.winner ? "win" : "fin"), m.winner ? "WINNER" : "FINAL 5")),
+              h("div.bbname", name(m.user))), "pop", 0.2 + i * 0.025, 0.4);
+            tile._ev = m.evicted;
+            tile._win = m.winner;
+            tile._avEl = tile.querySelector(".bbav canvas");
+            tile._tagEl = tile.querySelector(".bbtag");
+            tile._nameEl = tile.querySelector(".bbname");
+            return tile;
+          })));
+      },
+      update(t, r) {
+        for (const tile of r._grid.children) {
+          const ev = tile._ev;
+          if (ev != null) {
+            const p = E.outCubic(prog(t, 1.5 + (ev - 1) * 0.25, 0.35));
+            tile._avEl.style.filter = `grayscale(${p}) brightness(${lerp(1, 0.45, p)})`;
+            tile._nameEl.style.opacity = lerp(1, 0.45, p);
+            tile._tagEl.style.opacity = p;
+            tile._tagEl.style.transform = `translateX(-50%) scale(${lerp(1.35, 1, p)})`;
+          } else {
+            const fp = E.outCubic(prog(t, 7.1, 0.5));
+            tile._tagEl.style.opacity = fp;
+            tile._tagEl.style.transform = `translateX(-50%) scale(${lerp(1.35, 1, fp)})`;
+            if (tile._win) tile.style.boxShadow = `inset 0 0 0 4px rgba(255, 194, 61, ${fp}), 0 0 36px rgba(255, 194, 61, ${fp * 0.45})`;
+          }
+        }
+      },
+    });
+  }
+
+  if (BB.awards) {
+    const aw = BB.awards;
+    const rows = [
+      aw.loudest && ["LOUDEST IN THE HOUSE", aw.loudest, `${fmt(aw.loudest.n)} house messages`],
+      aw.diary_king && ["DIARY ROOM REGULAR", aw.diary_king, `${fmt(aw.diary_king.n)} diary entries`],
+      aw.most_nominated && ["MOST NOMINATED", aw.most_nominated, `${fmt(aw.most_nominated.n)} eviction nominations`],
+      aw.most_voted && ["PUBLIC ENEMY #1", aw.most_voted, `${fmt(aw.most_voted.n)} eviction votes against`],
+    ].filter(Boolean);
+    scene({
+      id: "big-brother-awards", ch: "games", dur: 7.4, boardGlow: 0.7, bloom: 1.0, pin: "cols",
+      build(r) {
+        r.append(h("div.scrim-mid"),
+          block(220, {}, kicker("INSIDE THE HOUSE", 0.1), words("CROWNED & REMEMBERED", "title", 0.2)),
+          BB.winner ? h("div.abs.center", { style: { left: "56px", right: "56px", top: "450px" } },
+            an(h("div.frame.px", { style: { width: "100%", boxShadow: "inset 0 0 0 4px var(--gold)" } },
+              h("div.in.px", { style: { padding: "28px 34px", display: "flex", alignItems: "center", gap: "28px", textAlign: "left" } },
+                avatar(BB.winner, 150, 0.4, 0.7, "ring"),
+                h("div", { style: { flex: 1, minWidth: 0 } },
+                  h("div.kick", { style: { color: "var(--gold)" } }, "BIG BROTHER CHAMPION"),
+                  h("div.h2", { style: { marginTop: "8px" } }, name(BB.winner)),
+                  h("div.small", { style: { marginTop: "6px" } }, "Outlasted all 25 housemates for the 5,000 UKPence crown")))), "pop", 0.35, 0.65)) : null,
+          h("div.abs.col", { style: { left: "56px", right: "56px", top: "745px", gap: "18px" } },
+            rows.map(([kick, item, sub], k) => an(h("div.frame.px", h("div.in.px", { style: { padding: "20px 28px" } },
+              h("div.lrow", avatar(item.user, 92, 0.9 + k * 0.2, 0.5, "ring"),
+                h("div", { style: { flex: 1, minWidth: 0 } }, h("div.kick", kick),
+                  h("div.h3", { style: { marginTop: "6px" } }, name(item.user)),
+                  h("div.small", sub))))), "left", 0.8 + k * 0.2, 0.6))));
+      },
+    });
+  }
 }
 
 // Rivals and the lottery: worth a slide once there's enough of them (by December, probably).
@@ -693,6 +777,7 @@ scene({
   id: "door", ch: "outro", dur: 6.0, revealEnd: 3.0, boardGlow: 1, pin: "diag",
   build(r) {
     r._cv = canvasLayer();
+    r._cv.classList.add("no-blender");
     r.append(h("div.scrim-mid"), r._cv,
       block(230, {}, kicker("THE DOOR"), words("COMINGS AND GOINGS", "title", 0.2),
         line(`Since ${dmyLong(SV.first_day)}`, 0.6, "small")),

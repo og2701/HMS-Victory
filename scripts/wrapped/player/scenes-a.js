@@ -53,7 +53,8 @@ function awardCard(a, at, opts = {}) {
       h("div.cname" + (a.b ? ".two" : ""), who),
       h("div.cval", valueEl(a.value, at + 0.55)),
       h("div.cline", a.line),
-      a.runners && a.runners.length ? h("div.crun", "then " + a.runners.map(name).join(" · ")) : null)));
+      a.runners && a.runners.length ? h("div.crun", h("span.crun-k", "then "),
+        a.runners.flatMap((u, i) => (i ? [h("span.crun-k", " · "), name(u)] : [name(u)]))) : null)));
   const back = h("div.face.back", h("div.cardf.px", h("div.in.px", h("div.cardback", icon("crowd", 150)))));
   const card = h("div.card3d.flipme", front, back);
   card._flip = { at, dur: 1.0 };
@@ -68,8 +69,9 @@ function runFlips(root, t) {
     c.style.transform = `translateY(${(1 - E.outExpo(p)) * 160}px) rotateY(${lerp(180, 0, E.outBack(p))}deg) rotateX(${(1 - E.outCubic(p)) * 18}deg)`;
     const sh = c.querySelector(".sheen");
     if (sh) {
-      const s = ((t - c._flip.at - 0.6) / 2.4) % 1;
-      sh.style.transform = `translateX(${lerp(-70, 70, s < 0 ? 0 : s)}%)`;
+      const raw = (t - c._flip.at - 0.6) / 2.6;
+      const s = raw < 0 ? 0 : raw % 1;
+      sh.style.transform = `translateX(${lerp(-85, 85, s)}%)`;
     }
   }
 }
@@ -143,8 +145,8 @@ scene({
     const jan1 = M.since.endsWith("-01-01");
     r.append(h("div.flash"),
       h("div.abs.center", { style: { left: 0, right: 0, top: "330px" } },
-        an(h("div.kick.plain", { style: { color: "var(--white)", fontSize: "30px" } },
-          jan1 ? `1 JANUARY ${YEAR}` : dmyLong(M.since).toUpperCase()), "type", 0.15, 0.6),
+        r._date = an(h("div.kick.plain", { style: { color: "var(--white)", fontSize: "30px", justifyContent: "center" } },
+          jan1 ? `31 DECEMBER ${YEAR - 1}` : dmyLong(M.since).toUpperCase()), "fade", 0.15, 0.5),
         an(h("div.clock.mega", { style: { fontSize: "250px", marginTop: "40px", letterSpacing: ".02em" } }, "23:59:57"), "fade", 0.1, 0.3)),
       h("div.abs", { style: { left: "56px", right: "56px", top: "700px" } },
         an(h("div.kick", `THE FIRST MESSAGES OF ${YEAR}`), "left", 1.9, 0.6),
@@ -152,6 +154,7 @@ scene({
           `Sent within ${Math.max(...first.map(m => +m.time.slice(-2))) || 1} seconds of midnight`), "left", 2.0, 0.6) : null),
       h("div.abs", { style: { left: "56px", right: "56px", top: "860px", display: "flex", flexDirection: "column", gap: "26px" } },
         first.map((m, k) => message({ user: m.user, text: m.text, when: `${jan1 ? "1 Jan" : dmy(M.since)} at ${m.time}` }, 2.4 + k * 0.95))));
+    r._jan1 = jan1;
   },
   update(t, r) {
     const seq = ["23:59:57", "23:59:58", "23:59:59", "00:00:00", "00:00:01"];
@@ -159,6 +162,7 @@ scene({
     const clock = r.querySelector(".clock");
     clock.textContent = seq[k];
     clock.style.color = k >= 3 ? "var(--white)" : "var(--dim)";
+    if (r._jan1 && r._date) r._date.textContent = k >= 3 ? `1 JANUARY ${YEAR}` : `31 DECEMBER ${YEAR - 1}`;
     const midnight = 0.45 + 3 * 0.34;
     r.querySelector(".flash").style.opacity = 0.55 * (1 - prog(t, midnight, 0.35)) * (t >= midnight ? 1 : 0);
     const [sx, sy] = shake(t, midnight, 16);
@@ -341,12 +345,14 @@ scene({
   // busiest weeks stand tallest at the far end.
   cam: t => {
     const half = SKY.length / 2;
-    const k = E.inOutSine(prog(t, 0.3, 4.2));
-    const a = lookCam([24, lerp(34, 120, k), -half - lerp(26, 80, k)], [0, lerp(8, 22, k), lerp(-half + 50, 30, k)], 50);
-    const bcam = lookCam([60, 165, -half - 150], [0, 66, 44], 46);
-    const c = mixCam(a, bcam, E.inOutCubic(prog(t, 4.3, 2.0)));
-    c.p[0] -= prog(t, 6.3, 3.1) * 40;
-    return c;
+    const k = E.inOutSine(prog(t, 0.3, 4.0));
+    const a = lookCam([-24, lerp(34, 120, k), -half - lerp(26, 80, k)], [0, lerp(8, 22, k), lerp(-half + 50, 20, k)], 50);
+    const s = E.inOutCubic(prog(t, 4.3, 4.0));
+    if (s <= 0) return a;
+    const r0 = Math.hypot(-24, -(half + 80)), ang0 = Math.atan2(-24, -(half + 80));
+    const drift = prog(t, 8.3, 4.0) * 0.12;
+    const rad = lerp(r0, 640, s), ang = lerp(ang0, -Math.PI / 2, s) + drift;
+    return lookCam([Math.sin(ang) * rad, lerp(120, 165, s), Math.cos(ang) * rad], [0, lerp(22, 36, s), lerp(20, 0, s)], lerp(50, 48, s));
   },
   build(r) {
     r.append(h("div.scrim-top", { style: { height: "640px" } }),
@@ -671,18 +677,27 @@ scene({
   id: "network", ch: "people", dur: 9, revealEnd: 7.4, boardGlow: 0.5, bloom: 0.8, pin: "radial",
   build(r) {
     const N = DATA.network.nodes, maxw = Math.max(...N.map(n => n.w));
-    const cx = 540, cy = 1080, R = 330;
+    const cx = 540, cy = 1040, R = 255;
     r._cv = canvasLayer();
     r._pos = N.map((n, i) => {
       const a = -Math.PI / 2 + (i / N.length) * Math.PI * 2;
       return [cx + Math.cos(a) * R, cy + Math.sin(a) * R, a];
     });
     const nodes = N.map((n, i) => {
-      const [x, y, a] = r._pos[i], size = Math.round(78 + 48 * Math.sqrt(n.w / maxw));
-      const lx = cx + Math.cos(a) * (R + size / 2 + 50), ly = cy + Math.sin(a) * (R + size / 2 + 36);
+      const [x, y, a] = r._pos[i], size = Math.round(66 + 38 * Math.sqrt(n.w / maxw));
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const dist = R + size / 2 + 18;
+      const lx = cx + ca * dist, ly = cy + sa * dist;
+      const tx = ca > 0.25 ? "0%" : ca < -0.25 ? "-100%" : "-50%";
+      const ty = sa > 0.25 ? "0%" : sa < -0.25 ? "-100%" : "-50%";
+      const align = ca > 0.25 ? "left" : ca < -0.25 ? "right" : "center";
+      const maxW = ca > 0.25 ? Math.max(130, Math.min(250, W - 20 - lx))
+        : ca < -0.25 ? Math.max(130, Math.min(250, lx - 20)) : 240;
       return [
         an(h("div.abs", { style: { left: x - size / 2 + "px", top: y - size / 2 + "px" } }, avatar(n.user, size, 0.3 + i * 0.05, 0.6, "ring")), "pop", 0.25 + i * 0.05, 0.6),
-        an(h("div.abs.ringname", { style: { left: clamp(lx - 90, 24, W - 204) + "px", top: ly - 14 + "px" } }, name(n.user)), "fade", 0.6 + i * 0.05, 0.5),
+        an(h("div.abs.ringname", {
+          style: { left: lx + "px", top: ly + "px", width: maxW + "px", textAlign: align, transform: `translate(${tx}, ${ty})` },
+        }, name(n.user)), "fade", 0.6 + i * 0.05, 0.5),
       ];
     }).flat();
     r.append(h("div.scrim-mid"), r._cv, ...nodes,
@@ -697,7 +712,7 @@ scene({
   update(t, r) {
     const ctx = r._cv.getContext("2d");
     ctx.clearRect(0, 0, W, H);
-    const E2 = r._edges, maxe = E2.length ? E2[0][2] : 1, cx = 540, cy = 1080;
+    const E2 = r._edges, maxe = E2.length ? E2[0][2] : 1, cx = 540, cy = 1040;
     const focus = [0, 1, 2].findIndex(j => t >= 3.4 + j * 1.35 && t < 3.4 + (j + 1) * 1.35);
     E2.forEach(([a, bb, n], k) => {
       const p = E.outCubic(prog(t, 1.0 + k * 0.045, 0.6));
@@ -725,24 +740,7 @@ scene({
   },
 });
 
-// Friend groups, found in the reply network and named after what sets them apart.
-if ((DATA.squads || []).length) {
-  scene({
-    id: "squads", ch: "people", dur: 6, boardGlow: 0.9, pin: "rows",
-    build(r) {
-      r.append(h("div.scrim-mid"),
-        block(230, {}, kicker("THE SQUADS"), words("FRIEND GROUPS", "title", 0.2),
-          line("Groups who mostly reply to each other, found in the web and named after what sets them apart", 0.5, "small")),
-        h("div.abs.col", { style: { left: "56px", right: "56px", top: "520px", gap: "20px" } },
-          DATA.squads.map((sq, k) => an(h("div.frame.px", h("div.in.px", { style: { padding: "22px 28px" } },
-            h("div.row", { style: { justifyContent: "space-between", alignItems: "baseline", gap: "20px" } },
-              h("div.h3.acc", sq.name), h("div.tiny.white", { style: { whiteSpace: "nowrap" } }, `${sq.size} PEOPLE`)),
-            h("div.small", { style: { marginTop: "2px" } }, `They ${sq.why}`),
-            h("div.row.faces", { style: { marginTop: "14px" } }, sq.people.map((u, j) => avatar(u, 86, 0.7 + k * 0.3 + j * 0.05, 0.5, "ring"))))),
-            "left", 0.5 + k * 0.3, 0.7))));
-    },
-  });
-}
+// Friend groups cut from the Dec 8 pass per user request.
 
 // Reaction duos: for each reaction, the pair who traded it most, counting only what went both ways.
 const RD = (SOC.reaction_duos || []);

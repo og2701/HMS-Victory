@@ -145,10 +145,9 @@ piece("clock", g => {
       setInst(m, i, c.x, c.y, c.z, E.outBack(p), 0, c.ry, 0);
     }
     m.instanceMatrix.needsUpdate = true;
-    // The hand sweeps a full turn as the hours rise, then swings round to point at the busiest hour.
-    const sweep = E.inOutCubic(prog(t, 0.45, 1.9)) * Math.PI * 2;
+    // One continuous smooth sweep round the 24-hour clock straight to the busiest hour.
     const target = Math.PI * 2 + (peak / 24) * Math.PI * 2;
-    handPivot.rotation.y = -lerp(sweep, target, E.outBack(prog(t, 2.4, 0.9)));
+    handPivot.rotation.y = -E.inOutCubic(prog(t, 0.45, 2.85)) * target;
   };
 });
 
@@ -227,7 +226,7 @@ piece("coins", g => {
 // starts on the face in the centre and pulls back until the whole flag fits the frame.
 piece("mosaic", g => {
   const ids = DATA.wall;
-  const COLS = 32, ROWS = 16, S = 6.3, GAP = 6.75, Y0 = 60;
+  const COLS = 48, ROWS = 24, S = 4.2, GAP = 4.5, Y0 = 60;
   const cells = [];
   for (let cy = 0; cy < ROWS; cy++) for (let cx = 0; cx < COLS; cx++) {
     const dx = (cx - (COLS - 1) / 2) / 2, dy = cy - (ROWS - 1) / 2;

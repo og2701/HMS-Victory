@@ -116,7 +116,7 @@ canvas.layer { position: absolute; inset: 0; width: 1080px; height: 1920px; }
 .face.back { transform: rotateY(180deg); }
 .cardf { --s: 16px; position: absolute; inset: 0; padding: 5px; background: linear-gradient(150deg, #fff6, var(--acc) 30%, #6b3dff 60%, var(--acc) 85%, #fff6); }
 .cardf > .in { position: absolute; inset: 5px; background: linear-gradient(170deg, #1a1440, #0b0a1f 60%, #120d2c); overflow: hidden; }
-.sheen { position: absolute; inset: -40%; pointer-events: none; mix-blend-mode: screen; opacity: .9;
+.sheen { position: absolute; inset: -40%; max-width: none; pointer-events: none; mix-blend-mode: screen; opacity: .9;
   background: linear-gradient(115deg, transparent 38%, rgba(255, 255, 255, .0) 40%, rgba(255, 255, 255, .28) 46%, rgba(180, 140, 255, .32) 50%, rgba(80, 220, 255, .25) 54%, transparent 62%); }
 .cardback { position: absolute; inset: 0; display: grid; place-items: center;
   background: repeating-linear-gradient(45deg, #1b1250 0 14px, #120c38 14px 28px); }
@@ -174,13 +174,15 @@ canvas.layer { position: absolute; inset: 0; width: 1080px; height: 1920px; }
 .cval { text-align: center; font-stretch: 64%; font-weight: 900; font-size: 116px; line-height: 1; margin-top: 8px; color: var(--acc);
   filter: drop-shadow(0 0 22px color-mix(in srgb, var(--acc) 50%, transparent)); display: flex; justify-content: center; }
 .cline { text-align: center; font-size: 28px; line-height: 1.2; color: var(--mute); padding: 0 26px; margin-top: 10px; font-weight: 560; }
-.crun { position: absolute; left: 0; right: 0; bottom: 22px; text-align: center; font-family: "Pixel"; font-size: 15px; color: var(--dim);
-  padding: 0 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mrow { display: flex; align-items: baseline; gap: 34px; height: 116px; border-bottom: 2px solid rgba(255, 255, 255, .07); padding-top: 26px; box-sizing: border-box; }
+.crun { position: absolute; left: 0; right: 0; bottom: 18px; text-align: center; font-family: "Archivo", system-ui, sans-serif;
+  font-stretch: 86%; font-weight: 700; font-size: 21px; line-height: 1.15; color: #e2e7ff;
+  box-sizing: border-box; padding: 0 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crun-k { color: var(--mute); font-weight: 600; }
+.mrow { display: flex; align-items: baseline; gap: 28px; height: 96px; border-bottom: 2px solid rgba(255, 255, 255, .07); padding-top: 16px; box-sizing: border-box; }
 .mlab { font-family: "Pixel"; font-size: 28px; color: var(--acc); width: 110px; flex: none; }
-.mwords { display: flex; gap: 26px; align-items: baseline; overflow: hidden; }
-.mw { font-stretch: 80%; font-weight: 700; font-size: 50px; color: var(--mute); white-space: nowrap; }
-.mw.first { color: var(--white); font-weight: 900; font-size: 64px; }
+.mwords { display: flex; gap: 24px; align-items: baseline; overflow: hidden; }
+.mw { font-stretch: 80%; font-weight: 700; font-size: 44px; color: var(--mute); white-space: nowrap; }
+.mw.first { color: var(--white); font-weight: 900; font-size: 56px; }
 .llab { width: 210px; flex: none; font-stretch: 70%; font-weight: 900; font-size: 92px; line-height: 1; }
 .doclines { will-change: transform; }
 .doclines .dl { background: #1b1f33; margin-bottom: 14px; }
@@ -217,7 +219,7 @@ canvas.layer { position: absolute; inset: 0; width: 1080px; height: 1920px; }
 .cardslot.compact .cname { font-size: 31px; margin-top: 12px; }
 .cardslot.compact .cval { font-size: 82px; margin-top: 4px; }
 .cardslot.compact .cline { font-size: 23px; margin-top: 4px; }
-.cardslot.compact .crun { bottom: 14px; font-size: 13px; }
+.cardslot.compact .crun { bottom: 12px; font-size: 19px; }
 .cav.duo { gap: 14px; }
 .cname.two { white-space: normal; line-height: 1.1; font-size: 28px; max-height: 2.3em; overflow: hidden; }
 .cardslot.compact .cname.two { font-size: 25px; }
@@ -225,8 +227,19 @@ canvas.layer { position: absolute; inset: 0; width: 1080px; height: 1920px; }
 .tileart { display: flex; gap: 18px; align-items: flex-end; justify-content: center; margin-top: 34px; height: 130px; }
 .bob > span { display: block; }
 /* ---- the ring, the trio, squads, reaction duos, the crowd */
-.ringname { width: 180px; text-align: center; font-family: "Archivo"; font-weight: 800; font-size: 25px; line-height: 1.3; color: #fff;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 2px 6px #000; }
+.ringname { font-family: "Archivo"; font-weight: 800; font-size: 22px; line-height: 1.15; color: #fff;
+  white-space: normal; overflow: visible; text-overflow: clip; word-break: break-word; text-shadow: 0 2px 8px #000, 0 0 12px #000; }
+.bbgrid { position: absolute; left: 56px; right: 56px; top: 505px; display: flex; flex-wrap: wrap; justify-content: center; gap: 11px 14px; }
+.bbtile { width: 182px; box-sizing: border-box; background: rgba(14, 18, 38, .88); padding: 10px 8px 8px;
+  display: flex; flex-direction: column; align-items: center; gap: 7px; text-align: center; }
+.bbav { position: relative; display: flex; justify-content: center; }
+.bbtag { position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%); font-family: "Pixel"; font-size: 13px;
+  padding: 4px 7px; white-space: nowrap; opacity: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, .85); }
+.bbtag.ev { background: #ff2e4d; color: #fff; }
+.bbtag.fin { background: #2d5bff; color: #fff; }
+.bbtag.win { background: #ffc23d; color: #04050a; }
+.bbname { font-weight: 760; font-size: 19px; line-height: 1.15; color: var(--white); margin-top: 4px;
+  word-break: break-word; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ringcap { position: absolute; left: 0; right: 0; top: 0; text-align: center; background: rgba(4, 5, 10, .82); padding: 18px 24px; }
 .trilabel { width: 180px; text-align: center; background: rgba(4, 5, 10, .85); padding: 10px 12px; box-shadow: inset 0 0 0 3px var(--acc); }
 .faces > .av { margin-right: -14px; box-shadow: 0 0 0 4px #04050a; }

@@ -1633,7 +1633,7 @@ class Extract:
         self.out["words"] = {
             "by_month": by_month, "born": born[:8], "laugh": laugh, "emoji": emoji, "reactions": reacts,
             "longest": {"user": self.who(uid), "chars": chars, "day": day, "words": len(content.split()),
-                        "lines": [len(line) for line in content.split("\n")][:60]},
+                        "lines": [len(line) for line in content.split("\n")][:60], "text": content},
             "first": [{"user": self.who(f["user"]), "text": self.render_text(f["text"]),
                        "time": datetime.fromtimestamp(f["ts"], UK).strftime("%H:%M:%S")} for f in self.first_msgs[:3]],
         }
@@ -1919,11 +1919,37 @@ class Extract:
             return
         winner = next((u for u, s in housemates if s == "winner"), None)
         count = lambda t: self.q(f"SELECT COUNT(*) FROM {t}", db=self.db)[0][0]
+        evict_order = {}
+        for tid, in self.q("SELECT target_id FROM bb_events WHERE kind = 'evicted' ORDER BY at ASC", db=self.db):
+            k = str(tid)
+            if k not in evict_order:
+                evict_order[k] = len(evict_order) + 1
+        cast = []
+        for u, _ in housemates:
+            k = str(u)
+            uid = self.who(u) if self.shown(u) else "former"
+            cast.append({"user": uid, "evicted": evict_order.get(k), "winner": k == str(winner)})
+        cast.sort(key=lambda x: (x["evicted"] is None, x["evicted"] or 999, not x["winner"]))
+
+        def top_shown(sql):
+            for u, n in self.q(sql, db=self.db):
+                if self.shown(u):
+                    return {"user": self.who(u), "n": n}
+            return None
+
         self.out["big_brother"] = {
             "housemates": len(housemates), "winner": winner and self.shown(winner) and self.who(winner),
             "messages": count("bb_messages"), "votes": count("bb_votes"), "diary": count("bb_diary"),
             "rounds": count("bb_rounds"), "challenges": count("bb_challenges"),
             "started": self.bb_start, "ended": self.bb_end,
+            "evictions": len(evict_order),
+            "cast": cast,
+            "awards": {
+                "loudest": top_shown("SELECT user_id, COUNT(*) n FROM bb_messages GROUP BY user_id ORDER BY n DESC LIMIT 10"),
+                "diary_king": top_shown("SELECT user_id, COUNT(*) n FROM bb_diary GROUP BY user_id ORDER BY n DESC LIMIT 10"),
+                "most_nominated": top_shown("SELECT nominee_id, COUNT(*) n FROM bb_nominations GROUP BY nominee_id ORDER BY n DESC LIMIT 10"),
+                "most_voted": top_shown("SELECT nominee_id, COUNT(*) n FROM bb_votes GROUP BY nominee_id ORDER BY n DESC LIMIT 10"),
+            },
         }
 
     def server(self):
@@ -1941,10 +1967,12 @@ class Extract:
                               "days_covered": len(rows), "first_day": min((r[0] for r in rows), default=None),
                               "members": members}
 
-    def wall(self, n=512):
+    def wall(self, n=1152):
         rows = self.q("SELECT user_id, COUNT(*) k FROM messages WHERE ts >= ? AND ts < ? AND is_bot = 0 "
-                      "GROUP BY user_id ORDER BY k DESC LIMIT ?", (self.lo, self.hi, n * 2))
-        ids = [str(u) for u, _ in rows if self.shown(u)][:n]
+                      "GROUP BY user_id ORDER BY k DESC LIMIT ?", (self.lo, self.hi, n * 4))
+        people = self.discord["people"]
+        ids = [str(u) for u, _ in rows
+               if self.shown(u) and "/embed/avatars/" not in people.get(str(u), {}).get("avatar", "")][:n]
         self.out["wall"] = ids
         self.featured.update(int(i) for i in ids)
 
