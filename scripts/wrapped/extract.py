@@ -30,6 +30,9 @@ from zoneinfo import ZoneInfo
 UK = ZoneInfo("Europe/London")
 VOICE_NOTE = 1 << 13  # MessageFlags.is_voice_message
 TEST_ACCOUNTS = {818885214189256714}
+EXCLUDED_PAIRS = {
+    frozenset((355962189175324674, 447010711936303115)),
+}
 HMS_VICTORY = 1171842947440967770  # the bot
 DEVELOPER = 404634271861571584  # who builds it: its updates, and its no-reason server changes, are theirs  # the developer's test account, kept off the bot's own leaderboards too
 PERSONAL_MIN, VIDEO_MIN = 10, 50  # messages this year for a personal card, and for a personal video
@@ -193,6 +196,9 @@ class Extract:
     def shown(self, uid):
         """People the video may name: current members of the server, never bots."""
         return uid is not None and int(uid) in self.members
+
+    def pair_blocked(self, a, b):
+        return a is not None and b is not None and frozenset((int(a), int(b))) in EXCLUDED_PAIRS
 
     # ------------------------------------------------------------------ chat, one pass
     def scan_messages(self):
@@ -563,7 +569,7 @@ class Extract:
         # Frenemies: insults traded both ways (three at least each way), among people who never stop talking.
         jab = self.jabs
         duos = sorted(((jab[(a, b)] + jab[(b, a)], a, b) for (a, b) in {tuple(sorted(k)) for k in jab}
-                       if min(jab[(a, b)], jab[(b, a)]) >= 3 and self.shown(a) and self.shown(b)), reverse=True)
+                       if min(jab[(a, b)], jab[(b, a)]) >= 3 and self.shown(a) and self.shown(b) and not self.pair_blocked(a, b)), reverse=True)
         if duos:
             n, a, b = duos[0]
             talk = self.pairs[(a, b)] + self.pairs[(b, a)]
@@ -575,7 +581,7 @@ class Extract:
                 "SELECT r.user_id, r.author_id, SUM(CASE WHEN r.action = 'add' THEN 1 ELSE -1 END) FROM reactions r JOIN messages m "
                 "ON m.message_id = r.message_id WHERE m.ts >= ? AND m.ts < ? AND r.emoji IN (%s) GROUP BY 1, 2"
                 % ",".join("?" * len(HEARTS)), (self.lo, self.hi, *HEARTS)):
-            if n > 0 and reactor != author and self.shown(reactor) and self.shown(author):
+            if n > 0 and reactor != author and self.shown(reactor) and self.shown(author) and not self.pair_blocked(reactor, author):
                 hearts[(reactor, author)] = n
         simps = [(n, n, a) for (a, b), n in hearts.most_common(3)]
         target = {a: b for (a, b), _ in hearts.most_common(3)}
@@ -834,7 +840,7 @@ class Extract:
             # each kind's top person (people can come up more than once), the five that stand out most
             options = []
             for a in angles:
-                other, n = next(((o, n) for o, n in index[u][a].most_common(4) if self.shown(o)), (None, 0))
+                other, n = next(((o, n) for o, n in index[u][a].most_common(6) if self.shown(o) and not self.pair_blocked(u, o)), (None, 0))
                 if other and n >= 3:
                     options.append((n / typical[a], a, other, n))
             return [{"k": a, **ref(other, n)} for _, a, other, n in sorted(options, reverse=True)[:5]]
@@ -1437,7 +1443,8 @@ class Extract:
                 return 0.0, None
             c_cos = sum((cu[k] / nu) * (cv[k] / nv) for k in common)
             mutual_candidates = [
-                (min(cu[k], cv[k]), k) for k in common if cu[k] >= 5 and cv[k] >= 5
+                (min(cu[k], cv[k]), k) for k in common
+                if cu[k] >= 5 and cv[k] >= 5 and not self.pair_blocked(u, k) and not self.pair_blocked(v, k)
             ]
             best_m = max(mutual_candidates)[1] if mutual_candidates else None
             return min(1.0, math.sqrt(max(0.0, c_cos)) * 1.25), best_m
@@ -1541,6 +1548,8 @@ class Extract:
         all_pairs = []
         for idx_i, u_a in enumerate(twin_pool):
             for u_b in twin_pool[idx_i + 1:]:
+                if self.pair_blocked(u_a, u_b):
+                    continue
                 m_ab = pair_metrics(u_a, u_b)
                 if m_ab[0] > 0.25:
                     all_pairs.append((m_ab[0], u_a, u_b, m_ab))
@@ -1568,7 +1577,7 @@ class Extract:
             else:
                 best = None
                 for cand_v in twin_pool:
-                    if cand_v == u:
+                    if cand_v == u or self.pair_blocked(u, cand_v):
                         continue
                     m_cand = pair_metrics(u, cand_v)
                     if not best or m_cand[0] > best[0]:
@@ -1731,9 +1740,11 @@ class Extract:
             busy = max(days.items(), key=lambda kv: kv[1]) if days else None
             top_dow = DOW_NAMES[max(range(7), key=lambda d: dow_arr[d])] if days else None
             hrs = self.hours.get(u, [0] * 24)
-            mate = max(((min(n, ins[u].get(x, 0)), x) for x, n in outs[u].items() if self.shown(x)), default=(0, None))
-            you_reply, reply_you = most(outs[u]), most(ins[u])
-            fan = max(((n, a) for (a, b), n in fans.items() if b == u and self.shown(a)), default=(0, None))
+            mate = max(((min(n, ins[u].get(x, 0)), x) for x, n in outs[u].items()
+                        if self.shown(x) and not self.pair_blocked(u, x)), default=(0, None))
+            you_reply = max(((x, n) for x, n in outs[u].items() if not self.pair_blocked(u, x)), key=lambda kv: kv[1], default=(None, 0))
+            reply_you = max(((x, n) for x, n in ins[u].items() if not self.pair_blocked(u, x)), key=lambda kv: kv[1], default=(None, 0))
+            fan = max(((n, a) for (a, b), n in fans.items() if b == u and self.shown(a) and not self.pair_blocked(u, a)), default=(0, None))
             top_e = emoji[u].most_common(1)
             sw = top_swear.get(u)
             lm = longest_msg.get(u)
@@ -1838,9 +1849,9 @@ class Extract:
             both[(min(a, b), max(a, b))] += n
         self.both = both
         duos = [{"a": self.who(a), "b": self.who(b), "n": n, "ab": pairs[(a, b)], "ba": pairs[(b, a)]}
-                for (a, b), n in both.most_common(5)]
-        one_way = sorted(((n / (pairs.get((b, a), 0) + 1), a, b, n) for (a, b), n in pairs.items() if n >= 200),
-                         reverse=True)[:3]
+                for (a, b), n in both.most_common(10) if not self.pair_blocked(a, b)][:5]
+        one_way = sorted(((n / (pairs.get((b, a), 0) + 1), a, b, n) for (a, b), n in pairs.items()
+                          if n >= 200 and not self.pair_blocked(a, b)), reverse=True)[:3]
 
         fans = Counter()
         emoji_dir = defaultdict(Counter)
@@ -1848,7 +1859,7 @@ class Extract:
                 "SELECT r.user_id, r.author_id, r.emoji, r.emoji_id, COUNT(*) FROM reactions r JOIN messages m "
                 "ON m.message_id = r.message_id WHERE m.ts >= ? AND m.ts < ? AND r.action = 'add' GROUP BY 1, 2, 3, 4",
                 (self.lo, self.hi)):
-            if reactor == author or not (self.shown(reactor) and self.shown(author)):
+            if reactor == author or not (self.shown(reactor) and self.shown(author)) or self.pair_blocked(reactor, author):
                 continue
             fans[(reactor, author)] += n
             emoji_dir[(emoji, eid)][(reactor, author)] += n
@@ -1886,7 +1897,7 @@ class Extract:
         out = []
 
         def duo(key, title, line, scores, fmt=lambda v: f"{v:,}", minimum=1):
-            ranked = sorted(((v, p) for p, v in scores.items() if v >= minimum), reverse=True)
+            ranked = sorted(((v, p) for p, v in scores.items() if v >= minimum and not self.pair_blocked(p[0], p[1])), reverse=True)
             if not ranked:
                 return
             v, (a, b) = ranked[0]
@@ -1936,9 +1947,11 @@ class Extract:
             for j in range(i + 1, len(top)):
                 b = top[j]
                 ab = self.both.get((min(a, b), max(a, b)), 0)
-                if ab < 300 or (best and ab <= best[0]):
+                if ab < 300 or (best and ab <= best[0]) or self.pair_blocked(a, b):
                     continue
                 for c in top[j + 1:]:
+                    if self.pair_blocked(a, c) or self.pair_blocked(b, c):
+                        continue
                     w = min(ab, self.both.get((min(a, c), max(a, c)), 0), self.both.get((min(b, c), max(b, c)), 0))
                     if not best or w > best[0]:
                         best = (w, a, b, c)
@@ -2534,7 +2547,7 @@ class Extract:
         chat = flow("Chatting activity%")
         pays = self.q("SELECT payer_id, recipient_id, amount, timestamp FROM pay_transfers WHERE timestamp >= ? "
                       "AND timestamp < ?", (lo, hi), db=self.db)
-        pays = [p for p in pays if self.shown(p[0]) and self.shown(p[1])]
+        pays = [p for p in pays if self.shown(p[0]) and self.shown(p[1]) and not self.pair_blocked(p[0], p[1])]
         biggest = max(pays, key=lambda p: p[2]) if pays else None
         returned = biggest and any(p[0] == biggest[1] and p[1] == biggest[0] and p[2] == biggest[2]
                                    and abs(p[3] - biggest[3]) < 86400 for p in pays)
