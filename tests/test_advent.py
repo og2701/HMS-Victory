@@ -1555,10 +1555,10 @@ def _snow_setup(adv, monkeypatch, live):
     return guild
 
 
-def test_snowball_is_door_15_with_the_frost_role():
+def test_snowball_is_door_12_with_the_frost_role():
     import config
     from lib.features import advent
-    assert config.ADVENT_DOOR_REWARDS[15] == "snowball" and advent.door_kind(15) == "snowball"
+    assert config.ADVENT_DOOR_REWARDS[12] == "snowball" and advent.door_kind(12) == "snowball"
     assert config.ADVENT_FROST_ROLE == 1579555406664175782 and config.ADVENT_SNOWBALLS == 2
     assert config.ADVENT_FROST_ROLE not in config.ADVENT_FESTIVE_ROLES.values()
 
@@ -1702,3 +1702,176 @@ def test_stats_counts_snowballs(adv, monkeypatch):
     assert s["kind"] == "snowball" and s["frosted"] == 3 and s["paid"] == 0
     text = st.stats_text(s, {})
     assert "snowballs to throw" in text and "**3** snowballs hit" in text and "UKPence" not in text
+
+
+# --- lump of coal (door 15): a dud door, one member wears Coal for 4 hours ---------------------------
+
+def _coal_setup(adv, monkeypatch, live):
+    import config
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {15: "coal"})
+    monkeypatch.setattr(config, "ADVENT_COAL_ROLE", 888)
+    monkeypatch.setattr(config, "ADVENT_COAL_HOURS", 4)
+    monkeypatch.setattr(config, "ADVENT_MODE", "live" if live else "test")
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 15)
+    guild = _Guild(888)
+    guild.role.name, guild.role.colour, guild.role.secondary_colour = "Coal", 0xA8A39C, 0x4A4744
+    for uid in (42, 7, 8):
+        guild.members[uid] = _Member(uid)
+    guild.members[99] = _Member(99, bot=True)
+    return guild
+
+
+def test_coal_is_door_15_for_four_hours():
+    import config
+    from lib.features import advent
+    assert config.ADVENT_DOOR_REWARDS[15] == "coal" and advent.door_kind(15) == "coal"
+    assert config.ADVENT_COAL_ROLE == 1579817154600108083 and config.ADVENT_COAL_HOURS == 4 and "coal" in advent.DOOR_KINDS
+    assert config.ADVENT_COAL_ROLE not in (config.ADVENT_FROST_ROLE, *config.ADVENT_FESTIVE_ROLES.values())
+
+
+def test_coal_opens_with_one_lump_and_pays_nothing(adv, monkeypatch):
+    paid = []
+    monkeypatch.setattr(adv, "_pay", lambda *a: paid.append(a) or True)
+    guild = _coal_setup(adv, monkeypatch, live=True)
+    r = _run(adv.open_door(_client(guild), 42, 15))
+    assert r["outcome"] == "opened" and r["kind"] == "coal" and r["amount"] == 0 and paid == []
+    assert r["data"]["left"] == 1 and r["data"]["hits"] == [] and r["data"]["roleName"] == "Coal"
+    assert r["data"]["roleColours"] == ["#a8a39c", "#4a4744"] and r["data"]["hours"] == 4
+    assert "lump of coal" in r["text"] and "4 hours" in r["text"]
+    assert guild.members[42].roles == [] and adv.load_state("live")["expiries"] == []
+
+
+def test_coal_live_gives_coal_for_four_hours_and_the_sweep_takes_it_off(adv, monkeypatch):
+    import time
+    from lib.features import advent_rewards
+    import config
+    sent = []
+    ch = SimpleNamespace(send=AsyncMock(side_effect=lambda *a, **k: sent.append((a, k))))
+    monkeypatch.setattr(config, "ADVENT_GIFT_ANNOUNCE_CHANNEL", 123)
+    monkeypatch.setattr(adv, "_channel", AsyncMock(return_value=ch))
+    guild = _coal_setup(adv, monkeypatch, live=True)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 15))
+    for bad, why in ((guild.members[42], "yourself"), (guild.members[99], "Bots")):
+        with pytest.raises(advent_rewards.CoalError, match=why):
+            _run(advent_rewards.give_coal(c, 42, bad, 15))
+    guild.members[8].roles.append(guild.role)                    # already sooty, from someone else
+    with pytest.raises(advent_rewards.CoalError, match="already has a lump"):
+        _run(advent_rewards.give_coal(c, 42, guild.members[8], 15))
+    guild.members[8].roles.clear()
+    before = time.time()
+    g = _run(advent_rewards.give_coal(c, 42, guild.members[7], 15))
+    assert g["left"] == 0 and not g["test"] and guild.members[7].roles == [guild.role]
+    assert "4 hours" in g["text"]
+    with pytest.raises(advent_rewards.CoalError, match="already given"):         # one lump per opener
+        _run(advent_rewards.give_coal(c, 42, guild.members[8], 15))
+    assert guild.members[8].roles == [] and guild.members[42].roles == []
+    # announced without pings, and DMed naming who gave it
+    assert len(sent) == 1 and "<@7>" in sent[0][0][0] and "m42" in sent[0][0][0]
+    assert sent[0][1]["allowed_mentions"].users is False
+    dm = guild.members[7].dms[0]
+    assert "lump of coal" in dm and "m42" in dm and "window 15" in dm and "next 4 hours" in dm
+    # the expiry is 4 hours on, not midnight, and it's in the state file
+    exp = adv.load_state("live")["expiries"]
+    assert len(exp) == 1 and exp[0]["user_id"] == 7 and exp[0]["role_id"] == 888
+    assert before + 4 * 3600 - 2 <= exp[0]["at"] <= time.time() + 4 * 3600 + 2 and g["until"] == int(exp[0]["at"])
+    # opening again shows who got it
+    again = _run(adv.open_door(c, 42, 15))
+    assert again["outcome"] == "already" and [h["to"] for h in again["data"]["hits"]] == ["7"]
+    assert "m7" in again["text"]
+    w = {x["day"]: x for x in adv.view_for(42)["windows"]}[15]
+    assert w["kind"] == "coal" and w["left"] == 0 and w["roleName"] == "Coal" and w["hits"][0]["until"] == g["until"]
+    # not yet: the 5-minute sweep leaves it; 4 hours on it comes off
+    assert _run(advent_rewards.sweep_expiries(c, now=exp[0]["at"] - 60)) == 0
+    assert guild.members[7].roles == [guild.role]
+    assert _run(advent_rewards.sweep_expiries(c, now=exp[0]["at"] + 1)) == 1
+    assert guild.members[7].roles == [] and adv.load_state("live")["expiries"] == []
+
+
+def test_coal_test_mode_changes_nothing(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild = _coal_setup(adv, monkeypatch, live=False)
+    c = _client(guild)
+    r = _run(adv.open_door(c, 42, 15))
+    assert "Test mode" in r["text"] and r["data"]["left"] == 1
+    g = _run(advent_rewards.give_coal(c, 42, guild.members[7], 15))
+    assert g["test"] and "Test mode" in g["text"] and g["left"] == 0
+    assert guild.members[7].roles == [] and guild.members[7].dms == [] and adv.load_state()["expiries"] == []
+
+
+def test_coal_missing_role_falls_back_and_errors(adv, monkeypatch):
+    paid = []
+    monkeypatch.setattr(adv, "_pay", lambda uid, amount, day: paid.append((uid, amount)) or True)
+    guild = _coal_setup(adv, monkeypatch, live=True)
+    guild.role = SimpleNamespace(id=1)                         # Coal has gone missing
+    r = _run(adv.open_door(_client(guild), 42, 15))
+    assert len(paid) == 1 and "instead" in r["text"]
+    from lib.features import advent_rewards
+    with pytest.raises(advent_rewards.CoalError):
+        _run(advent_rewards.give_coal(_client(guild), 42, guild.members[7], 15))
+
+
+def test_coal_failed_role_gives_the_lump_back(adv, monkeypatch):
+    import discord
+    from lib.features import advent_rewards
+    guild = _coal_setup(adv, monkeypatch, live=True)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 15))
+
+    async def boom(role, reason=None):
+        raise discord.HTTPException(SimpleNamespace(status=500, reason="x"), "nope")
+    guild.members[7].add_roles = boom
+    with pytest.raises(advent_rewards.CoalError, match="didn't land"):
+        _run(advent_rewards.give_coal(c, 42, guild.members[7], 15))
+    w = {x["day"]: x for x in adv.view_for(42)["windows"]}[15]
+    assert w["left"] == 1 and w["hits"] == [] and adv.load_state("live")["expiries"] == []
+
+
+def test_coal_needs_a_coal_door(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild = _coal_setup(adv, monkeypatch, live=False)
+    with pytest.raises(advent_rewards.CoalError, match="hasn't got any coal"):
+        _run(advent_rewards.give_coal(_client(guild), 42, guild.members[7], 15))     # not opened
+
+
+def test_api_coal(adv, monkeypatch):
+    from lib.activities import advent_web
+    guild = _coal_setup(adv, monkeypatch, live=False)
+    app = _api(adv, monkeypatch, guild)
+    _call(advent_web.open_window, _Req(app, 42, {"day": 15}))
+    assert _call(advent_web.coal, _Req(app, 42, {"day": 15}))[0] == 400
+    assert _call(advent_web.coal, _Req(app, 42, {"day": 15, "to": "42"}))[0] == 422
+    assert _call(advent_web.coal, _Req(app, 42, {"day": 15, "to": "555"}))[0] == 422   # not in the server
+    status, body = _call(advent_web.coal, _Req(app, 42, {"day": 15, "to": "7"}))
+    assert status == 200 and body["coal"]["to"] == "7" and body["coal"]["left"] == 0
+    w = {x["day"]: x for x in body["advent"]["windows"]}[15]
+    assert [h["to"] for h in w["hits"]] == ["7"] and w["left"] == 0 and w["throws"] == 1
+    assert _call(advent_web.coal, _Req(app, 42, {"day": 15, "to": "8"}))[0] == 422
+
+
+def test_grid_coal_picker_gives_one(adv, monkeypatch):
+    guild = _coal_setup(adv, monkeypatch, live=False)
+    _run(adv.open_door(_client(guild), 42, 15))
+    view = adv.CoalView(42, 15)
+    assert view.pick.max_values == 1
+    edits = []
+    view.pick = SimpleNamespace(values=[guild.members[7]])
+    inter = SimpleNamespace(client=_client(guild), response=SimpleNamespace(
+        edit_message=AsyncMock(side_effect=lambda **k: edits.append(k)), send_message=AsyncMock()))
+    _run(view._picked(inter))
+    assert "Coal" in edits[0]["content"]
+
+
+def test_stats_counts_coal(adv, monkeypatch):
+    import config
+    st = _stats_mod(adv, monkeypatch)
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {15: "coal"})
+    state = {"opens": {"1": {"15": 0}, "2": {"15": 0}, "3": {"15": 0}},
+             "rewards": {"1": {"15": {"kind": "coal", "hits": [{"to": 5}]}},
+                         "2": {"15": {"kind": "coal", "hits": [{"to": 7}]}},
+                         "3": {"15": {"kind": "coal", "hits": []}}}}
+    s = st.day_stats(state, 15)
+    assert s["kind"] == "coal" and s["coaled"] == 2 and s["coal_open"] == 1 and s["paid"] == 0
+    text = st.stats_text(s, {})
+    assert "lump of coal" in text and "**2** lumps of coal given" in text and "1 not given yet" in text
+    assert "UKPence" not in text

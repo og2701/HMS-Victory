@@ -29,7 +29,7 @@ KIND_LABELS = {"ukp": "🪙 UKPence", "holly_ivy": "🌿 a festive role colour",
                "vic_pass": "🎟️ a pass to switch Vic on", "banner": "🖼️ their face on the server banner",
                "choice": "🪙 Shutcoins or UKPence, their pick", "gift_shutcoins": "🎁 Shutcoins to give away",
                "museum": "🖼️ their most-reacted message, framed",
-               "snowball": "❄️ snowballs to throw"}
+               "snowball": "❄️ snowballs to throw", "coal": "🪨 a lump of coal to give someone"}
 
 
 def stats_on() -> bool:
@@ -60,6 +60,7 @@ def day_stats(state: dict, day: int) -> dict:
     """Who opened window `day` and what it paid, from a (live) state."""
     openers, paid, gifts_given, gifts_open, holly, fallbacks, passes, pending = [], 0, 0, 0, 0, 0, 0, 0
     banner, picked_coins, picked_ukp, unpicked, shutcoins, frosted = 0, 0, 0, 0, 0, 0
+    coaled, coal_open = 0, 0
     framed = 0
     role_name = None
     kinds = set()
@@ -104,6 +105,11 @@ def day_stats(state: dict, day: int) -> dict:
             framed += 1 if r.get("exhibit") else 0
         elif kind == "snowball":
             frosted += len(r.get("hits") or [])
+        elif kind == "coal":
+            if r.get("hits"):
+                coaled += len(r["hits"])
+            else:
+                coal_open += 1
         elif kind == "vic_pass":
             if r.get("pass_id"):
                 passes += 1
@@ -118,7 +124,7 @@ def day_stats(state: dict, day: int) -> dict:
             "gifts_given": gifts_given, "gifts_open": gifts_open, "holly": holly, "fallbacks": fallbacks,
             "passes": passes, "passes_pending": pending, "banner": banner, "role_name": role_name,
             "picked_shutcoins": picked_coins, "picked_ukp": picked_ukp, "unpicked": unpicked, "shutcoins": shutcoins,
-            "framed": framed, "frosted": frosted, "unique": unique}
+            "framed": framed, "frosted": frosted, "coaled": coaled, "coal_open": coal_open, "unique": unique}
 
 
 def _clean(name: str) -> str:
@@ -168,6 +174,13 @@ def stats_text(s: dict, names: dict, late: bool = False) -> str:
     elif s["kind"] == "snowball":
         lines.append(f"**{s.get('frosted', 0):,}** snowball{'' if s.get('frosted') == 1 else 's'} hit, "
                      "each one Frost until midnight.")
+        if s["paid"]:
+            lines.append(paid + ".")
+    elif s["kind"] == "coal":
+        hours = getattr(config, "ADVENT_COAL_HOURS", 4)
+        lines.append(f"**{s.get('coaled', 0):,}** lump{'' if s.get('coaled') == 1 else 's'} of coal given, "
+                     f"each one Coal for {hours} hours"
+                     + (f", {s['coal_open']:,} not given yet." if s.get("coal_open") else "."))
         if s["paid"]:
             lines.append(paid + ".")
     elif s["kind"] == "vic_pass":

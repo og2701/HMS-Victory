@@ -29,6 +29,11 @@
              the state file's expiries and swept like the festive roles. Each hit is announced (no pings) in
              ADVENT_GIFT_ANNOUNCE_CHANNEL and DMed to the member hit. No UKPence, unless there's no Frost role,
              when the door falls back to the usual prize.
+  coal       a dud door: the opener gives one lump of coal to a member they pick (not themself, not a bot, not
+             someone already wearing Coal). They wear ADVENT_COAL_ROLE (Coal) for ADVENT_COAL_HOURS (4), not until
+             midnight, kept in the state file's expiries and swept like the rest. Announced (no pings) in
+             ADVENT_GIFT_ANNOUNCE_CHANNEL and DMed to them, naming who gave it. No UKPence, unless there's no Coal
+             role, when the door falls back to the usual prize.
   choice     the opener picks: ADVENT_CHOICE_SHUTCOINS (1 to 5) Shutcoins or the usual 50 to 100 UKPence,
              rolled when they pick (choose()). Paid once; until they pick it waits, any day.
 
@@ -108,6 +113,8 @@ async def grant(client, user_id: int, day: int, kind: str, amount: int, already:
         return await _museum(client, user_id, day, already)
     if kind == "snowball":
         return await _snowball(client, user_id, day)
+    if kind == "coal":
+        return await _coal(client, user_id, day)
     return Grant("")
 
 
@@ -743,6 +750,172 @@ async def _dm_snowball(client, thrower_id: int, target, day: int) -> None:
                           f"You're wearing the Frost role colour until midnight.", allowed_mentions=NO_PINGS)
     except (discord.HTTPException, AttributeError):
         log.info("advent: couldn't DM a snowball to %s", getattr(target, "id", target))
+
+
+# ---------------------------------------------------------------------------
+# Lump of coal: a dud door; the opener gives one member the Coal role for a few hours
+# ---------------------------------------------------------------------------
+
+COAL_NAME = "Coal"
+COAL_LUMPS = 1                                     # one lump per opener
+
+
+def coal_hours() -> float:
+    return max(0.25, float(getattr(config, "ADVENT_COAL_HOURS", 4) or 4))
+
+
+def _hours_words() -> str:
+    h = coal_hours()
+    n = int(h) if float(h).is_integer() else h
+    return f"{n} hour{'' if n == 1 else 's'}"
+
+
+def _coal_role(client):
+    guild = _guild(client)
+    rid = int(getattr(config, "ADVENT_COAL_ROLE", 0) or 0)
+    return guild.get_role(rid) if guild is not None and rid else None
+
+
+def coal_view(r: dict) -> dict:
+    """A coal door's record as the page shows it: who got the lump (and until when), whether it's still to give,
+    the role and how long it lasts."""
+    hits = [{"to": str(h["to"]), "name": h.get("name"), "until": h.get("until")} for h in r.get("hits") or []]
+    throws = int(r.get("throws") or COAL_LUMPS)
+    return {"hits": hits, "throws": throws, "left": max(0, throws - len(hits)), "hours": coal_hours(),
+            "roleName": r.get("role_name") or COAL_NAME, "roleColours": list(r.get("role_colours") or [])}
+
+
+def _coal_text(v: dict) -> str:
+    if not v["hits"]:
+        return (f"A lump of coal. Nothing for you, but you can give it to someone: they'll wear the {v['roleName']} "
+                f"role colour for {_hours_words()}." + (" Test mode, so nobody gets the role." if adv.is_test() else ""))
+    name = discord.utils.escape_markdown(v["hits"][0].get("name") or "someone")
+    return f"You gave your lump of coal to {name}."
+
+
+async def _coal(client, user_id: int, day: int) -> Grant:
+    """Opening the door hands over the lump; give_coal() does the giving. No Coal role on the server (live) means
+    there's nothing to give, so the door falls back to UKPence."""
+    role = _coal_role(client)
+    if role is None and not adv.is_test():
+        log.warning("advent: Coal role %s not found", getattr(config, "ADVENT_COAL_ROLE", 0))
+        return Grant("", ok=False)
+    look = role_look(role) if role is not None else {"role_name": COAL_NAME, "role_colours": []}
+    if look["role_name"] == HOLLY_NAME:
+        look["role_name"] = COAL_NAME
+    async with adv._open_lock:
+        state = adv.load_state()
+        r = adv.reward_of(state, user_id, day)
+        if r.get("fallback"):
+            return Grant(f"This one gave you {int(r['fallback']):,} UKPence.")
+        if "throws" not in r:                     # first open: the lump, and the role's look for the page
+            r = adv.set_reward(state, user_id, day, throws=COAL_LUMPS, hits=[], **look)
+            adv.save_state(state)
+    v = coal_view(r)
+    return Grant(_coal_text(v), data=v)
+
+
+class CoalError(Exception):
+    pass
+
+
+def coal_error(giver_id: int, target) -> Optional[str]:
+    if target is None:
+        return "Pick someone first."
+    if int(target.id) == int(giver_id):
+        return "You can't give it to yourself. Pick someone else."
+    if getattr(target, "bot", False):
+        return "Bots have no stocking to put it in. Pick a person."
+    if getattr(target, "guild", None) is None and not hasattr(target, "joined_at"):
+        return "They need to be in the server."
+    return None
+
+
+async def give_coal(client, giver_id: int, target, day: int) -> dict:
+    """Give `target` (a guild member) window `day`'s lump of coal: the Coal role for ADVENT_COAL_HOURS (live), its
+    expiry in the state file, an announcement without pings and a DM naming the giver. Raises CoalError with a
+    message to show. Someone already wearing Coal (from anyone) can't get another: pick someone else.
+
+    Returns {to, name, left, until, test, text}."""
+    error = coal_error(giver_id, target)
+    if error:
+        raise CoalError(error)
+    role = _coal_role(client)
+    live = not adv.is_test()
+    if live and role is None:
+        raise CoalError("The coal's gone up the chimney: the Coal role is missing. Tell an operator.")
+    if role is not None and role in (getattr(target, "roles", None) or []):
+        raise CoalError(f"{getattr(target, 'display_name', 'They')} already has a lump of coal. Pick someone else.")
+    now = time.time()
+    until = int(now + coal_hours() * 3600)
+    hit = {"to": int(target.id), "name": getattr(target, "display_name", None), "at": int(now), "until": until}
+    async with adv._open_lock:
+        state = adv.load_state()
+        r = adv.reward_of(state, giver_id, day)
+        if day not in adv.opened(state, giver_id) or r.get("kind") != "coal" or r.get("fallback"):
+            raise CoalError("That window hasn't got any coal in it.")
+        v = coal_view(r)
+        if v["left"] <= 0:
+            raise CoalError("You've already given your lump of coal away.")
+        hits = list(r.get("hits") or []) + [hit]          # held now, so a double-press can't give a second
+        adv.set_reward(state, giver_id, day, hits=hits, throws=v["throws"])
+        adv.save_state(state)
+    if live:
+        try:
+            await target.add_roles(role, reason=f"Advent calendar: a lump of coal from window {day}")
+        except discord.HTTPException:
+            log.exception("advent: could not give coal to %s", target.id)
+            async with adv._open_lock:                    # give the lump back
+                state = adv.load_state()
+                r = adv.reward_of(state, giver_id, day)
+                adv.set_reward(state, giver_id, day,
+                               hits=[h for h in r.get("hits") or [] if int(h["to"]) != int(target.id)])
+                adv.save_state(state)
+            raise CoalError("The coal didn't land. Try again in a bit.")
+        async with adv._open_lock:
+            state = adv.load_state()
+            adv.add_expiry(state, "role", until, user_id=int(target.id), role_id=role.id,
+                           guild_id=getattr(_guild(client), "id", config.GUILD_ID))
+            adv.save_state(state)
+    name = getattr(target, "display_name", None)
+    hours = _hours_words()
+    log.info("advent[%s]: %s gave %s a lump of coal (window %s)", adv.mode(), giver_id, target.id, day)
+    if live:
+        await _announce_coal(client, giver_id, target, day)
+        await _dm_coal(client, giver_id, target, day)
+        text = f"🪨 Done. {name or 'They'} is wearing Coal for the next {hours}."
+    else:
+        text = f"🪨 Done. Live, {name or 'they'} would wear Coal for {hours}. Test mode, so no role was given."
+    return {"to": str(target.id), "name": name, "left": v["left"] - 1, "until": until, "test": not live, "text": text}
+
+
+async def _announce_coal(client, giver_id: int, target, day: int) -> None:
+    cid = int(getattr(config, "ADVENT_GIFT_ANNOUNCE_CHANNEL", 0) or 0)
+    if not cid or client is None:
+        return
+    ch = await adv._channel(client, cid)
+    if ch is None:
+        return
+    guild = _guild(client)
+    giver = guild.get_member(int(giver_id)) if guild else None
+    name = discord.utils.escape_markdown(getattr(giver, "display_name", "Someone"))
+    try:
+        await ch.send(f"🪨 **{name}** opened advent window {day} and gave <@{target.id}> a lump of coal. "
+                      f"They're sooty for the next {_hours_words()}.", allowed_mentions=NO_PINGS)
+    except discord.HTTPException:
+        log.exception("advent: could not announce a lump of coal")
+
+
+async def _dm_coal(client, giver_id: int, target, day: int) -> None:
+    guild = _guild(client) if client is not None else None
+    giver = guild.get_member(int(giver_id)) if guild else None
+    name = discord.utils.escape_markdown(getattr(giver, "display_name", "Someone"))
+    try:
+        await target.send(f"🪨 **{name}** opened window {day} of the advent calendar and gave you a lump of coal. "
+                          f"You're wearing the Coal role colour for the next {_hours_words()}.",
+                          allowed_mentions=NO_PINGS)
+    except (discord.HTTPException, AttributeError):
+        log.info("advent: couldn't DM a lump of coal to %s", getattr(target, "id", target))
 
 
 # ---------------------------------------------------------------------------

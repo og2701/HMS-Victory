@@ -8,6 +8,7 @@ rolls a prize or keeps the truth itself.
   POST /advent/open         {day}: open a window; answers {result, advent}
   POST /advent/gift         {day, to}: give a gift door's prize to a member
   POST /advent/snowball {day, to}: throw one of a snowball door's snowballs at a member
+  POST /advent/coal {day, to}: give a coal door's lump of coal to a member (the Coal role for a few hours)
   POST /advent/choose       {day, pick: shutcoins|ukp}: a choice door's pick
   GET  /advent/people?q=    members to give it to (not you, not bots)
   GET  /advent/museum/<day> a museum door's picture (PNG): your own framed message, drawn once and cached
@@ -156,6 +157,31 @@ async def snowball(request):
     return _json({"snowball": hit, "advent": advent.view_for(uid)})
 
 
+async def coal(request):
+    from lib.activities import server
+    from lib.features import advent_rewards
+    uid, err = _who(request)
+    if err is not None:
+        return err
+    body = await _body(request)
+    day, to = _day(body), str(body.get("to") or "")
+    if day is None or not to.isdigit():
+        return _error("Pick who gets the coal.", 400)
+    client = request.app[server.CLIENT]
+    guild = client.get_guild(config.GUILD_ID)
+    target = guild.get_member(int(to)) if guild else None
+    if target is None:
+        return _error("They need to be in the server.", 422)
+    try:
+        given = await advent_rewards.give_coal(client, uid, target, day)
+    except advent_rewards.CoalError as e:
+        return _error(str(e), 422)
+    except Exception:
+        log.error("advent coal failed", exc_info=True)
+        return _error("Something went wrong. The coal's still yours to give; try again.", 500)
+    return _json({"coal": given, "advent": advent.view_for(uid)})
+
+
 async def choose(request):
     from lib.activities import server
     from lib.features import advent_rewards
@@ -231,4 +257,5 @@ def add_routes(app: web.Application, prefix: str) -> None:
     app.router.add_post(f"{prefix}/advent/gift", gift)
     app.router.add_post(f"{prefix}/advent/choose", choose)
     app.router.add_post(f"{prefix}/advent/snowball", snowball)
+    app.router.add_post(f"{prefix}/advent/coal", coal)
     app.router.add_post(f"{prefix}/advent/test", test)
