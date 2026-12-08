@@ -985,7 +985,7 @@ ADVENT_KRAMPUS_BADGE_PAY = None
 # (lib/core/moderation_text.py) or OpenAI's moderation endpoint (hate, threats, violence, self-harm, sexual/minors,
 # and harassment scoring at least ADVENT_SECRET_HARASSMENT_SCORE); the endpoint failing refuses it too. Every sent,
 # refused or undeliverable message is logged privately in ADVENT_DIR/secret_messages.jsonl (sender, recipient, time,
-# text) for the ADVENT_OPERATOR_IDS to look up with /advent-secrets. Nothing is announced.
+# text) kept on the VM to check if someone complains (no command, Owen). Nothing is announced.
 ADVENT_SECRET_MAX_CHARS = 300
 ADVENT_SECRET_HARASSMENT_SCORE = 0.85
 ADVENT_VIC_PASS_CHANNEL = CHANNELS.GENERAL             # a vic_pass door's pass switches Vic on here...

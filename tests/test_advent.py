@@ -2289,7 +2289,7 @@ def test_secret_needs_the_door_and_lapses_after_the_advent(adv, monkeypatch):
         _run(sec.send_secret(c, 42, guild.members[7], 18, "hi", moderate=_ok_mod(), now=late))
 
 
-def test_secret_lookup_is_for_operators_only(adv, monkeypatch):
+def test_secret_log_lookup(adv, monkeypatch):
     import config
     from lib.features import advent_secret as sec
     monkeypatch.setattr(config, "ADVENT_OPERATOR_IDS", {1})
@@ -2300,15 +2300,6 @@ def test_secret_lookup_is_for_operators_only(adv, monkeypatch):
     assert [e["at"] for e in hits] == [200, 100]
     text = sec.lookup_text(42, hits)
     assert "hello there" in text and "nasty" in text and "other" not in text and "rejected" in text
-    sent = []
-
-    def inter(uid):
-        return SimpleNamespace(user=SimpleNamespace(id=uid), response=SimpleNamespace(
-            send_message=AsyncMock(side_effect=lambda content, **k: sent.append((content, k)))))
-    _run(sec.lookup_command(inter(5), SimpleNamespace(id=42)))
-    assert "Only the advent" in sent[-1][0] and "hello" not in sent[-1][0]
-    _run(sec.lookup_command(inter(1), SimpleNamespace(id=42)))
-    assert "hello there" in sent[-1][0] and sent[-1][1]["ephemeral"] is True
 
 
 def test_api_secret(adv, monkeypatch):
