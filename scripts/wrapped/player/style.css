@@ -69,6 +69,7 @@ canvas.layer { position: absolute; inset: 0; width: 1080px; height: 1920px; }
 .acc { color: var(--acc); }
 .gold { color: var(--gold); }
 .red { color: var(--red); }
+.green { color: #c6ff3d; }
 .white { color: var(--white); }
 .glow { filter: drop-shadow(0 0 26px color-mix(in srgb, var(--acc) 55%, transparent)); }
 .outline { color: transparent; -webkit-text-stroke: 4px var(--white); }

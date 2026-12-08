@@ -782,7 +782,7 @@ scene({
       block(230, {}, kicker("THE DOOR"), words("COMINGS AND GOINGS", "title", 0.2),
         line(`Since ${dmyLong(SV.first_day)}`, 0.6, "small")),
       h("div.abs", { style: { left: "56px", right: "56px", top: "1040px", display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: "22px" } },
-        [["JOINED", SV.joined, "acc"], ["LEFT", SV.left, "red"], ["BANNED", SV.banned, "red"], ["HERE NOW", SV.members, "white"]].map(([k, v, c], i) =>
+        [["JOINED", SV.joined, "green"], ["LEFT", SV.left, "red"], ["BANNED", SV.banned, "red"], ["HERE NOW", SV.members, "white"]].map(([k, v, c], i) =>
           an(h("div.frame.px", h("div.in.px", { style: { padding: "26px 30px" } }, h("div.big." + c, { style: { fontSize: "104px" } }, roll(v, 1.0 + i * 0.15, 1.4)), h("div.tiny", k))), "up", 0.9 + i * 0.12, 0.6))));
   },
   update(t, r) {

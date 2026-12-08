@@ -1108,14 +1108,14 @@ def setup_swears(data, floor_png, assets_dir, n_frames):
     o_jar = bpy.data.objects.new("SwearJar", m_jar)
     col_grp.objects.link(o_jar)
 
-    # Bullet passive jar collider (wide pixel floor + jar interior floor + 16 rim-height walls)
+    # Bullet passive jar collider (wide pixel floor + thicker interior base + 16 rim-height walls)
     scene.frame_start = 1
     scene.frame_end = n_frames
-    scene.gravity = (0.0, 0.0, -120.0)
+    scene.gravity = (0.0, 0.0, -180.0)
     bpy.ops.rigidbody.world_add()
     rw = scene.rigidbody_world
-    rw.substeps_per_frame = 10
-    rw.solver_iterations = 16
+    rw.substeps_per_frame = 16
+    rw.solver_iterations = 20
     rw.point_cache.frame_start = 1
     rw.point_cache.frame_end = n_frames
 
@@ -1128,34 +1128,34 @@ def setup_swears(data, floor_png, assets_dir, n_frames):
         bpy.ops.rigidbody.object_add(type="PASSIVE")
         ob.rigid_body.collision_shape = "BOX"
         ob.rigid_body.friction = 0.55
-        ob.rigid_body.restitution = 0.06
+        ob.rigid_body.restitution = 0.02
 
     add_passive_box((0.0, 0.0, -0.5), (160.0, 160.0, 1.0))
-    add_passive_box((0.0, 0.0, 0.45), (16.0, 16.0, 0.9))
+    add_passive_box((0.0, 0.0, 0.35), (16.4, 16.4, 1.1))
     for w_i in range(16):
         ang = 2 * math.pi * w_i / 16.0
         add_passive_box((math.cos(ang) * 8.7, math.sin(ang) * 8.7, 9.85), (1.4, 4.2, 18.8), rot_z=ang)
 
-    # 320 1:1-scaled UKPence anchor coins spawned on a zero-overlap 4-lane x 6-tier grid
+    # 460 1:1-scaled UKPence coins falling from ABOVE the top edge of the screen (z >= 89)
     b1, f1 = make_coin_mats("SwCoin1", hex_lin("#f6d268"), hex_lin("#fff4bf"), assets_dir, rough=0.16)
     b2, f2 = make_coin_mats("SwCoin2", hex_lin("#e8a825"), hex_lin("#ffe68a"), assets_dir, rough=0.19)
     m_c1 = build_coin_mesh(b1, f1, "SwCoinMesh_1", scale_xyz=(0.40, 0.40, 0.62))
     m_c2 = build_coin_mesh(b2, f2, "SwCoinMesh_2", scale_xyz=(0.40, 0.40, 0.62))
 
     coin_objs = []
-    n_coins = 320
-    lanes = ((2.4, 2.4), (-2.4, -2.4), (-2.4, 2.4), (2.4, -2.4))
+    n_coins = 460
+    lanes = ((2.15, 2.15), (-2.15, -2.15), (-2.15, 2.15), (2.15, -2.15))
     for i in range(n_coins):
         mesh = m_c1 if i % 4 == 0 else m_c2
         obj = bpy.data.objects.new(f"SwCoin_{i}", mesh)
         obj.rotation_mode = "XYZ"
         col_grp.objects.link(obj)
-        drop_f = 4 + int((i / n_coins) * 180)
+        drop_f = 1 + int((i / n_coins) * 184)
         lx, ly = lanes[i % 4]
-        sx = lx + (h_num(i * 7.1) - 0.5) * 0.3
-        sy = ly + (h_num(i * 9.7) - 0.5) * 0.3
-        tier = (i // 4) % 6
-        sz = 23.0 + tier * 4.6
+        sx = lx + (h_num(i * 7.1) - 0.5) * 0.25
+        sy = ly + (h_num(i * 9.7) - 0.5) * 0.25
+        tier = (i // 4) % 8
+        sz = 89.0 + tier * 4.6
         rx0, ry0 = (h_num(i * 11.1) - 0.5) * 1.4, (h_num(i * 13.7) - 0.5) * 1.4
         obj.location = (sx, sy, sz)
         obj.rotation_euler = (rx0, ry0, h_num(i * 5.1) * 6.28)
@@ -1171,33 +1171,39 @@ def setup_swears(data, floor_png, assets_dir, n_frames):
         rb.collision_shape = "CYLINDER"
         rb.mass = 1.0
         rb.friction = 0.55
-        rb.restitution = 0.06
+        rb.restitution = 0.02
         rb.use_margin = True
         rb.collision_margin = 0.025
-        rb.linear_damping = 0.06
-        rb.angular_damping = 0.14
+        rb.linear_damping = 0.42
+        rb.angular_damping = 0.25
 
-        pre_f = max(1, df - 1)
-        rb.kinematic = True
-        rb.collision_collections[0] = False
-        rb.collision_collections[1] = True
-        rb.keyframe_insert(data_path="kinematic", frame=pre_f)
-        rb.keyframe_insert(data_path="collision_collections", index=0, frame=pre_f)
-        rb.keyframe_insert(data_path="collision_collections", index=1, frame=pre_f)
-        ob.hide_render = True
-        ob.keyframe_insert(data_path="hide_render", frame=pre_f)
+        if df <= 1:
+            rb.kinematic = False
+            rb.collision_collections[0] = True
+            rb.collision_collections[1] = False
+            ob.hide_render = False
+        else:
+            pre_f = df - 1
+            rb.kinematic = True
+            rb.collision_collections[0] = False
+            rb.collision_collections[1] = True
+            rb.keyframe_insert(data_path="kinematic", frame=pre_f)
+            rb.keyframe_insert(data_path="collision_collections", index=0, frame=pre_f)
+            rb.keyframe_insert(data_path="collision_collections", index=1, frame=pre_f)
+            ob.hide_render = True
+            ob.keyframe_insert(data_path="hide_render", frame=pre_f)
 
-        rb.kinematic = False
-        rb.collision_collections[0] = True
-        rb.collision_collections[1] = False
-        rb.keyframe_insert(data_path="kinematic", frame=df)
-        rb.keyframe_insert(data_path="collision_collections", index=0, frame=df)
-        rb.keyframe_insert(data_path="collision_collections", index=1, frame=df)
-        ob.hide_render = False
-        ob.keyframe_insert(data_path="hide_render", frame=df)
+            rb.kinematic = False
+            rb.collision_collections[0] = True
+            rb.collision_collections[1] = False
+            rb.keyframe_insert(data_path="kinematic", frame=df)
+            rb.keyframe_insert(data_path="collision_collections", index=0, frame=df)
+            rb.keyframe_insert(data_path="collision_collections", index=1, frame=df)
+            ob.hide_render = False
+            ob.keyframe_insert(data_path="hide_render", frame=df)
 
     bpy.ops.ptcache.bake_all(bake=True)
-    for pf in (60, 115, 165, n_frames):
+    for pf in (35, 85, 145, n_frames):
         scene.frame_set(pf)
         ins = out_f = hi = 0
         for ob, _ in coin_objs:
