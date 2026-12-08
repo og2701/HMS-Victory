@@ -69,9 +69,9 @@ function runFlips(root, t) {
     c.style.transform = `translateY(${(1 - E.outExpo(p)) * 160}px) rotateY(${lerp(180, 0, E.outBack(p))}deg) rotateX(${(1 - E.outCubic(p)) * 18}deg)`;
     const sh = c.querySelector(".sheen");
     if (sh) {
-      const raw = (t - c._flip.at - 0.6) / 2.6;
+      const raw = (t - c._flip.at - 0.6) / 2.8;
       const s = raw < 0 ? 0 : raw % 1;
-      sh.style.transform = `translateX(${lerp(-85, 85, s)}%)`;
+      sh.style.transform = `translateX(${lerp(-95, 95, s)}%)`;
     }
   }
 }

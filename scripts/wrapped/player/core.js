@@ -97,11 +97,26 @@ function split(text, fx, start, stagger, dur, ease, words = false) {
   });
 }
 
-// Custom emoji tokens and plain text to safe HTML.
+// Custom emoji tokens, Discord markdown, and plain text to safe HTML.
 function richText(text) {
-  return esc(text).replace(/&lt;(a?):(\w+):(\d+)&gt;/g, (_, a, n, id) =>
-    `<img class="emo" crossorigin="anonymous" src="https://cdn.discordapp.com/emojis/${id}.${a ? "gif" : "webp"}?size=96" alt="${n}">`)
-    .replace(/\n/g, "<br>");
+  const toks = [];
+  const hold = html => `\x00T${toks.push(html) - 1}\x00`;
+  let s = esc(text)
+    .replace(/`([^`\n]+)`/g, (_, c) => hold(`<code>${c}</code>`))
+    .replace(/&lt;(a?):(\w+):(\d+)&gt;/g, (_, a, n, id) =>
+      hold(`<img class="emo" crossorigin="anonymous" src="https://cdn.discordapp.com/emojis/${id}.${a ? "gif" : "webp"}?size=96" alt="${n}">`));
+  s = s
+    .replace(/^#{1,3}\s+(.+)$/gm, '<span class="md-h">$1</span>')
+    .replace(/^-#\s+(.+)$/gm, '<span class="md-sub">$1</span>')
+    .replace(/^&gt;\s+(.+)$/gm, '<span class="md-q">$1</span>')
+    .replace(/\*\*\*([^\n]+?)\*\*\*/g, "<strong><em>$1</em></strong>")
+    .replace(/\*\*([^\n]+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/__([^\n]+?)__/g, "<u>$1</u>")
+    .replace(/~~([^\n]+?)~~/g, "<del>$1</del>")
+    .replace(/(?<!\*)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\*)/g, "<em>$1</em>")
+    .replace(/(^|[^\w])_(?!\s)([^_\n]+?)(?<!\s)_(?=$|[^\w])/g, "$1<em>$2</em>")
+    .replace(/\|\|([^\n]+?)\|\|/g, '<span class="md-spoiler">$1</span>');
+  return s.replace(/\x00T(\d+)\x00/g, (_, i) => toks[i]).replace(/\n/g, "<br>");
 }
 function emojiEl(e, id, size = 64) {
   if (id) return h("img", { src: `https://cdn.discordapp.com/emojis/${id}.webp?size=128`, crossorigin: "anonymous",
