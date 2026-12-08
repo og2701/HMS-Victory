@@ -941,9 +941,11 @@ ADVENT_DIR = os.path.join(JSON_DATA_DIR, "advent")    # gitignored: pictures, ca
 # lib/features/advent_museum.py; nothing to hang pays UKPence instead). A day missing from the table is ukp.
 # Oggers, 2, 4 and 5 Dec 2026 (door 7 gifts UKPence again, like door 4); 7 Dec 2026: door 8 is the museum, and its
 # choice moved to door 11. snowball: the opener throws ADVENT_SNOWBALLS snowballs at members they pick, and each
-# one hit wears ADVENT_FROST_ROLE until midnight UK (Owen, 7 Dec 2026, for door 15).
+# one hit wears ADVENT_FROST_ROLE until midnight UK (Owen, 7 Dec 2026; moved from door 15 to door 12 on 8 Dec).
+# coal: a dud door. The opener gifts one lump of coal to a member they pick, who wears ADVENT_COAL_ROLE for
+# ADVENT_COAL_HOURS (Owen, 8 Dec 2026, for door 15).
 ADVENT_DOOR_REWARDS = {1: "ukp", 2: "holly_ivy", 3: "ukp", 4: "gift", 5: "banner", 6: "vic_pass", 7: "gift", 8: "museum",
-                       9: "gift_shutcoins", 10: "holly_ivy", 11: "choice", 15: "snowball", 20: "holly_ivy"}
+                       9: "gift_shutcoins", 10: "holly_ivy", 11: "choice", 12: "snowball", 15: "coal", 20: "holly_ivy"}
 ADVENT_HOLLY_IVY_ROLE = 1577398677842960444           # the bot's role must sit above it (it's at position 79)
 # holly_ivy doors give a colour role for ADVENT_HOLLY_IVY_DAYS: each door's own role here, else ADVENT_HOLLY_IVY_ROLE.
 # Its name and colours come from the server. A None id gives no role, and the door pays UKPence instead. The bot's
@@ -959,6 +961,10 @@ ADVENT_GIFT_ANNOUNCE_CHANNEL = ADVENT_TEST_CHANNEL     # gifts are announced her
 # snowball: each member hit wears this role until midnight UK. 0 = no role, and the door pays UKPence instead.
 ADVENT_FROST_ROLE = 1579555406664175782               # Frost (FFFFFF to 7FC4EC), just below Tinsel
 ADVENT_SNOWBALLS = 2                                  # how many members one opener can hit
+# coal: the member given the lump wears this role for ADVENT_COAL_HOURS (not until midnight). 0 = no role, and the
+# door pays UKPence instead.
+ADVENT_COAL_ROLE = 1579817154600108083               # Coal (B8B3AB to 5A5651), just below Frost
+ADVENT_COAL_HOURS = 4
 ADVENT_VIC_PASS_CHANNEL = CHANNELS.GENERAL             # a vic_pass door's pass switches Vic on here...
 ADVENT_VIC_PASS_MINUTES = 5                           # ...for this long (one of persona_control.SLEEP_CHOICES)
 ADVENT_VIC_PASS_DAYS = 3                              # and can be used any time within this many days of opening

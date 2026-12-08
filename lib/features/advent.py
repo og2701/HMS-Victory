@@ -180,7 +180,8 @@ def expected_prize() -> float:
 
 
 # What can be behind a door (config.ADVENT_DOOR_REWARDS maps day -> kind; lib/features/advent_rewards.py).
-DOOR_KINDS = ("ukp", "holly_ivy", "gift", "vic_pass", "banner", "choice", "gift_shutcoins", "museum", "snowball")
+DOOR_KINDS = ("ukp", "holly_ivy", "gift", "vic_pass", "banner", "choice", "gift_shutcoins", "museum", "snowball",
+              "coal")
 PAYS_OPENER = {"ukp"}                    # the rolled prize goes to whoever opened it
 ROLLS_UKP = PAYS_OPENER | {"gift"}       # a gift rolls a prize too, but it goes to someone else
 GIFT_KINDS = {"gift", "gift_shutcoins"}  # the opener gives it to someone else; gift_shutcoins rolls Shutcoins on giving
@@ -699,6 +700,9 @@ async def open_window(interaction: discord.Interaction, day: int) -> None:
     if r["kind"] == "snowball" and r["data"].get("left"):
         await interaction.followup.send("❄️ Who are you throwing at?",
                                         view=SnowballView(interaction.user.id, day, r["data"]["left"]), ephemeral=True)
+    if r["kind"] == "coal" and r["data"].get("left"):
+        await interaction.followup.send("🪨 Who's getting the coal?", view=CoalView(interaction.user.id, day),
+                                        ephemeral=True)
 
 
 async def _museum_png(client, user_id: int, day: int) -> Optional[bytes]:
@@ -782,6 +786,28 @@ class SnowballView(discord.ui.View):
             except advent_rewards.SnowballError as e:
                 lines.append(f"<@{target.id}>: {e}")
         await interaction.response.edit_message(content="\n".join(lines) or "Nobody hit.", view=None)
+        self.stop()
+
+
+class CoalView(discord.ui.View):
+    """The grid's coal picker: one member gets the lump. The activity has its own."""
+
+    def __init__(self, giver_id: int, day: int):
+        super().__init__(timeout=600)
+        self.giver_id, self.day = giver_id, day
+        self.pick = discord.ui.UserSelect(placeholder="Who gets the coal?", min_values=1, max_values=1)
+        self.pick.callback = self._picked
+        self.add_item(self.pick)
+
+    async def _picked(self, interaction: discord.Interaction):
+        from lib.features import advent_rewards
+        target = self.pick.values[0] if self.pick.values else None
+        try:
+            c = await advent_rewards.give_coal(interaction.client, self.giver_id, target, self.day)
+        except advent_rewards.CoalError as e:
+            await interaction.response.send_message(str(e), ephemeral=True)
+            return
+        await interaction.response.edit_message(content=c["text"], view=None)
         self.stop()
 
 
@@ -977,6 +1003,9 @@ def view_for(user_id: int, now: Optional[dt.datetime] = None) -> dict:
             if r.get("kind") == "snowball" and not r.get("fallback"):
                 from lib.features.advent_rewards import snowball_view
                 w.update(snowball_view(r))
+            if r.get("kind") == "coal" and not r.get("fallback"):
+                from lib.features.advent_rewards import coal_view
+                w.update(coal_view(r))
             if r.get("kind") == "choice":
                 w["picked"] = r.get("picked")              # None until they choose: shutcoins or ukp
                 if r.get("picked") == "shutcoins":
