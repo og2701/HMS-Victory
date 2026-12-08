@@ -899,7 +899,7 @@ def setup_casino(data, floor_png, _assets_dir, n_frames):
 
 
 # ------------------------------------------------------------------ HERO 6: RICHEST COINS
-def build_coin_mesh(mat_body, mat_face, name):
+def build_coin_mesh(mat_body, mat_face, name, scale_xyz=(1.0, 1.0, 1.0)):
     bm = bmesh.new()
     uv_layer = bm.loops.layers.uv.verify()
     segs, r_out, r_bevel, r_rim, r_flat, hh, rec = 64, 5.0, 4.78, 4.18, 4.04, 0.64, 0.48
@@ -931,6 +931,12 @@ def build_coin_mesh(mat_body, mat_face, name):
         ]:
             f = bm.faces.new(fv); f.material_index = 0; f.smooth = sm
 
+    if scale_xyz != (1.0, 1.0, 1.0):
+        sx, sy, sz = scale_xyz
+        for v in bm.verts:
+            v.co.x *= sx
+            v.co.y *= sy
+            v.co.z *= sz
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh); bm.free()
@@ -1064,27 +1070,27 @@ def setup_swears(data, floor_png, assets_dir, n_frames):
     scene.cycles.sample_clamp_indirect = 8.0
     build_pixel_board(floor_png, glow_boost=0.85)
 
-    make_area_light("KeyOverhead", (45, 130, 85), (0, 12, 0), 140000.0, (1.0, 0.95, 0.85), 75)
-    make_area_light("RimGoldL", (-70, 35, -35), (0, 10, 0), 65000.0, (1.0, 0.80, 0.35), 40, 80)
-    make_area_light("RimCoolR", (72, 42, -30), (0, 12, 0), 65000.0, (0.45, 0.85, 1.0), 40, 80)
-    make_area_light("FillFront", (0, 30, 110), (0, 11, 0), 28000.0, (0.95, 0.97, 1.0), 90)
+    make_area_light("KeyOverhead", (45, 135, 85), (0, 12, 0), 145000.0, (1.0, 0.95, 0.85), 78)
+    make_area_light("RimGoldL", (-72, 35, -35), (0, 10, 0), 70000.0, (1.0, 0.80, 0.35), 40, 80)
+    make_area_light("RimCoolR", (72, 42, -30), (0, 12, 0), 68000.0, (0.45, 0.85, 1.0), 40, 80)
+    make_area_light("FillFront", (0, 32, 112), (0, 11, 0), 30000.0, (0.95, 0.97, 1.0), 90)
 
     col_grp = bpy.data.collections.new("SwearJarScene")
     scene.collection.children.link(col_grp)
 
-    # Glass Mason Jar standing on y = 0..20.5 (revolved profile)
+    # Open-top Glass Mason Jar (no lid) standing on y = 0..19.9
     glass_mat = bpy.data.materials.new("JarGlass")
     glass_mat.use_nodes = True
     gbsdf = glass_mat.node_tree.nodes["Principled BSDF"]
-    gbsdf.inputs["Base Color"].default_value = (0.90, 0.96, 1.0, 1.0)
-    gbsdf.inputs["Roughness"].default_value = 0.04
-    gbsdf.inputs["IOR"].default_value = 1.50
-    gbsdf.inputs["Transmission Weight"].default_value = 0.95
-    gbsdf.inputs["Coat Weight"].default_value = 0.40
+    gbsdf.inputs["Base Color"].default_value = (0.92, 0.97, 1.0, 1.0)
+    gbsdf.inputs["Roughness"].default_value = 0.03
+    gbsdf.inputs["IOR"].default_value = 1.48
+    gbsdf.inputs["Transmission Weight"].default_value = 0.96
+    gbsdf.inputs["Coat Weight"].default_value = 0.35
 
     prof = [
-        (0.0, 0.01), (8.2, 0.01), (9.4, 0.8), (9.6, 15.2), (9.0, 17.6),
-        (8.6, 19.6), (9.1, 20.6), (8.4, 20.6), (8.1, 18.0), (8.7, 15.2),
+        (0.0, 0.01), (8.2, 0.01), (9.4, 0.8), (9.55, 15.2), (8.45, 18.6),
+        (8.85, 19.6), (8.65, 19.9), (8.05, 19.9), (7.85, 18.6), (8.7, 15.2),
         (8.5, 1.1), (0.0, 0.85),
     ]
     bm_jar = bmesh.new()
@@ -1102,26 +1108,14 @@ def setup_swears(data, floor_png, assets_dir, n_frames):
     o_jar = bpy.data.objects.new("SwearJar", m_jar)
     col_grp.objects.link(o_jar)
 
-    # Brushed brass neck collar
-    brass_mat = make_enamel_mat("JarCollarGold", hex_lin("#f2c249"), rough=0.22, coat=0.3, metal=0.95)
-    bm_col = bmesh.new()
-    bmesh.ops.create_cone(bm_col, cap_ends=False, cap_tris=False, segments=64, radius1=9.05, radius2=9.25, depth=1.6)
-    for f in bm_col.faces:
-        f.smooth = True
-    m_col = bpy.data.meshes.new("JarCollarMesh")
-    bm_col.to_mesh(m_col); bm_col.free(); m_col.materials.append(brass_mat)
-    o_col = bpy.data.objects.new("JarCollar", m_col)
-    o_col.location = (0.0, 0.0, 19.2)
-    col_grp.objects.link(o_col)
-
-    # Bullet passive jar collider (bottom floor + 16 solid walls around r=7.7 so coins pile inside cleanly)
+    # Bullet passive jar collider (wide pixel floor + jar interior floor + 16 rim-height walls)
     scene.frame_start = 1
     scene.frame_end = n_frames
-    scene.gravity = (0.0, 0.0, -90.0)
+    scene.gravity = (0.0, 0.0, -120.0)
     bpy.ops.rigidbody.world_add()
     rw = scene.rigidbody_world
-    rw.substeps_per_frame = 12
-    rw.solver_iterations = 20
+    rw.substeps_per_frame = 10
+    rw.solver_iterations = 16
     rw.point_cache.frame_start = 1
     rw.point_cache.frame_end = n_frames
 
@@ -1133,33 +1127,35 @@ def setup_swears(data, floor_png, assets_dir, n_frames):
         ob.hide_render = True
         bpy.ops.rigidbody.object_add(type="PASSIVE")
         ob.rigid_body.collision_shape = "BOX"
-        ob.rigid_body.friction = 0.6
-        ob.rigid_body.restitution = 0.25
+        ob.rigid_body.friction = 0.55
+        ob.rigid_body.restitution = 0.06
 
-    add_passive_box((0.0, 0.0, 0.4), (30.0, 30.0, 0.8))
+    add_passive_box((0.0, 0.0, -0.5), (160.0, 160.0, 1.0))
+    add_passive_box((0.0, 0.0, 0.45), (16.0, 16.0, 0.9))
     for w_i in range(16):
         ang = 2 * math.pi * w_i / 16.0
-        add_passive_box((math.cos(ang) * 8.2, math.sin(ang) * 8.2, 22.0), (1.2, 4.0, 44.0), rot_z=ang)
+        add_passive_box((math.cos(ang) * 8.7, math.sin(ang) * 8.7, 9.85), (1.4, 4.2, 18.8), rot_z=ang)
 
-    # 104 UKPence anchor coins raining into the jar
+    # 320 1:1-scaled UKPence anchor coins spawned on a zero-overlap 4-lane x 6-tier grid
     b1, f1 = make_coin_mats("SwCoin1", hex_lin("#f6d268"), hex_lin("#fff4bf"), assets_dir, rough=0.16)
     b2, f2 = make_coin_mats("SwCoin2", hex_lin("#e8a825"), hex_lin("#ffe68a"), assets_dir, rough=0.19)
-    m_c1 = build_coin_mesh(b1, f1, "SwCoinMesh_1")
-    m_c2 = build_coin_mesh(b2, f2, "SwCoinMesh_2")
+    m_c1 = build_coin_mesh(b1, f1, "SwCoinMesh_1", scale_xyz=(0.40, 0.40, 0.62))
+    m_c2 = build_coin_mesh(b2, f2, "SwCoinMesh_2", scale_xyz=(0.40, 0.40, 0.62))
 
     coin_objs = []
-    n_coins = 104
+    n_coins = 320
+    lanes = ((2.4, 2.4), (-2.4, -2.4), (-2.4, 2.4), (2.4, -2.4))
     for i in range(n_coins):
         mesh = m_c1 if i % 4 == 0 else m_c2
         obj = bpy.data.objects.new(f"SwCoin_{i}", mesh)
-        obj.scale = (0.43, 0.43, 0.45)
         obj.rotation_mode = "XYZ"
         col_grp.objects.link(obj)
-        drop_f = 12 + int((i / n_coins) * 118)
-        ang = h_num(i * 4.7) * math.pi * 2.0
-        rad = math.sqrt(h_num(i * 7.3)) * 5.0
-        sx, sy = math.cos(ang) * rad, math.sin(ang) * rad
-        sz = 26.5 + (i % 4) * 2.6
+        drop_f = 4 + int((i / n_coins) * 180)
+        lx, ly = lanes[i % 4]
+        sx = lx + (h_num(i * 7.1) - 0.5) * 0.3
+        sy = ly + (h_num(i * 9.7) - 0.5) * 0.3
+        tier = (i // 4) % 6
+        sz = 23.0 + tier * 4.6
         rx0, ry0 = (h_num(i * 11.1) - 0.5) * 1.4, (h_num(i * 13.7) - 0.5) * 1.4
         obj.location = (sx, sy, sz)
         obj.rotation_euler = (rx0, ry0, h_num(i * 5.1) * 6.28)
@@ -1175,23 +1171,51 @@ def setup_swears(data, floor_png, assets_dir, n_frames):
         rb.collision_shape = "CYLINDER"
         rb.mass = 1.0
         rb.friction = 0.55
-        rb.restitution = 0.25
+        rb.restitution = 0.06
         rb.use_margin = True
-        rb.collision_margin = 0.02
+        rb.collision_margin = 0.025
+        rb.linear_damping = 0.06
+        rb.angular_damping = 0.14
+
+        pre_f = max(1, df - 1)
         rb.kinematic = True
-        rb.keyframe_insert(data_path="kinematic", frame=max(1, df - 1))
-        rb.kinematic = False
-        rb.keyframe_insert(data_path="kinematic", frame=df)
+        rb.collision_collections[0] = False
+        rb.collision_collections[1] = True
+        rb.keyframe_insert(data_path="kinematic", frame=pre_f)
+        rb.keyframe_insert(data_path="collision_collections", index=0, frame=pre_f)
+        rb.keyframe_insert(data_path="collision_collections", index=1, frame=pre_f)
         ob.hide_render = True
-        ob.keyframe_insert(data_path="hide_render", frame=max(1, df - 1))
+        ob.keyframe_insert(data_path="hide_render", frame=pre_f)
+
+        rb.kinematic = False
+        rb.collision_collections[0] = True
+        rb.collision_collections[1] = False
+        rb.keyframe_insert(data_path="kinematic", frame=df)
+        rb.keyframe_insert(data_path="collision_collections", index=0, frame=df)
+        rb.keyframe_insert(data_path="collision_collections", index=1, frame=df)
         ob.hide_render = False
         ob.keyframe_insert(data_path="hide_render", frame=df)
 
     bpy.ops.ptcache.bake_all(bake=True)
+    for pf in (60, 115, 165, n_frames):
+        scene.frame_set(pf)
+        ins = out_f = hi = 0
+        for ob, _ in coin_objs:
+            if ob.hide_render:
+                continue
+            r_xy = math.hypot(ob.matrix_world.translation.x, ob.matrix_world.translation.y)
+            z_w = ob.matrix_world.translation.z
+            if z_w > 22.0:
+                hi += 1
+            elif r_xy < 8.8 and z_w < 21.5:
+                ins += 1
+            else:
+                out_f += 1
+        print(f"[swears physics f={pf}] inside_jar={ins}, overflow={out_f}, falling_high={hi}", flush=True)
 
     def set_frame(f):
         t = f / float(FPS)
-        c = look_cam([math.sin(t * 0.25) * 8.0, 38.0, 128.0], [0.0, 39.0, 0.0], 38.0)
+        c = look_cam([math.sin(t * 0.25) * 9.0, 42.0, 136.0], [0.0, 36.0, 0.0], 39.0)
         set_cam_from_three(cam, c["p"], c["l"], c["fov"])
         cam.data.dof.use_dof = True
         cam.data.dof.focus_distance = (cam.location - t2b(0, 10, 0)).length
@@ -1205,67 +1229,43 @@ def setup_swears(data, floor_png, assets_dir, n_frames):
 def setup_door(data, floor_png, _assets_dir, n_frames):
     scene, cam = reset_scene()
     build_pixel_board(floor_png, glow_boost=0.85)
-    make_area_light("KeyDoor", (70, 150, 140), (0, 16, 0), 210000.0, (0.95, 0.97, 1.0), 140)
-    make_area_light("RimRed", (-95, 75, -80), (0, 18, 0), 125000.0, (1.0, 0.20, 0.32), 110)
-    make_area_light("RimGreen", (95, 65, -70), (0, 14, 0), 85000.0, (0.68, 1.0, 0.25), 110)
+    l_key = make_area_light("KeyDoor", (10, 190, 90), (0, 14, 0), 175000.0, (0.95, 0.97, 1.0), 180)
+    l_key.visible_glossy = False
+    l_fill = make_area_light("FillFront", (-40, 70, 130), (0, 15, 0), 50000.0, (0.88, 0.93, 1.0), 160)
+    l_fill.visible_glossy = False
+    make_area_light("RimGreen", (-95, 65, -45), (0, 14, 0), 70000.0, (0.65, 1.0, 0.25), 110)
+    make_area_light("RimRed", (95, 65, -45), (0, 14, 0), 85000.0, (1.0, 0.16, 0.28), 110)
 
     col_grp = bpy.data.collections.new("DoorScene")
     scene.collection.children.link(col_grp)
 
-    # Outer architectural doorway frame + crimson neon trim
-    frame_mat = make_enamel_mat("DoorFrame", hex_lin("#0e132c"), rough=0.22, coat=0.6, metal=0.45)
-    neon_mat = make_enamel_mat("DoorNeon", hex_lin("#ff2e4d"), rough=0.14, coat=0.9, emit=2.4)
-    wood_mat = make_enamel_mat("DoorWood", hex_lin("#0d1538"), rough=0.15, coat=0.90, metal=0.05)
-    brass_mat = make_enamel_mat("DoorBrass", hex_lin("#f4c242"), rough=0.18, coat=0.4, metal=1.0)
-    green_mat = make_enamel_mat("DoorInCube", hex_lin("#c6ff3d"), rough=0.15, coat=0.85, emit=1.6)
-    red_mat = make_enamel_mat("DoorOutCube", hex_lin("#ff2e4d"), rough=0.15, coat=0.85, emit=1.6)
+    # Simple closed front-facing 3D door with glowing crimson frame and metallic gold handle
+    door_mat = make_enamel_mat("DoorNavy", hex_lin("#0c1230"), rough=0.72, coat=0.0, metal=0.0)
+    door_mat.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value = 0.06
+    neon_mat = make_enamel_mat("DoorNeon", hex_lin("#e00622"), rough=0.45, coat=0.0, emit=0.45)
+    knob_mat = make_enamel_mat("DoorBrass", hex_lin("#ffc23d"), rough=0.22, coat=0.2, metal=0.95, emit=0.18)
+    green_mat = make_enamel_mat("DoorInCube", hex_lin("#7cff00"), rough=0.30, coat=0.2, emit=0.75)
+    red_mat = make_enamel_mat("DoorOutCube", hex_lin("#ff0d2e"), rough=0.30, coat=0.2, emit=0.75)
 
-    def add_box(name, size_xyz, loc_b, mat, parent=None):
+    def add_box(name, size_xyz, loc_b, mat):
         bm = bmesh.new()
         bmesh.ops.create_cube(bm, size=1.0)
         for v in bm.verts:
             v.co.x *= size_xyz[0]; v.co.y *= size_xyz[1]; v.co.z *= size_xyz[2]
-        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=min(0.18, min(size_xyz) * 0.12), segments=2, clamp_overlap=True)
+        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=min(0.22, min(size_xyz) * 0.14), segments=2, clamp_overlap=True)
         for f in bm.faces: f.smooth = True
         m = bpy.data.meshes.new(name + "M")
         bm.to_mesh(m); bm.free(); m.materials.append(mat)
         ob = bpy.data.objects.new(name, m)
         ob.location = loc_b
-        if parent: ob.parent = parent
         col_grp.objects.link(ob)
         return ob
 
-    # Left/right jambs + header + neon strips (18x30 opening)
-    for tag, sx, sy, sz, lx, ly, lz, mat in [
-        ("JambL", 2.0, 2.8, 32.0, -10.0, 0.0, 16.0, frame_mat),
-        ("JambR", 2.0, 2.8, 32.0, 10.0, 0.0, 16.0, frame_mat),
-        ("Header", 22.0, 2.8, 2.2, 0.0, 0.0, 31.1, frame_mat),
-        ("Step", 22.0, 4.2, 0.6, 0.0, -0.4, 0.3, frame_mat),
-        ("NeonL", 0.55, 2.9, 30.8, -9.0, -0.1, 15.4, neon_mat),
-        ("NeonR", 0.55, 2.9, 30.8, 9.0, -0.1, 15.4, neon_mat),
-        ("NeonT", 18.6, 2.9, 0.55, 0.0, -0.1, 30.2, neon_mat),
-    ]:
-        add_box(tag, (sx, sy, sz), (lx, ly, lz), mat)
-
-    # Interior golden light spilling onto pixel-art floor when door opens
-    warm_pt = bpy.data.lights.new("DoorInteriorLight", type="POINT")
-    warm_pt.energy = 120000.0
-    warm_pt.color = (1.0, 0.78, 0.42)
-    warm_pt.shadow_soft_size = 5.0
-    o_warm = bpy.data.objects.new("DoorInteriorLight", warm_pt)
-    o_warm.location = (0.0, 14.0, 16.0)
-    col_grp.objects.link(o_warm)
-
-    # Hinged panelled door leaf (hinge at x = -9.0)
-    hinge = bpy.data.objects.new("DoorHinge", None)
-    hinge.location = (-8.8, 0.0, 0.0)
-    col_grp.objects.link(hinge)
-    add_box("DoorLeaf", (17.6, 1.5, 29.8), (8.8, 0.0, 15.1), wood_mat, parent=hinge)
-    for px in (4.6, 13.0):
-        for pz, ph in ((6.6, 8.2), (17.2, 9.2), (25.4, 4.4)):
-            add_box(f"Panel_{px}_{pz}", (5.8, 1.85, ph), (px, -0.05, pz), wood_mat, parent=hinge)
-    add_box("DoorHandle", (1.6, 2.4, 0.9), (15.6, -0.4, 14.2), brass_mat, parent=hinge)
-    add_box("DoorKnocker", (1.4, 2.0, 2.2), (8.8, -0.35, 19.6), brass_mat, parent=hinge)
+    add_box("DoorSlab", (16.8, 2.0, 29.0), (0.0, 0.0, 15.0), door_mat)
+    add_box("FrameL", (1.4, 2.4, 30.4), (-9.1, 0.0, 15.2), neon_mat)
+    add_box("FrameR", (1.4, 2.4, 30.4), (9.1, 0.0, 15.2), neon_mat)
+    add_box("FrameT", (19.6, 2.4, 1.4), (0.0, 0.0, 30.4), neon_mat)
+    add_box("DoorKnob", (1.6, 1.4, 1.6), (5.2, -1.35, 14.5), knob_mat)
 
     sv = data["server"]
     tot = max(1, sv["joined"] + sv["left"])
@@ -1281,21 +1281,17 @@ def setup_door(data, floor_png, _assets_dir, n_frames):
             col_grp.objects.link(ob)
             particles.append({
                 "obj": ob, "kind": kind, "phase": h_num((100 if kind == "out" else 0) + i * 3.7),
-                "jit_y": (h_num(i * 9.3) - 0.5) * 9.0, "jit_z": (h_num(i * 11.7) - 0.5) * 8.0,
+                "jit_y": (h_num(i * 9.3) - 0.5) * 8.0, "jit_z": (h_num(i * 11.7) - 0.5) * 6.0,
                 "spin": h_num(i * 5.9) * 6.0,
             })
 
     def set_frame(f):
         t = f / float(FPS)
-        c = look_cam([24.0 - t * 1.4, 34.0, 168.0], [0.0, 3.0, 0.0], 40.0)
+        c = look_cam([math.sin(t * 0.25) * 3.0, 32.0, 165.0], [0.0, 4.0, 0.0], 40.0)
         set_cam_from_three(cam, c["p"], c["l"], c["fov"])
         cam.data.dof.use_dof = True
-        cam.data.dof.focus_distance = (cam.location - t2b(0, 14, 0)).length
-        cam.data.dof.aperture_fstop = 6.0
-
-        swing = in_out_cubic(prog(t, 0.2, 1.4)) * math.radians(66.0)
-        hinge.rotation_euler = (0.0, 0.0, -swing)
-        warm_pt.energy = lerp(0.0, 140000.0, prog(t, 0.25, 1.1))
+        cam.data.dof.focus_distance = (cam.location - t2b(0, 15, 0)).length
+        cam.data.dof.aperture_fstop = 6.5
 
         for pt in particles:
             ob = pt["obj"]
@@ -1306,16 +1302,20 @@ def setup_door(data, floor_png, _assets_dir, n_frames):
             ob.hide_render = False
             u = ((t - start) * 0.58 + pt["phase"]) % 1.0
             if pt["kind"] == "in":
-                p0, p1, p2 = (-95.0, 16.0 + pt["jit_y"], 14.0), (-20.0, 22.0 + pt["jit_y"] * 0.5, 22.0), (0.0, 13.0 + pt["jit_y"] * 0.3, -24.0)
+                p0 = (-92.0, 17.5 + pt["jit_y"], -6.0)
+                p1 = (-32.0, 21.0 + pt["jit_y"] * 0.5, -7.5)
+                p2 = (0.0, 15.5 + pt["jit_y"] * 0.3, -12.0)
             else:
-                p0, p1, p2 = (0.0, 10.0 + pt["jit_y"] * 0.3, -20.0), (22.0, 18.0 + pt["jit_y"] * 0.5, 18.0), (95.0, 14.0 + pt["jit_y"], 20.0)
+                p0 = (0.0, 11.5 + pt["jit_y"] * 0.3, -12.0)
+                p1 = (32.0, 8.5 + pt["jit_y"] * 0.5, -7.5)
+                p2 = (92.0, 11.0 + pt["jit_y"], -6.0)
             px = (1 - u) ** 2 * p0[0] + 2 * (1 - u) * u * p1[0] + u ** 2 * p2[0]
             py = (1 - u) ** 2 * p0[1] + 2 * (1 - u) * u * p1[1] + u ** 2 * p2[1]
-            pz = (1 - u) ** 2 * p0[2] + 2 * (1 - u) * u * p1[2] + u ** 2 * p2[2] + pt["jit_z"] * math.sin(u * math.pi)
+            pz = min(-3.5, (1 - u) ** 2 * p0[2] + 2 * (1 - u) * u * p1[2] + u ** 2 * p2[2] + pt["jit_z"] * math.sin(u * math.pi))
             sc = max(0.001, math.sin(u * math.pi) ** 0.35)
             ob.location = t2b(px, py, pz)
             ob.scale = (sc, sc, sc)
-            ob.rotation_euler = Euler((u * pt["spin"], u * pt["spin"] * 0.7, 0.0), "XYZ")
+            ob.rotation_euler = Euler((u * 3.2 + pt["spin"], u * 2.4, pt["spin"]), "XYZ")
         scene.frame_set(f)
 
     return scene, cam, set_frame
