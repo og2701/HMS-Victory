@@ -7,7 +7,7 @@ person on either the naughty or nice list".
                 server, and bots, are left off.
   which list    list_for(): "random" but fixed. A hash of (ADVENT_NAUGHTY_NICE_SALT, the year, their id), so a
                 person never flips between looks, and it comes out about half and half. Nothing they did is read:
-                it's a joke, and the scroll says so ("The elves drew lots").
+                it's a joke.
   the picture   a pixel-art scroll in the museum door's style (lib/features/advent_museum.py: the same three pixel
                 faces, laid out on a 400-wide grid and shown at SCALE times with hard pixels). Two columns, Naughty
                 and Nice, names A to Z. It sizes itself to the list: big type in one column for a handful of
@@ -259,7 +259,6 @@ def build_html(es: list[dict], lay: Optional[dict] = None, cal_year: Optional[in
 .paper {{ height: {H - 24}px; }}
 .rod.b {{ top: {H - 16}px; }}
 .divide {{ height: {max(10, rule_bottom - 76)}px; }}
-.foot {{ top: {H - 40}px; }}
 .seal {{ top: {H - 46}px; }}
 </style></head>
 <body>
@@ -274,8 +273,7 @@ def build_html(es: list[dict], lay: Optional[dict] = None, cal_year: Optional[in
   <div class="head nice">Nice<span>{word(counts[NICE])}</span></div>
   <div class="divide"></div>
   {''.join(names)}
-  <div class="foot">Everyone who opened a door this month. The elves drew lots.</div>
-  <div class="seal"><span>S</span></div>
+  <div class="seal"><i></i></div>
 </div></div>
 <script src="https://cdn.jsdelivr.net/npm/@twemoji/api@15.1.0/dist/twemoji.min.js" crossorigin="anonymous"></script>
 <script>if (window.twemoji) twemoji.parse(document.body, {{folder: 'svg', ext: '.svg'}});</script>
@@ -321,10 +319,9 @@ body { font-synthesis: none; -webkit-font-smoothing: none; }
 .n.more { color: #7a6d58; }
 .n img.emoji { width: 8px; height: 8px; vertical-align: -1px; }
 .n.j img.emoji { width: 10px; height: 10px; vertical-align: -1px; }
-.foot { position: absolute; left: 44px; width: 250px; color: #7a6d58; }
 .seal { position: absolute; left: 330px; width: 18px; height: 18px; background: #9c1c24; clip-path: /*SEAL*/;
   box-shadow: inset 2px 2px 0 #c23a3a, inset -2px -2px 0 #6a1118; text-align: center; }
-.seal span { display: block; font-family: 'Jacquard', serif; font-size: 21px; line-height: 18px; color: #e88a7e; }
+.seal i { position: absolute; left: 3px; top: 3px; width: 1px; height: 1px; box-shadow: 5px 0px 0 #f0b0a4,6px 0px 0 #f0b0a4,4px 1px 0 #f0b0a4,7px 1px 0 #f0b0a4,5px 2px 0 #f0b0a4,6px 2px 0 #f0b0a4,2px 3px 0 #f0b0a4,3px 3px 0 #f0b0a4,4px 3px 0 #f0b0a4,5px 3px 0 #f0b0a4,6px 3px 0 #f0b0a4,7px 3px 0 #f0b0a4,8px 3px 0 #f0b0a4,9px 3px 0 #f0b0a4,5px 4px 0 #f0b0a4,6px 4px 0 #f0b0a4,5px 5px 0 #f0b0a4,6px 5px 0 #f0b0a4,5px 6px 0 #f0b0a4,6px 6px 0 #f0b0a4,5px 7px 0 #f0b0a4,6px 7px 0 #f0b0a4,1px 8px 0 #f0b0a4,5px 8px 0 #f0b0a4,6px 8px 0 #f0b0a4,10px 8px 0 #f0b0a4,1px 9px 0 #f0b0a4,2px 9px 0 #f0b0a4,5px 9px 0 #f0b0a4,6px 9px 0 #f0b0a4,9px 9px 0 #f0b0a4,10px 9px 0 #f0b0a4,2px 10px 0 #f0b0a4,3px 10px 0 #f0b0a4,4px 10px 0 #f0b0a4,5px 10px 0 #f0b0a4,6px 10px 0 #f0b0a4,7px 10px 0 #f0b0a4,8px 10px 0 #f0b0a4,9px 10px 0 #f0b0a4,4px 11px 0 #f0b0a4,5px 11px 0 #f0b0a4,6px 11px 0 #f0b0a4,7px 11px 0 #f0b0a4; }  /* a pixel anchor */
 """
 
 
@@ -494,9 +491,7 @@ def door_text(user_id: int, listed: bool, count: int) -> str:
         lead = f"Santa's checked his list twice. You're on the **{side}** list."
     else:
         lead = f"Santa's checked his list twice. You'd be on the **{side}** list."
-    who = (f" Everyone who's opened a door this month is on it: {count:,} so far, and it grows as more people "
-           "open theirs.") if count else ""
-    return lead + who
+    return lead
 
 
 async def grant(client, user_id: int, day: int):
