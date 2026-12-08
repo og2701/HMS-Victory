@@ -13,6 +13,7 @@ rolls a prize or keeps the truth itself.
   POST /advent/choose       {day, pick: shutcoins|ukp}: a choice door's pick
   GET  /advent/people?q=    members to give it to (not you, not bots)
   GET  /advent/museum/<day> a museum door's picture (PNG): your own framed message, drawn once and cached
+  GET  /advent/naughty-nice/<day> a naughty_nice door's picture (PNG): Santa's list with your name highlighted
   POST /advent/test         {act: day|real|reset, day}: operators in test mode only
 
 Only ADVENT_ALLOWED_USERS get in while it's being tried out; anyone else gets a 403.
@@ -254,6 +255,30 @@ async def museum(request):
     return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
 
+async def naughty_nice(request):
+    """Santa's list behind your naughty_nice door, as a PNG: one shared picture (lib/features/advent_naughty_nice.py
+    redraws it when the list changes), with your own name highlighted and your list written at the top."""
+    from lib.activities import server
+    from lib.features import advent_naughty_nice
+    uid, err = _who(request)
+    if err is not None:
+        return err
+    try:
+        day = int(request.match_info.get("day", ""))
+    except ValueError:
+        return _error("That window doesn't exist.", 400)
+    state = advent.load_state()
+    r = advent.reward_of(state, uid, day)
+    if day not in advent.opened(state, uid) or r.get("kind") != "naughty_nice" or r.get("fallback"):
+        return _error("There's no list behind that window.", 404)
+    try:
+        png = await advent_naughty_nice.render_png(request.app[server.CLIENT], uid)
+    except Exception:
+        log.error("advent naughty or nice list failed", exc_info=True)
+        return _error("Santa's still writing it out. Try again in a moment.", 503)
+    return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "private, no-cache"})
+
+
 async def people(request):
     from lib.activities import duel, server
     uid, err = _who(request)
@@ -281,6 +306,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     app.router.add_get(f"{prefix}/advent", state)
     app.router.add_get(f"{prefix}/advent/people", people)
     app.router.add_get(f"{prefix}/advent/museum/{{day}}", museum)
+    app.router.add_get(f"{prefix}/advent/naughty-nice/{{day}}", naughty_nice)
     app.router.add_post(f"{prefix}/advent/open", open_window)
     app.router.add_post(f"{prefix}/advent/gift", gift)
     app.router.add_post(f"{prefix}/advent/choose", choose)

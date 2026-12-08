@@ -2352,3 +2352,209 @@ def test_stats_counts_secret_messages_never_their_text(adv, monkeypatch):
     assert s["kind"] == "secret_message" and s["secrets_sent"] == 2 and s["secrets_open"] == 1 and s["paid"] == 0
     text = st.stats_text(s, {})
     assert "secret message" in text and "**2** secret messages sent" in text and "1 not sent yet" in text
+
+
+# --- naughty or nice (door 24): Santa's list of everyone who's opened a live window ---------------------------
+
+def _nn_setup(adv, monkeypatch, live):
+    import config
+    from lib.features import advent_naughty_nice as nn
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {24: "naughty_nice"})
+    monkeypatch.setattr(config, "ADVENT_MODE", "live" if live else "test")
+    monkeypatch.setattr(config, "ADVENT_NAUGHTY_NICE_SALT", "test-salt")
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 24)
+    nn._viewers.clear()
+    guild = _Guild(1)
+    for uid in (42, 7, 8, 9, 10):
+        guild.members[uid] = _Member(uid)
+    guild.members[99] = _Member(99, bot=True)
+    return guild, nn
+
+
+def _paper_png(w, h):
+    import io as _io
+    from PIL import Image
+    from lib.features import advent_naughty_nice as nn
+    buf = _io.BytesIO()
+    Image.new("RGB", (w, h), nn.PAPER).save(buf, format="PNG")
+    buf.seek(0)
+    return buf
+
+
+def _fake_chrome(monkeypatch, shots):
+    from lib.core import image_processing
+
+    async def shot(page, size=(1600, 1000), **kw):
+        shots.append(page)
+        return _paper_png(size[0], 400)
+    monkeypatch.setattr(image_processing, "screenshot_html", shot)
+
+
+def test_naughty_nice_is_door_24():
+    import config
+    from lib.features import advent, advent_stats
+    assert config.ADVENT_DOOR_REWARDS[24] == "naughty_nice" and advent.door_kind(24) == "naughty_nice"
+    assert "naughty_nice" in advent.DOOR_KINDS and "naughty_nice" in advent_stats.KIND_LABELS
+    assert advent.LAST_DAY == 25
+
+
+def test_naughty_nice_placement_is_stable_and_about_half_and_half(adv, monkeypatch):
+    import config
+    from lib.features import advent_naughty_nice as nn
+    monkeypatch.setattr(config, "ADVENT_NAUGHTY_NICE_SALT", "test-salt")
+    ids = [10**17 + i * 7919 for i in range(4000)]
+    first = [nn.list_for(u, 2026) for u in ids]
+    assert first == [nn.list_for(u, 2026) for u in ids]                  # never flips between looks
+    assert set(first) == {"naughty", "nice"}
+    assert 0.45 < first.count("nice") / len(first) < 0.55
+    monkeypatch.setattr(config, "ADVENT_NAUGHTY_NICE_SALT", "another")
+    assert first != [nn.list_for(u, 2026) for u in ids]                  # the salt decides, not anything they did
+
+
+def test_naughty_nice_lists_every_live_opener_and_no_one_else(adv, monkeypatch):
+    guild, nn = _nn_setup(adv, monkeypatch, live=True)
+    live = adv.load_state("live")
+    live["opens"] = {"7": {"3": 80}, "8": {"1": 60, "2": 0}, "99": {"4": 70}, "555": {"5": 90}, "10": {}}
+    adv.save_state(live, "live")
+    test = adv.load_state("test")
+    test["opens"] = {"9": {"6": 50}}                                      # test-mode only: never counts
+    adv.save_state(test, "test")
+    monkeypatch.setattr(adv, "_pay", lambda *a: True)
+    ids = [e["id"] for e in nn.entries(_client(guild))]
+    assert sorted(ids) == [7, 8]                                          # 99 is a bot, 555 left, 10 opened nothing
+    r = _run(adv.open_door(_client(guild), 42, 24))                       # door 24's own openers go on too
+    assert r["outcome"] == "opened" and r["kind"] == "naughty_nice" and r["amount"] == 0
+    assert sorted(e["id"] for e in nn.entries(_client(guild))) == [7, 8, 42]
+    assert r["data"] == {"list": nn.list_for(42), "listed": True, "count": 3}
+    assert f"You're on the **{nn.list_for(42)}** list" in r["text"]
+    w = {x["day"]: x for x in adv.view_for(42)["windows"]}[24]
+    assert w["kind"] == "naughty_nice" and w["list"] == nn.list_for(42) and w["listed"] is True
+
+
+def test_naughty_nice_test_mode_changes_nothing(adv, monkeypatch):
+    guild, nn = _nn_setup(adv, monkeypatch, live=False)
+    live = adv.load_state("live")
+    live["opens"] = {"7": {"3": 80}}
+    adv.save_state(live, "live")
+    paid = []
+    monkeypatch.setattr(adv, "_pay", lambda *a: paid.append(a) or True)
+    r = _run(adv.open_door(_client(guild), 42, 24))
+    assert r["outcome"] == "opened" and r["amount"] == 0 and paid == []
+    assert r["data"]["listed"] is False and r["data"]["count"] == 1      # a tester who never opened live isn't on it
+    assert "You'd be on the" in r["text"] and "Test mode" in r["text"]
+    assert adv.load_state("live")["opens"] == {"7": {"3": 80}}             # the live list is untouched
+    w = {x["day"]: x for x in adv.view_for(42)["windows"]}[24]
+    assert w["kind"] == "naughty_nice" and w["listed"] is False
+
+
+def test_naughty_nice_names_are_escaped_and_cleaned(adv, monkeypatch):
+    from lib.features import advent_naughty_nice as nn
+    assert nn.clean_name("  a\nb\x00c  ") == "a bc"
+    assert len(nn.clean_name("x" * 100)) == nn.NAME_LEN
+    es = [{"id": 1, "name": "<script>alert(1)</script>", "side": "nice"}]
+    page = nn.build_html(es, cal_year=2026)
+    assert "<script>alert(1)" not in page and "&lt;script&gt;" in page
+
+
+@pytest.mark.parametrize("n", [0, 1, 5, 40, 61, 150, 300, 380, 1000])
+def test_naughty_nice_layout_copes_with_any_size(adv, n):
+    from lib.features import advent_naughty_nice as nn
+    es = [{"id": i, "name": f"Member number {i} of the server", "side": nn.list_for(i, 2026)} for i in range(n)]
+    lay = nn.layout(es)
+    assert nn.MIN_H <= lay["height"] <= nn.NAMES_Y + nn.MAX_ROWS * 10 + nn.FOOT
+    drawn = [it for it in lay["items"] if not it["more"]]
+    more = sum(int(it["text"].lstrip("+").split()[0].replace(",", "")) for it in lay["items"] if it["more"])
+    assert len(drawn) + more == n                                         # everyone is drawn or counted
+    for it in lay["items"]:                                               # nothing spills over into the other side
+        assert nn.SIDE_X[it["side"]] <= it["x"] and it["x"] + it["w"] <= nn.SIDE_X[it["side"]] + nn.SIDE_W
+    if n <= 300:
+        assert more == 0
+    if n <= 40:
+        assert lay["tier"] == "large"
+    nn.build_html(es, lay, 2026)
+
+
+def test_naughty_nice_picture_is_shared_and_redrawn_sparingly(adv, monkeypatch):
+    import config
+    guild, nn = _nn_setup(adv, monkeypatch, live=True)
+    shots = []
+    _fake_chrome(monkeypatch, shots)
+    monkeypatch.setattr(nn, "MIN_GAP", 0)
+    live = adv.load_state("live")
+    live["opens"] = {"7": {"3": 80}, "8": {"1": 60}, "42": {"2": 50}}
+    adv.save_state(live, "live")
+    c = _client(guild)
+    png = _run(nn.render_png(c, 42))
+    assert png.startswith(b"\x89PNG") and len(shots) == 1
+    _run(nn.render_png(c, 7))
+    _run(nn.render_png(c, 42))
+    assert len(shots) == 1                                                # one shared picture for everyone
+    # someone new opens: when they look, it's redrawn so their name's on it
+    live["opens"]["9"] = {"24": 0}
+    adv.save_state(live, "live")
+    _run(nn.render_png(c, 9))
+    assert len(shots) == 2 and "m9" in shots[-1]
+    # a rename while the picture's fresh waits for the refresh; once it's old it's redrawn
+    guild.members[7].display_name = "Renamed"
+    _run(nn.render_png(c, 42))
+    assert len(shots) == 2
+    meta = nn._meta()
+    meta["built"] -= config.ADVENT_NAUGHTY_NICE_REFRESH_SECS + 1
+    with open(nn._paths()[1], "w") as f:
+        import json
+        json.dump(meta, f)
+    _run(nn.render_png(c, 42))
+    assert len(shots) == 3 and "Renamed" in shots[-1]
+
+
+def test_naughty_nice_highlights_only_the_viewer(adv, monkeypatch):
+    import io as _io
+    from PIL import Image
+    from lib.features import advent_naughty_nice as nn
+    base = _paper_png(1600, 1200).getvalue()
+    marked = Image.open(_io.BytesIO(nn.mark(base, [44, 104, 40, 13], "nice", True))).convert("RGB")
+    assert marked.getpixel((60 * 4, 110 * 4)) == nn.MARKER               # their cell is highlighted
+    assert marked.getpixel((250 * 4, 110 * 4)) == nn.PAPER               # the rest isn't
+    plain = Image.open(_io.BytesIO(nn.mark(base, None, "naughty", False))).convert("RGB")
+    assert plain.getpixel((60 * 4, 110 * 4)) == nn.PAPER
+    assert plain.getpixel((60 * 4, 110 * 4)) != marked.getpixel((60 * 4, 110 * 4))
+
+
+def test_api_naughty_nice_picture(adv, monkeypatch):
+    from lib.activities import advent_web
+    guild, nn = _nn_setup(adv, monkeypatch, live=False)
+    app = _api(adv, monkeypatch, guild, allowed=(42, 7))
+
+    async def render(client, uid):
+        return b"\x89PNG " + str(uid).encode()
+
+    monkeypatch.setattr(nn, "render_png", render)
+
+    class _PicReq(_Req):
+        def __init__(self, app, uid, day):
+            super().__init__(app, uid)
+            self.match_info = {"day": str(day)}
+
+    assert _call(advent_web.naughty_nice, _PicReq(app, 42, 24))[0] == 404     # not opened yet
+    status, body = _call(advent_web.open_window, _Req(app, 42, {"day": 24}))
+    assert status == 200 and body["result"]["kind"] == "naughty_nice"
+    resp = _run(advent_web.naughty_nice(_PicReq(app, 42, 24)))
+    assert resp.status == 200 and resp.content_type == "image/png" and resp.body == b"\x89PNG 42"
+    assert _call(advent_web.naughty_nice, _PicReq(app, 7, 24))[0] == 404      # someone else's door
+
+    async def broken(*a, **k):
+        raise RuntimeError("chrome")
+
+    monkeypatch.setattr(nn, "render_png", broken)
+    assert _call(advent_web.naughty_nice, _PicReq(app, 42, 24))[0] == 503
+
+
+def test_naughty_nice_stats(adv, monkeypatch):
+    from lib.features import advent_stats
+    guild, nn = _nn_setup(adv, monkeypatch, live=True)
+    state = {"opens": {str(u): {"24": 0} for u in (7, 8, 9, 42)},
+             "rewards": {str(u): {"24": {"kind": "naughty_nice"}} for u in (7, 8, 9, 42)}}
+    s = advent_stats.day_stats(state, 24)
+    assert s["kind"] == "naughty_nice" and s["naughty"] + s["nice"] == 4
+    text = advent_stats.stats_text(s, {})
+    assert "nice list" in text and "naughty list" in text

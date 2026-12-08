@@ -31,7 +31,8 @@ KIND_LABELS = {"ukp": "🪙 UKPence", "holly_ivy": "🌿 a festive role colour",
                "museum": "🖼️ their most-reacted message, framed",
                "snowball": "❄️ snowballs to throw", "coal": "🪨 a lump of coal to give someone",
                "krampus": "😈 Krampus, to pass on by replying",
-               "secret_message": "🤫 a secret message to send someone"}
+               "secret_message": "🤫 a secret message to send someone",
+               "naughty_nice": "📜 Santa's naughty or nice list"}
 
 
 def stats_on() -> bool:
@@ -65,6 +66,7 @@ def day_stats(state: dict, day: int) -> dict:
     coaled, coal_open = 0, 0
     secrets_sent, secrets_open = 0, 0
     framed = 0
+    naughty, nice = 0, 0
     role_name = None
     kinds = set()
     for uid, mine in state.get("opens", {}).items():
@@ -118,6 +120,12 @@ def day_stats(state: dict, day: int) -> dict:
                 secrets_sent += 1   # counted, never read: the text lives only in the private log
             else:
                 secrets_open += 1
+        elif kind == "naughty_nice":
+            from lib.features.advent_naughty_nice import NAUGHTY, list_for
+            if list_for(int(uid)) == NAUGHTY:
+                naughty += 1
+            else:
+                nice += 1
         elif kind == "krampus":
             pass                    # passes are counted below, from the day's record
         elif kind == "vic_pass":
@@ -136,7 +144,7 @@ def day_stats(state: dict, day: int) -> dict:
             "passes": passes, "passes_pending": pending, "banner": banner, "role_name": role_name,
             "picked_shutcoins": picked_coins, "picked_ukp": picked_ukp, "unpicked": unpicked, "shutcoins": shutcoins,
             "framed": framed, "frosted": frosted, "coaled": coaled, "coal_open": coal_open, "unique": unique,
-            "secrets_sent": secrets_sent, "secrets_open": secrets_open,
+            "secrets_sent": secrets_sent, "secrets_open": secrets_open, "naughty": naughty, "nice": nice,
             "krampus_passes": len(k_passes), "krampus_passers": len({int(p.get("from", 0)) for p in k_passes})}
 
 
@@ -200,6 +208,11 @@ def stats_text(s: dict, names: dict, late: bool = False) -> str:
         n_sent = s.get("secrets_sent", 0)
         lines.append(f"**{n_sent:,}** secret message{'' if n_sent == 1 else 's'} sent"
                      + (f", {s['secrets_open']:,} not sent yet." if s.get("secrets_open") else "."))
+        if s["paid"]:
+            lines.append(paid + ".")
+    elif s["kind"] == "naughty_nice":
+        lines.append(f"Of them, Santa put **{s.get('nice', 0):,}** on the nice list and **{s.get('naughty', 0):,}** "
+                     "on the naughty list.")
         if s["paid"]:
             lines.append(paid + ".")
     elif s["kind"] == "krampus":

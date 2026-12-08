@@ -946,10 +946,13 @@ ADVENT_DIR = os.path.join(JSON_DATA_DIR, "advent")    # gitignored: pictures, ca
 # ADVENT_COAL_HOURS (Owen, 8 Dec 2026; door 14). krampus: everyone who opens the door wears ADVENT_KRAMPUS_ROLE,
 # and passes it on by replying to someone else's recent message (Owen, 8 Dec 2026; door 16). secret_message: the
 # opener picks one member and Vic DMs them a short message without the sender's name (Owen, 8 Dec 2026; door 18;
-# lib/features/advent_secret.py).
+# lib/features/advent_secret.py). naughty_nice: Santa's list, everyone who's opened a live window this month put on
+# the naughty or the nice list by a fixed hash (ADVENT_NAUGHTY_NICE_SALT), drawn as a pixel-art scroll with the
+# opener's own name highlighted (Owen, 8 Dec 2026; door 24; lib/features/advent_naughty_nice.py). Door only, nothing
+# posted (Owen).
 ADVENT_DOOR_REWARDS = {1: "ukp", 2: "holly_ivy", 3: "ukp", 4: "gift", 5: "banner", 6: "vic_pass", 7: "gift", 8: "museum",
                        9: "gift_shutcoins", 10: "holly_ivy", 11: "choice", 12: "snowball", 14: "coal", 16: "krampus",
-                       18: "secret_message", 20: "holly_ivy"}
+                       18: "secret_message", 20: "holly_ivy", 24: "naughty_nice"}
 ADVENT_HOLLY_IVY_ROLE = 1577398677842960444           # the bot's role must sit above it (it's at position 79)
 # holly_ivy doors give a colour role for ADVENT_HOLLY_IVY_DAYS: each door's own role here, else ADVENT_HOLLY_IVY_ROLE.
 # Its name and colours come from the server. A None id gives no role, and the door pays UKPence instead. The bot's
@@ -988,6 +991,11 @@ ADVENT_KRAMPUS_BADGE_PAY = None
 # text) kept on the VM to check if someone complains (no command, Owen). Nothing is announced.
 ADVENT_SECRET_MAX_CHARS = 300
 ADVENT_SECRET_HARASSMENT_SCORE = 0.85
+# naughty_nice: which list is a hash of (this salt, the year, the member's id), so nobody flips between looks and it
+# comes out about half and half. Changing it reshuffles everyone. The shared picture is redrawn for a changed list
+# at most this often (someone not on the picture yet gets it redrawn sooner, at most every 15 seconds).
+ADVENT_NAUGHTY_NICE_SALT = "elves-drew-lots-2026"
+ADVENT_NAUGHTY_NICE_REFRESH_SECS = 300
 ADVENT_VIC_PASS_CHANNEL = CHANNELS.GENERAL             # a vic_pass door's pass switches Vic on here...
 ADVENT_VIC_PASS_MINUTES = 5                           # ...for this long (one of persona_control.SLEEP_CHOICES)
 ADVENT_VIC_PASS_DAYS = 3                              # and can be used any time within this many days of opening
