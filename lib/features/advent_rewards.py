@@ -45,6 +45,11 @@
              the opener picks one member and writes them up to ADVENT_SECRET_MAX_CHARS (300) characters, and Vic DMs
              it to them anonymously (lib/features/advent_secret.py: the filter, the private log, the send). One per
              opener, any time until the advent ends; shut DMs give it back. Nothing announced, no UKPence.
+  naughty_nice
+             Santa's list: everyone who's opened a live window this month, each on the naughty or the nice list by a
+             fixed hash (nothing they did), drawn as a pixel-art scroll with the opener's name highlighted
+             (lib/features/advent_naughty_nice.py; /advent/naughty-nice/<day> in the activity). Nothing posted,
+             no UKPence.
   choice     the opener picks: ADVENT_CHOICE_SHUTCOINS (1 to 5) Shutcoins or the usual 50 to 100 UKPence,
              rolled when they pick (choose()). Paid once; until they pick it waits, any day.
 
@@ -131,6 +136,9 @@ async def grant(client, user_id: int, day: int, kind: str, amount: int, already:
     if kind == "secret_message":
         from lib.features import advent_secret
         return await advent_secret.grant(client, user_id, day)
+    if kind == "naughty_nice":
+        from lib.features import advent_naughty_nice
+        return await advent_naughty_nice.grant(client, user_id, day)
     return Grant("")
 
 
