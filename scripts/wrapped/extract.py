@@ -1178,7 +1178,7 @@ class Extract:
             server_chan.update(chans)
         server_total = sum(server_chan.values()) or 1
         night_all = sum(c["night"] for c in self.per.values()) / max(sum(c["msgs"] for c in self.per.values()), 1)
-        out = []
+        out, used_labels = [], set()
         for members in sorted(groups.values(), key=lambda g: -sum(weight[u] for u in g)):
             if len(members) < 4:
                 continue
@@ -1189,13 +1189,27 @@ class Extract:
             lift = sorted(((chans[c] / total) / (server_chan[c] / server_total), c) for c in chans
                           if chans[c] >= 300 and chans[c] / total >= 0.05)
             night = sum(self.per[u]["night"] for u in members if u in self.per) / max(sum(self.per[u]["msgs"] for u in members if u in self.per), 1)
-            if night > night_all * 1.8:
+            label = None
+            if night > night_all * 1.8 and "The Night Crew" not in used_labels:
                 label, why = "The Night Crew", "busiest after midnight"
-            elif lift and lift[-1][0] >= 1.5:
-                ch = (self.channel_name(lift[-1][1]) or "a channel").split("｜")[-1]
-                label, why = f"The #{ch} lot", f"live in #{ch}"
-            else:
-                label, why = "The #general lot", "keep #general going"
+            if not label:
+                for ratio, c in reversed(lift):
+                    if ratio < 1.35:
+                        break
+                    ch = (self.channel_name(c) or "a channel").split("｜")[-1]
+                    cand = f"The #{ch} lot"
+                    if cand not in used_labels:
+                        label, why = cand, f"live in #{ch}"
+                        break
+            if not label:
+                for c, _ in chans.most_common():
+                    ch = (self.channel_name(c) or "").split("｜")[-1]
+                    if ch and f"The #{ch} lot" not in used_labels:
+                        label, why = f"The #{ch} lot", f"keep #{ch} going"
+                        break
+            if not label:
+                label, why = f"Squad #{len(out) + 1}", "thick as thieves"
+            used_labels.add(label)
             faces = sorted(members, key=lambda u: -weight[u])
             out.append({"name": label, "why": why, "size": len(members), "people": [self.who(u) for u in faces[:6]]})
             if len(out) == 4:
@@ -1737,7 +1751,7 @@ class Extract:
                                         "returned": bool(returned)},
             "givers": [{"user": self.who(u), "n": n, "people": len(receivers[u])} for u, n in givers.most_common(3)],
             "pair": [{"from": self.who(a), "to": self.who(b), "n": n} for (a, b), n in pair.most_common(2)],
-            "richest": [{"user": self.who(u), "n": b} for b, u in named[:5]],
+            "richest": [{"user": self.who(u), "n": b} for b, u in named[:10]],
             "top10_share": sum(b for b, _ in balances[:10]) / total_h,
             "top100": [b for b, _ in balances[:100]],
             "holders": sum(1 for b, _ in balances if b > 0),

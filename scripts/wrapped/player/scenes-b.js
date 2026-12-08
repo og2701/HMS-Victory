@@ -194,7 +194,7 @@ if (CS) {
           html(`UKPence, over ${b(fmt(CS.bets))} bets from ${b(fmt(CS.players))} people`, 1.4, "h3")),
         block(1560, {}, an(h("div.row", { style: { gap: "24px" } }, h("div.chipdot"),
           h("div", h("div.h2", h("span.red", "The house took "), roll(CS.house, 3.3, 1.2)),
-            h("div.small", `${(CS.house / CS.staked * 100).toFixed(1)}p in every pound`))), "up", 3.2, 0.6)));
+            h("div.small", `${(CS.house / CS.staked * 100).toFixed(1)}% of all UKPence staked`))), "up", 3.2, 0.6)));
     },
   });
 
@@ -383,16 +383,22 @@ scene({
 });
 
 scene({
-  id: "richest", ch: "money", dur: 6.4, gl: "coins", bloom: 1,
+  id: "richest", ch: "money", dur: 7.4, gl: "coins", bloom: 1,
   cam: t => orbit(0, 0, 0, 170, 0.5 + t * 0.12, 150 - t * 5, 6),
   build(r) {
     const medal = ["#ffc23d", "#d4d7e8", "#c98a4b"];
-    r.append(h("div.scrim-top", { style: { height: "1000px" } }), h("div.scrim-bot", { style: { height: "380px" } }),
-      block(230, {}, kicker("THE RICH LIST"), words("THE RICHEST", "title", 0.2), line("The biggest UKPence balances right now", 0.5, "small")),
-      block(500, {}, h("div.col.listpanel", { style: { gap: "20px" } }, MN.richest.slice(0, 3).map((x, k) =>
-        an(h("div.lrow", h("div.rank", { style: { color: medal[k] } }, `#${k + 1}`), avatar(x.user, 104, 0.6 + k * 0.15, 0.6),
-          h("div.h2", { style: { flex: 1 } }, name(x.user)), h("div.h2", { style: { color: medal[k] } }, roll(x.n, 0.7 + k * 0.15, 1.4))), "left", 0.5 + k * 0.15, 0.6)))),
-      block(1640, {}, html(`The 10 richest hold ${ba(Math.round(MN.top10_share * 100) + "%")} of all UKPence.`, 2.6, "h3")));
+    const top3 = MN.richest.slice(0, 3), rest = MN.richest.slice(3, 10);
+    r.append(h("div.scrim-top", { style: { height: "1060px" } }), h("div.scrim-bot", { style: { height: "380px" } }),
+      block(220, {}, kicker("THE RICH LIST"), words("THE RICHEST", "title", 0.2), line("The biggest UKPence balances right now", 0.5, "small")),
+      block(455, {}, h("div.col.listpanel", { style: { gap: "12px", padding: "14px 20px" } }, top3.map((x, k) =>
+        an(h("div.lrow", h("div.rank", { style: { color: medal[k], width: "68px", height: "50px" } }, `#${k + 1}`),
+          avatar(x.user, 80, 0.5 + k * 0.12, 0.5),
+          h("div.h2", { style: { flex: 1, fontSize: "38px" } }, name(x.user)),
+          h("div.h2", { style: { color: medal[k], fontSize: "38px" } }, roll(x.n, 0.6 + k * 0.12, 1.3))), "left", 0.45 + k * 0.12, 0.55)))),
+      rest.length ? block(768, {}, h("div.listpanel.richgrid", rest.map((x, k) =>
+        an(h("div.rrow", h("div.rrank", `#${k + 4}`), avatar(x.user, 46, 0.9 + k * 0.08, 0.45),
+          h("div.rname", name(x.user)), h("div.rval", roll(x.n, 1.0 + k * 0.08, 1.1))), "up", 0.85 + k * 0.08, 0.5)))) : null,
+      block(1655, {}, html(`The 10 richest hold ${ba(Math.round(MN.top10_share * 100) + "%")} of all UKPence.`, 2.8, "h3")));
   },
 });
 

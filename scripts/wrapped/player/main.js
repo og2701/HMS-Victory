@@ -100,7 +100,9 @@ async function boot() {
   const ui = document.getElementById("ui");
   await Promise.all([document.fonts.load("900 100px Archivo"), document.fonts.load("20px Pixel"), document.fonts.load("14px Fluff")]);
   await document.fonts.ready;
-  await Promise.all(Object.keys(PEOPLE).map(uid => loadImage(avatarUrl(uid))));
+  const loads = Object.keys(PEOPLE).map(uid => loadImage(avatarUrl(uid)));
+  if (typeof FLOOR_ART === "string" && FLOOR_ART) loads.push(loadImage(FLOOR_ART));
+  await Promise.all(loads);
   initWorld();
   // the 3D pieces and the avatar wall are the main video's; the personal page has neither
   buildAtlas([...new Set([...(DATA.network ? DATA.network.nodes.map(n => n.user) : []), ...(DATA.wall || [])])]);

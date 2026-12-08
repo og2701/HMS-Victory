@@ -6,6 +6,7 @@
 // frame per seek. Bloom makes anything bright glow.
 
 const WORLD = { pieces: {} };
+const FLOOR_ART = "__FLOOR_ART__";
 const INK = 0x04050a;
 const PLACE = ["#6d001a", "#be0039", "#ff4500", "#ffa800", "#ffd635", "#fff8b8", "#00a368", "#00cc78", "#7eed56",
   "#00756f", "#009eaa", "#00ccc0", "#2450a4", "#3690ea", "#51e9f4", "#493ac1", "#6a5cff", "#94b3ff", "#811e9f",
@@ -46,7 +47,7 @@ const BOARD_VS = `
 varying vec2 vUv; varying vec3 vW;
 void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
 const BOARD_FS = `
-uniform sampler2D map; uniform float uTime, uN, uGlow, uArt; uniform vec3 uAccent, uFog, uCam;
+uniform sampler2D map; uniform float uTime, uN, uGlow, uArt, uArtMul; uniform vec3 uAccent, uFog, uCam;
 varying vec2 vUv; varying vec3 vW;
 float h21(vec2 p){ p = fract(p * vec2(233.34, 851.73)); p += dot(p, p + 23.45); return fract(p.x * p.y); }
 vec3 place(float k){
@@ -62,7 +63,7 @@ void main(){
   float sq = step(ins, f.x) * step(ins, f.y) * step(f.x, 1. - ins) * step(f.y, 1. - ins);
   vec4 art = texture2D(map, (cell + .5) / uN);
   vec3 col = vec3(.010, .012, .024) + vec3(.008, .009, .02) * h21(cell);
-  col = mix(col, art.rgb * .3, art.a * uArt);
+  col = mix(col, art.rgb * uArtMul, art.a * uArt);
   float r = h21(cell + 3.7);
   float cyc = uTime * .32 + r * 9.;
   float id = floor(cyc); float ph = fract(cyc);
@@ -76,16 +77,21 @@ void main(){
 }`;
 
 function makeBoard() {
-  const N = 400, SIZE = 2400;
+  const mega = typeof FLOOR_ART === "string" && FLOOR_ART && IMG[FLOOR_ART] && IMG[FLOOR_ART].img;
+  const N = mega ? 1024 : 400, SIZE = mega ? 3072 : 2400;
   const cv = document.createElement("canvas");
   cv.width = cv.height = N;
-  paintBoard(cv.getContext("2d"), N);
+  const ctx = cv.getContext("2d");
+  if (mega) ctx.drawImage(mega, 0, 0, N, N);
+  else paintBoard(ctx, N);
   const tex = new THREE.CanvasTexture(cv);
+  if (mega) tex.colorSpace = THREE.SRGBColorSpace;
   tex.magFilter = tex.minFilter = THREE.NearestFilter;
   tex.generateMipmaps = false;
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       map: { value: tex }, uTime: { value: 0 }, uN: { value: N }, uGlow: { value: 1 }, uArt: { value: 1 },
+      uArtMul: { value: mega ? 0.42 : 0.3 },
       uAccent: { value: new THREE.Color("#38d9ff") }, uFog: { value: new THREE.Color(INK) }, uCam: { value: new THREE.Vector3() },
     },
     vertexShader: BOARD_VS, fragmentShader: BOARD_FS,
