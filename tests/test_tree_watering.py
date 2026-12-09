@@ -73,3 +73,11 @@ def test_old_embed_post_still_pays(monkeypatch):
     import discord
     e = discord.Embed(description=f"Thanks <@{WATERER}> for watering the tree! come back <t:1796830999:R>.")
     assert _run(Msg(embeds=[e]), monkeypatch, {}) == [(WATERER, config.TREE_WATER_REWARD)]
+
+
+def test_comeback_at_wording_is_read():
+    """9 Dec 2026: the tree bot switched to "come back at <t:...:T>"."""
+    from lib.features.ukp_rewards import _COMEBACK_RE
+    blob = "Thanks <@1> for watering the tree!**\nIt's growing right now, come back at <t:1796855273:T>.**"
+    m = _COMEBACK_RE.search(blob)
+    assert m and int(m.group(1)) == 1796855273
