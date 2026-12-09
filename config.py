@@ -963,6 +963,9 @@ ADVENT_FESTIVE_ROLES = {
     20: 1578365169732558889,                          # Tinsel (E8B830 to B4BEC8)
 }
 ADVENT_HOLLY_IVY_DAYS = 2
+# A festive door listed here wears its role for this many hours from when each member gets it, instead of
+# ADVENT_HOLLY_IVY_DAYS (Owen, 9 Dec 2026: Candy Cane only lasts 24h).
+ADVENT_FESTIVE_ROLE_HOURS = {10: 24}
 ADVENT_HOLLY_IVY_END = (12, 18)                       # always off before 18 Dec, when the holiday colours start
 ADVENT_GIFT_ANNOUNCE_CHANNEL = ADVENT_TEST_CHANNEL     # gifts are announced here (no pings); 0 = nowhere
 # snowball: each member hit wears this role until midnight UK. 0 = no role, and the door pays UKPence instead.
