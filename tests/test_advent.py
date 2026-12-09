@@ -327,6 +327,18 @@ def test_holly_expiry_two_days_and_before_the_18th(adv):
     assert adv.holly_expiry(late, 2026, 10) == end
 
 
+def test_candy_cane_lasts_24_hours_from_opening(adv):
+    import config
+    assert config.ADVENT_FESTIVE_ROLE_HOURS == {10: 24}
+    opened = UK.localize(dt.datetime(2026, 12, 10, 0, 5))
+    assert adv.holly_expiry(opened, 2026, 10) == opened + dt.timedelta(hours=24)
+    late = UK.localize(dt.datetime(2026, 12, 10, 21, 30))
+    assert adv.holly_expiry(late, 2026, 10) == late + dt.timedelta(hours=24)
+    assert adv.festive_words(10) == "24 hours" and adv.festive_words(2) == "2 days"
+    # the other festive doors keep their days
+    assert adv.holly_expiry(opened, 2026, 2) == opened + dt.timedelta(days=2)
+
+
 def test_due_expiries(adv):
     state = {}
     adv.add_expiry(state, "role", 100, user_id=1)
