@@ -114,8 +114,31 @@ def _tree_reward(water_index: int) -> int:
     return max(1, start - (water_index - full))
 
 
+def _component_texts(components):
+    """Text of every TextDisplay in a Components V2 tree (containers, sections, rows)."""
+    for c in components or ():
+        content = getattr(c, "content", None)
+        if isinstance(content, str):
+            yield content
+        for attr in ("children", "components"):
+            yield from _component_texts(getattr(c, attr, None))
+        accessory = getattr(c, "accessory", None)
+        if accessory is not None:
+            yield from _component_texts([accessory])
+
+
+def _tree_texts(message):
+    """Where the tree bot's "thanks for watering" line can be. It used embeds until early
+    Dec 2026, then switched to a Components V2 card (empty content, text in TextDisplays)."""
+    for e in message.embeds:
+        yield f"{e.description or ''} {e.title or ''}"
+    yield from _component_texts(getattr(message, "components", None))
+    if message.content:
+        yield message.content
+
+
 async def handle_tree_watering(client, message):
-    """Pay the waterer when the Grow-a-Tree bot's 'thanks for watering' embed appears -
+    """Pay the waterer when the Grow-a-Tree bot's 'thanks for watering' card appears -
     whether it's a NEW message or the bot EDITING the existing one in place.
 
     Dedup is on the "come back <t:...>" growth-window timestamp, which only changes on a
@@ -126,8 +149,7 @@ async def handle_tree_watering(client, message):
         return
     waterer_id = None
     comeback = None
-    for e in message.embeds:
-        blob = f"{e.description or ''} {e.title or ''}"
+    for blob in _tree_texts(message):
         wm = _WATER_RE.search(blob)
         if wm:
             waterer_id = int(wm.group(1))
