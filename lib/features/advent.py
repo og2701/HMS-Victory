@@ -207,17 +207,35 @@ def set_reward(state: dict, user_id: int, day: int, **fields) -> dict:
     return r
 
 
+def festive_hours(door: Optional[int] = None) -> float:
+    """How long a festive door's colour role lasts, in hours: ADVENT_FESTIVE_ROLE_HOURS[door], else
+    ADVENT_HOLLY_IVY_DAYS days."""
+    hours = getattr(config, "ADVENT_FESTIVE_ROLE_HOURS", {}) or {}
+    if door is not None and int(door) in hours:
+        return float(hours[int(door)])
+    return 24.0 * int(getattr(config, "ADVENT_HOLLY_IVY_DAYS", 2))
+
+
+def festive_words(door: Optional[int] = None) -> str:
+    """'24 hours', '2 days': how long a festive door's role lasts, for the door text."""
+    h = festive_hours(door)
+    if h >= 48 and h % 24 == 0:
+        return f"{int(h // 24)} days"
+    h = int(h) if float(h).is_integer() else h
+    return f"{h} hour" + ("" if h == 1 else "s")
+
+
 def holly_expiry(now: dt.datetime, cal_year: int, door: Optional[int] = None) -> dt.datetime:
-    """When a festive colour role comes off: ADVENT_HOLLY_IVY_DAYS after opening. A door before the holiday
-    colours start (ADVENT_HOLLY_IVY_END, 18 Dec) always comes off before them; a door on or after that day
-    (door 20's Tinsel) just gets its days."""
-    days = int(getattr(config, "ADVENT_HOLLY_IVY_DAYS", 2))
+    """When a festive colour role comes off: festive_hours(door) after opening (ADVENT_FESTIVE_ROLE_HOURS, else
+    ADVENT_HOLLY_IVY_DAYS). A door before the holiday colours start (ADVENT_HOLLY_IVY_END, 18 Dec) always comes off
+    before them; a door on or after that day (door 20's Tinsel) just gets its time."""
+    length = dt.timedelta(hours=festive_hours(door))
     month, day = getattr(config, "ADVENT_HOLLY_IVY_END", (12, 18))
     now = now if now.tzinfo else UK.localize(now)
     if door is not None and int(door) >= day:
-        return now + dt.timedelta(days=days)
+        return now + length
     hard_end = UK.localize(dt.datetime(cal_year, month, day)) - dt.timedelta(minutes=1)
-    return min(now + dt.timedelta(days=days), hard_end)
+    return min(now + length, hard_end)
 
 
 def add_expiry(state: dict, kind: str, at: float, **fields) -> None:

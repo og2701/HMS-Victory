@@ -1,7 +1,8 @@
 """What's behind an advent door besides UKPence (config.ADVENT_DOOR_REWARDS maps day -> kind).
 
   ukp        the usual 50-100 prize (paid in advent.open_door)
-  holly_ivy  a festive colour role for ADVENT_HOLLY_IVY_DAYS: the door's own (ADVENT_FESTIVE_ROLES, else
+  holly_ivy  a festive colour role for ADVENT_HOLLY_IVY_DAYS (or ADVENT_FESTIVE_ROLE_HOURS for that door: Candy Cane
+             is 24 hours): the door's own (ADVENT_FESTIVE_ROLES, else
              ADVENT_HOLLY_IVY_ROLE, Holly and Ivy), named and coloured from the server. The expiry is kept in the state file and
              the scheduler's sweep (advent.expiry_tick) takes the role off again, so a restart never
              strands it. It always comes off before 18 Dec, when the holiday role colours start.
@@ -169,13 +170,14 @@ async def fall_back(client, user_id: int, day: int, kind: str) -> Grant:
 async def _holly_ivy(client, user_id: int, day: int, already: bool) -> Grant:
     """A festive colour role for a couple of days: the door's own role (ADVENT_FESTIVE_ROLES), named and coloured
     from the server, so a later door can give a different one."""
-    days = int(getattr(config, "ADVENT_HOLLY_IVY_DAYS", 2))
+    hours = adv.festive_hours(day)
+    span = adv.festive_words(day)
     guild = _guild(client)
     role = guild.get_role(_role_id(day)) if guild else None
     look = role_look(role) if role is not None else {"role_name": HOLLY_NAME, "role_colours": []}
     if adv.is_test():
-        return Grant(f"You'd wear the {look['role_name']} role colour for {days} days. Test mode, so no role was given.",
-                     data={"days": days, **look})
+        return Grant(f"You'd wear the {look['role_name']} role colour for {span}. Test mode, so no role was given.",
+                     data={"days": round(hours / 24, 2), "hours": hours, **look})
     if already:
         r = adv.reward_of(adv.load_state(), user_id, day)
         if r.get("fallback"):
@@ -200,7 +202,7 @@ async def _holly_ivy(client, user_id: int, day: int, already: bool) -> Grant:
         adv.set_reward(state, user_id, day, until=ts, role_id=role.id, **look)
         adv.save_state(state)
     log.info("advent: %s on %s until %s", look["role_name"], user_id, ts)
-    return Grant(f"You're wearing the {look['role_name']} role colour for {days} days.", data={"until": ts, **look})
+    return Grant(f"You're wearing the {look['role_name']} role colour for {span}.", data={"until": ts, **look})
 
 
 # ---------------------------------------------------------------------------
