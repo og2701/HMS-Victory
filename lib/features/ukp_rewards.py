@@ -99,9 +99,10 @@ async def award_hof_reward(client, user_id: int):
 # Tree watering
 # ---------------------------------------------------------------------------
 _WATER_RE = re.compile(r"Thanks <@!?(\d+)> for watering the tree", re.IGNORECASE)
-# The growth-window timestamp ("...come back <t:1780655819:R>.") only changes on a real
+# The growth-window timestamp ("...come back <t:1780655819:R>." or, since 9 Dec 2026,
+# "...come back at <t:1780655819:T>.") only changes on a real
 # water - used to dedup against the bot's periodic message refreshes.
-_COMEBACK_RE = re.compile(r"come back <t:(\d+)", re.IGNORECASE)
+_COMEBACK_RE = re.compile(r"come back (?:at )?<t:(\d+)", re.IGNORECASE)
 
 
 def _tree_reward(water_index: int) -> int:
