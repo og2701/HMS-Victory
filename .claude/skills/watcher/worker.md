@@ -14,6 +14,8 @@ holding this file. Several workers run at once, each on its own request, so stay
 - Keep every file you make (scripts, pages, PNGs, cards) in the scratch folder named in your brief, so nothing
   collides with another worker.
 - Check, don't guess, and follow SKILL.md's image rules for analyses.
+- For a request from #general or another public watch, also follow SKILL.md's "Vic's voice in public channels",
+  including how pictures of members are made (image gen from chat context, never pfps, never a refusal).
 - To change something that lives in the running bot (schedule, create, cancel or lock a pred), use
   `bot_action.py` as SKILL.md's "Acting inside the running bot" says, after the go, instead of writing to the DB.
 
