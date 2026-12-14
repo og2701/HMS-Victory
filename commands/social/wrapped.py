@@ -1,9 +1,10 @@
-"""UKPlace Wrapped. Only pre-rendered, member-specific files live on the bot."""
+"""UKPlace Wrapped. Cards live on the bot. Download a private film only when its owner asks."""
 import asyncio
 import hashlib
 import io
 import json
 import logging
+import re
 from pathlib import Path
 from time import monotonic
 
@@ -22,7 +23,7 @@ _recent_dms = {}
 _recent_shares = {}
 
 
-def _has_video(uid: int) -> bool | None:
+def _manifest(uid: int) -> dict | None:
     """None means ineligible. Never infer eligibility from a stray file."""
     manifest = json.loads((RELEASE_DIR / "manifest.json").read_text(encoding="utf-8"))
     if (manifest["year"], manifest["since"], manifest["until"]) != (2026, "2026-01-01", "2026-12-16"):
@@ -35,14 +36,55 @@ def _has_video(uid: int) -> bool | None:
     video = members[str(uid)]
     if not isinstance(video, bool):
         raise ValueError("Invalid Wrapped membership")
-    return video
+    return manifest
 
 
-def _media(uid: int, suffix: str) -> bytes:
-    path = RELEASE_DIR / f"{uid}.{suffix}"
+def _card(uid: int) -> bytes:
+    path = RELEASE_DIR / f"{uid}.png"
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 18 * 1024**2:
         raise ValueError("Unavailable Wrapped attachment")
     return path.read_bytes()
+
+
+async def _download_video(release: str, digest: str, size: int) -> bytes:
+    """Limit transfer size and lifetime. No Drive links or cached video files."""
+    process = await asyncio.create_subprocess_exec(
+        str(Path.home() / ".local/bin/rclone"), "cat",
+        f"gdrive:UKPlace Wrapped 2026 {release}/{digest}.mp4",
+        "--drive-skip-shortcuts", "--head", str(size + 1), "--retries", "1", "--low-level-retries", "2",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    # Keep the reader alive during cancellation. A full stdout pipe can block
+    # process.wait() even after kill(), so let communicate() drain and reap.
+    transfer = asyncio.create_task(process.communicate())
+    try:
+        data, _ = await asyncio.wait_for(asyncio.shield(transfer), timeout=45)
+    finally:
+        if process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+        if not transfer.done():
+            await transfer
+    if process.returncode:
+        raise OSError("Drive download failed")
+    return data
+
+
+async def _film(manifest: dict, uid: int) -> bytes:
+    drive = manifest["drive"]
+    release = drive["release"]
+    entry = drive["videos"][str(uid)]
+    digest, size = entry["sha256"], entry["bytes"]
+    if not all(re.fullmatch("[0-9a-f]{64}", x) for x in (release, digest)):
+        raise ValueError("Invalid film reference")
+    if type(size) is not int or not 0 < size <= 18 * 1024**2:
+        raise ValueError("Invalid film size")
+    data = await _download_video(release, digest, size)
+    if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("Film did not match its member record")
+    return data
 
 
 def _fingerprint(card: bytes) -> str:
@@ -96,9 +138,9 @@ class ShareCard(discord.ui.DynamicItem[discord.ui.Button],
                     or not perms.send_messages or not perms.attach_files):
                 await interaction.followup.send("You need permission to post pictures in UKPlace #general.", ephemeral=True)
                 return
-            if await asyncio.to_thread(_has_video, uid) is None:
+            if await asyncio.to_thread(_manifest, uid) is None:
                 raise ValueError("Card withdrawn")
-            card = await asyncio.to_thread(_media, uid, "png")
+            card = await asyncio.to_thread(_card, uid)
             if _fingerprint(card) != self.digest:
                 await interaction.followup.send("Your card has changed. Run /wrapped again to see it first.", ephemeral=True)
                 return
@@ -136,20 +178,28 @@ async def handle_wrapped_command(interaction: discord.Interaction):
         if not (RELEASE_DIR / "manifest.json").is_file():
             await reply(content="UKPlace Wrapped 2026 isn't ready yet. Check back after the announcement.")
             return
-        video = await asyncio.to_thread(_has_video, uid)
-        if video is None:
+        manifest = await asyncio.to_thread(_manifest, uid)
+        if manifest is None:
             await reply(content=f"Wrapped needs at least 10 messages in UKPlace from {PERIOD}.")
             return
         async with _uploads:
-            card = await asyncio.to_thread(_media, uid, "png")
+            card = await asyncio.to_thread(_card, uid)
             files = [_file(card, "png")]
-            if video:
-                film = await asyncio.to_thread(_media, uid, "mp4")
-                files.insert(0, _file(film, "mp4"))
             view = discord.ui.View(timeout=None)
             view.add_item(ShareCard(uid, _fingerprint(card)))
-            note = ("Press play to watch your video here. Only your card will be shared if you press the button."
-                    if video else "Here's your card. Videos are for members who sent at least 50 messages.")
+            delayed = False
+            if manifest["members"][str(uid)]:
+                try:
+                    film = await _film(manifest, uid)
+                except (OSError, asyncio.TimeoutError, KeyError, TypeError, ValueError) as error:
+                    log.warning("Wrapped film unavailable for %s (%s)", uid, type(error).__name__)
+                    delayed = True
+                    note = "Here's your card. I couldn't fetch your video yet. Try /wrapped again in a minute."
+                else:
+                    files.insert(0, _file(film, "mp4"))
+                    note = "Press play to watch your video here. Only your card will be shared if you press the button."
+            else:
+                note = "Here's your card. Videos are for members who sent at least 50 messages."
             await interaction.user.send(
                 f"**Your UKPlace Wrapped 2026**\n{PERIOD}\n\n{note}",
                 files=files, view=view, allowed_mentions=discord.AllowedMentions.none(),
@@ -161,6 +211,9 @@ async def handle_wrapped_command(interaction: discord.Interaction):
         log.exception("Could not deliver Wrapped for %s", uid)
         await reply(content="I couldn't send your Wrapped just now. Please try again later.")
     else:
-        await reply(content="Your Wrapped is in your DMs. Only you can choose to share your card.")
+        if delayed:
+            await reply(content="Your card is in your DMs. Try /wrapped again in a minute for your video.")
+        else:
+            await reply(content="Your Wrapped is in your DMs. Only you can choose to share your card.")
     finally:
         _pending_dms.discard(uid)
