@@ -2578,3 +2578,44 @@ def test_naughty_nice_stats(adv, monkeypatch):
     assert s["kind"] == "naughty_nice" and s["naughty"] + s["nice"] == 4
     text = advent_stats.stats_text(s, {})
     assert "nice list" in text and "naughty list" in text
+
+
+# --- colour overlays ----------------------------------------------------------
+
+def test_overlay_only_when_the_members_colour_outranks_the_event_role():
+    import asyncio, types
+    from lib.features import advent_rewards as ar
+
+    class Role:
+        def __init__(self, id, pos, colour, name="r"):
+            self.id, self.position, self.name = id, pos, name
+            self.colour = types.SimpleNamespace(value=colour)
+            self.secondary_colour = None
+        def is_default(self): return False
+        async def edit(self, position=None, reason=None): self.position = position
+        async def delete(self, reason=None): guild.deleted.append(self.id)
+
+    class Member:
+        def __init__(self, id, roles): self.id, self.roles = id, roles
+        async def add_roles(self, *rs, reason=None): self.roles += list(rs)
+
+    class Guild:
+        def __init__(self):
+            self.made, self.deleted = [], []
+            self.me = types.SimpleNamespace(top_role=Role(9, 200, 0))
+        async def create_role(self, name, colour, **kw):
+            r = Role(1000 + len(self.made), 1, colour.value, name); self.made.append(r); return r
+        def get_role(self, rid): return next((r for r in self.made if r.id == rid), None)
+
+    guild = Guild()
+    krampus = Role(1, 130, 0xC6FF3D, "Krampus")
+    low = Member(5, [Role(2, 100, 0xFF0000)])
+    high = Member(6, [Role(3, 150, 0xFF0000)])
+    above_bot = Member(7, [Role(4, 199, 0xFF0000)])
+    run = asyncio.run
+    assert run(ar.overlay_on(guild, low, krampus, set(), "t")) is None
+    rid = run(ar.overlay_on(guild, high, krampus, set(), "t"))
+    copy = guild.get_role(rid)
+    assert copy.position == 151 and copy.name == "Krampus" and copy in high.roles
+    assert run(ar.overlay_on(guild, above_bot, krampus, set(), "t")) is None
+    assert run(ar.overlay_off(guild, rid, "t")) and guild.deleted == [rid]
