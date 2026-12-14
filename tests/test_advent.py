@@ -153,6 +153,14 @@ def test_badge_late_start_and_christmas_rule(adv):
     assert adv.badge_due(state, 2, "christmas", 1)
 
 
+def test_no_badge_rule(adv):
+    state = {}
+    _open_days(adv, state, 1, range(1, 26))
+    assert adv.badge_due(state, 1, "all", 1)
+    assert not adv.badge_due(state, 1, "none", 1)
+    assert not adv.badge_due(state, 1, "none", 2)
+
+
 # --- state and test mode ----------------------------------------------------
 
 def test_test_and_live_state_are_separate(adv):
