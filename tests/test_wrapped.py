@@ -1,7 +1,9 @@
 """Offline checks for private Wrapped delivery and explicit sharing to #general."""
+import asyncio
 import json
 import tempfile
 import unittest
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -13,6 +15,84 @@ from config import CHANNELS, GUILD_ID
 
 OWNER = 123456789012345678
 OTHER = OWNER + 1
+RELEASE = "a" * 64
+DIGEST = sha256(b"own film").hexdigest()
+
+
+def _release():
+    return {
+        "year": 2026, "since": "2026-01-01", "until": "2026-12-16",
+        "members": {str(OWNER): True, str(OTHER): False},
+        "drive": {"release": RELEASE, "videos": {str(OWNER): {"sha256": DIGEST, "bytes": 8}}},
+    }
+
+
+class DriveTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.spawn = self.enterContext(patch.object(wrapped.asyncio, "create_subprocess_exec"))
+        self.process = MagicMock(returncode=0, communicate=AsyncMock(), wait=AsyncMock())
+        self.spawn.return_value = self.process
+
+    async def test_one_extra_byte_detects_oversized_download(self):
+        self.process.communicate.return_value = (b"own film!", None)
+        with self.assertRaises(ValueError):
+            await wrapped._film(_release(), OWNER)
+        args = self.spawn.await_args.args
+        self.assertEqual(args[1:3], ("cat", f"gdrive:UKPlace Wrapped 2026 {RELEASE}/{DIGEST}.mp4"))
+        self.assertIn("--drive-skip-shortcuts", args)
+        self.assertEqual(args[args.index("--head") + 1], "9")
+        self.process.kill.assert_not_called()
+
+    def _stall_transfer(self):
+        started, stopped = asyncio.Event(), asyncio.Event()
+
+        async def communicate():
+            started.set()
+            await stopped.wait()
+            await asyncio.sleep(0)  # drain buffered stdout before reaping
+            self.process.returncode = -9
+            return b"partial", None
+
+        self.process.returncode = None
+        self.process.communicate.side_effect = communicate
+        self.process.kill.side_effect = stopped.set
+        return started
+
+    async def test_timeout_kills_and_reaps_downloader(self):
+        self._stall_transfer()
+        wait_for = wrapped.asyncio.wait_for
+
+        async def expire(awaitable, timeout):
+            self.assertGreater(timeout, 0)
+            return await wait_for(awaitable, timeout=0)
+
+        with patch.object(wrapped.asyncio, "wait_for", expire), self.assertRaises(TimeoutError):
+            await wrapped._film(_release(), OWNER)
+        self.process.kill.assert_called_once()
+        self.assertEqual(self.process.returncode, -9)
+
+    async def test_cancellation_drains_stdout_before_returning(self):
+        started = self._stall_transfer()
+        task = asyncio.create_task(wrapped._film(_release(), OWNER))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.process.kill.assert_called_once()
+        self.process.communicate.assert_awaited_once()
+        self.assertEqual(self.process.returncode, -9)
+
+    async def test_invalid_manifest_fields_never_reach_rclone(self):
+        for field, value in (("release", "../other"), ("sha256", "a" * 63),
+                             ("bytes", 18 * 1024**2 + 1), ("bytes", True), ("bytes", 0)):
+            with self.subTest(field=field, value=value):
+                manifest = _release()
+                drive = manifest["drive"]
+                target = drive if field == "release" else drive["videos"][str(OWNER)]
+                target[field] = value
+                with self.assertRaises(ValueError):
+                    await wrapped._film(manifest, OWNER)
+        self.spawn.assert_not_awaited()
 
 
 class WrappedTests(unittest.IsolatedAsyncioTestCase):
@@ -23,14 +103,12 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(wrapped, "RELEASE_DIR", self.release))
         self.enterContext(patch.dict(wrapped._recent_shares, clear=True))
         self.enterContext(patch.dict(wrapped._recent_dms, clear=True))
+        self.download = self.enterContext(patch.object(wrapped, "_download_video", return_value=b"own film"))
         self.manifest = self.release / "manifest.json"
-        self.manifest.write_text(json.dumps({
-            "year": 2026, "since": "2026-01-01", "until": "2026-12-16",
-            "members": {str(OWNER): True, str(OTHER): False},
-        }))
+        self.data = _release()
+        self.manifest.write_text(json.dumps(self.data))
         self.card = self.release / f"{OWNER}.png"
         self.card.write_bytes(b"own card")
-        (self.release / f"{OWNER}.mp4").write_bytes(b"own film")
         (self.release / f"{OTHER}.png").write_bytes(b"other card")
 
         i = self.command = MagicMock(guild_id=GUILD_ID)
@@ -68,11 +146,13 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         self.command.user.send.assert_awaited_once()
         self.assertTrue(self.command.response.defer.await_args.kwargs["ephemeral"])
         self.general.send.assert_not_awaited()
+        self.assertNotRegex(self.command.user.send.await_args.args[0], r"https?://|gdrive:|[a-f0-9]{64}")
         return self.command.user.send.await_args.kwargs["view"].children[0]
 
     async def test_private_video_and_card_then_only_the_card_after_restart(self):
         button = await self._request()
         self.assertEqual(self.sent, {".mp4": b"own film", ".png": b"own card"})
+        self.download.assert_awaited_once_with(RELEASE, DIGEST, 8)
         self.assertIsInstance(button, wrapped.ShareCard)
         match = button.template.fullmatch(button.custom_id)
         restored = await wrapped.ShareCard.from_custom_id(self.click, button.item, match)
@@ -85,10 +165,43 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         self.click.edit_original_response.assert_awaited_once()
         await button.callback(self.click)
         self.general.send.assert_awaited_once()
+        self.download.assert_awaited_once()
 
     async def test_card_only_member(self):
         await self._request(OTHER)
         self.assertEqual(self.sent, {".png": b"other card"})
+        self.download.assert_not_awaited()
+
+    async def _expect_card_and_retry(self):
+        button = await self._request()
+        self.assertEqual(self.sent, {".png": b"own card"})
+        self.assertIn("/wrapped", self.command.user.send.await_args.args[0])
+        self.assertIsInstance(button, wrapped.ShareCard)
+        return button
+
+    async def test_wrong_video_same_size(self):
+        self.download.return_value = b"not mine"
+        await self._expect_card_and_retry()
+        self.download.assert_awaited_once()
+
+    async def test_video_timeout_still_allows_sharing(self):
+        self.download.side_effect = TimeoutError("gdrive:private")
+        button = await self._expect_card_and_retry()
+        await button.callback(self.click)
+        self.general.send.assert_awaited_once()
+        self.download.assert_awaited_once()
+
+    async def test_video_missing_from_drive(self):
+        self.download.side_effect = FileNotFoundError("gdrive:private")
+        await self._expect_card_and_retry()
+        self.download.assert_awaited_once()
+
+    async def test_video_index_only_has_another_member(self):
+        videos = self.data["drive"]["videos"]
+        videos[str(OTHER)] = videos.pop(str(OWNER))
+        self.manifest.write_text(json.dumps(self.data))
+        await self._expect_card_and_retry()
+        self.download.assert_not_awaited()
 
     async def test_wrong_server(self):
         self.command.guild_id = GUILD_ID + 1
@@ -136,14 +249,12 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         await button.callback(self.click)
         self.general.send.assert_not_awaited()
 
-    async def test_refuse_wrong_period_or_missing_film(self):
-        original = self.manifest.read_text()
-        self.manifest.write_text(original.replace("2026-12-16", "2026-12-10"))
+    async def test_refuse_wrong_period(self):
+        self.data["until"] = "2026-12-10"
+        self.manifest.write_text(json.dumps(self.data))
         with self.assertLogs(wrapped.log, level="ERROR"):
             await wrapped.handle_wrapped_command(self.command)
-            self.manifest.write_text(original)
-            (self.release / f"{OWNER}.mp4").unlink()
-            await wrapped.handle_wrapped_command(self.command)
+        self.download.assert_not_awaited()
         self.command.user.send.assert_not_awaited()
         self.general.send.assert_not_awaited()
 
@@ -157,3 +268,4 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         await self._request()
         await wrapped.handle_wrapped_command(self.command)
         self.command.user.send.assert_awaited_once()
+        self.download.assert_awaited_once()
