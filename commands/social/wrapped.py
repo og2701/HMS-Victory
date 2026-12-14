@@ -1,0 +1,166 @@
+"""UKPlace Wrapped. Only pre-rendered, member-specific files live on the bot."""
+import asyncio
+import hashlib
+import io
+import json
+import logging
+from pathlib import Path
+from time import monotonic
+
+import discord
+
+from config import CHANNELS, GUILD_ID
+
+log = logging.getLogger(__name__)
+RELEASE_DIR = Path.home() / "ukplace-wrapped" / "2026"
+PERIOD = "1 January to 16 December 2026"
+# Limit concurrent uploads on the bot, especially just after the announcement.
+_uploads = asyncio.Semaphore(3)
+_pending_dms = set()
+_pending_shares = set()
+_recent_dms = {}
+_recent_shares = {}
+
+
+def _has_video(uid: int) -> bool | None:
+    """None means ineligible. Never infer eligibility from a stray file."""
+    manifest = json.loads((RELEASE_DIR / "manifest.json").read_text(encoding="utf-8"))
+    if (manifest["year"], manifest["since"], manifest["until"]) != (2026, "2026-01-01", "2026-12-16"):
+        raise ValueError("Wrong Wrapped release")
+    members = manifest["members"]
+    if not isinstance(members, dict) or not members:
+        raise ValueError("Invalid Wrapped manifest")
+    if str(uid) not in members:
+        return None
+    video = members[str(uid)]
+    if not isinstance(video, bool):
+        raise ValueError("Invalid Wrapped membership")
+    return video
+
+
+def _media(uid: int, suffix: str) -> bytes:
+    path = RELEASE_DIR / f"{uid}.{suffix}"
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 18 * 1024**2:
+        raise ValueError("Unavailable Wrapped attachment")
+    return path.read_bytes()
+
+
+def _fingerprint(card: bytes) -> str:
+    return hashlib.sha256(card).hexdigest()[:20]
+
+
+def _file(data: bytes, suffix: str) -> discord.File:
+    return discord.File(io.BytesIO(data), filename=f"UKPlace-Wrapped-2026.{suffix}")
+
+
+class ShareCard(discord.ui.DynamicItem[discord.ui.Button],
+                template=r"wrapped:2026:(?P<uid>[0-9]{1,20}):(?P<digest>[a-f0-9]{20})"):
+    """The button survives a restart and stays bound to the exact card in this DM."""
+
+    def __init__(self, uid: int, digest: str):
+        self.uid = uid
+        self.digest = digest
+        super().__init__(discord.ui.Button(
+            label="Share my card in #general", style=discord.ButtonStyle.primary,
+            custom_id=f"wrapped:2026:{uid}:{digest}",
+        ))
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["uid"]), match["digest"])
+
+    async def callback(self, interaction: discord.Interaction):
+        uid = self.uid
+        if (interaction.guild_id is not None or interaction.user.id != uid
+                or interaction.message.author.id != interaction.client.user.id):
+            await interaction.response.send_message("Only the recipient can share their card.", ephemeral=True)
+            return
+        if uid in _pending_shares or monotonic() - _recent_shares.get(uid, -60) < 60:
+            await interaction.response.send_message("Your card is already being shared or was just posted.", ephemeral=True)
+            return
+
+        _pending_shares.add(uid)
+        try:
+            await interaction.response.defer()
+            guild = interaction.client.get_guild(GUILD_ID)
+            channel = guild and guild.get_channel(CHANNELS.GENERAL)
+            if channel is None:
+                await interaction.followup.send("I can't reach #general right now. Try again later.", ephemeral=True)
+                return
+            try:
+                member = await guild.fetch_member(uid)
+            except discord.NotFound:
+                member = None
+            perms = channel.permissions_for(member) if member else None
+            if (not member or member.pending or member.is_timed_out() or not perms.view_channel
+                    or not perms.send_messages or not perms.attach_files):
+                await interaction.followup.send("You need permission to post pictures in UKPlace #general.", ephemeral=True)
+                return
+            if await asyncio.to_thread(_has_video, uid) is None:
+                raise ValueError("Card withdrawn")
+            card = await asyncio.to_thread(_media, uid, "png")
+            if _fingerprint(card) != self.digest:
+                await interaction.followup.send("Your card has changed. Run /wrapped again to see it first.", ephemeral=True)
+                return
+            posted = await channel.send(
+                f"<@{uid}> shared their **UKPlace Wrapped 2026**",
+                file=_file(card, "png"), allowed_mentions=discord.AllowedMentions.none(),
+            )
+            _recent_shares[uid] = monotonic()
+            view = discord.ui.View(timeout=None)
+            view.add_item(discord.ui.Button(label="View my card in #general", url=posted.jump_url))
+            try:
+                await interaction.edit_original_response(view=view)
+            except discord.HTTPException:
+                await interaction.followup.send(f"Your card is in #general. {posted.jump_url}", ephemeral=True)
+        except (discord.HTTPException, OSError, ValueError, KeyError, TypeError):
+            log.exception("Could not share Wrapped card for %s", uid)
+            await interaction.followup.send("I couldn't share your card. Please try again later.", ephemeral=True)
+        finally:
+            _pending_shares.discard(uid)
+
+
+async def handle_wrapped_command(interaction: discord.Interaction):
+    """Acknowledge privately in UKPlace. Never fall back to posting files in a channel."""
+    if interaction.guild_id != GUILD_ID or interaction.user.bot:
+        await interaction.response.send_message("Run /wrapped in UKPlace to get your own recap.", ephemeral=True)
+        return
+    uid = interaction.user.id
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    reply = interaction.edit_original_response
+    if uid in _pending_dms or monotonic() - _recent_dms.get(uid, -30) < 30:
+        await reply(content="I've already got your request. Check your DMs in a moment.")
+        return
+    _pending_dms.add(uid)
+    try:
+        if not (RELEASE_DIR / "manifest.json").is_file():
+            await reply(content="UKPlace Wrapped 2026 isn't ready yet. Check back after the announcement.")
+            return
+        video = await asyncio.to_thread(_has_video, uid)
+        if video is None:
+            await reply(content=f"Wrapped needs at least 10 messages in UKPlace from {PERIOD}.")
+            return
+        async with _uploads:
+            card = await asyncio.to_thread(_media, uid, "png")
+            files = [_file(card, "png")]
+            if video:
+                film = await asyncio.to_thread(_media, uid, "mp4")
+                files.insert(0, _file(film, "mp4"))
+            view = discord.ui.View(timeout=None)
+            view.add_item(ShareCard(uid, _fingerprint(card)))
+            note = ("Press play to watch your video here. Only your card will be shared if you press the button."
+                    if video else "Here's your card. Videos are for members who sent at least 50 messages.")
+            await interaction.user.send(
+                f"**Your UKPlace Wrapped 2026**\n{PERIOD}\n\n{note}",
+                files=files, view=view, allowed_mentions=discord.AllowedMentions.none(),
+            )
+            _recent_dms[uid] = monotonic()
+    except discord.Forbidden:
+        await reply(content="I couldn't DM you. Allow direct messages from UKPlace members, then run /wrapped again.")
+    except (discord.HTTPException, OSError, ValueError, KeyError, TypeError):
+        log.exception("Could not deliver Wrapped for %s", uid)
+        await reply(content="I couldn't send your Wrapped just now. Please try again later.")
+    else:
+        await reply(content="Your Wrapped is in your DMs. Only you can choose to share your card.")
+    finally:
+        _pending_dms.discard(uid)
