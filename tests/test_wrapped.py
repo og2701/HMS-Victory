@@ -102,7 +102,8 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         self.release = Path(tmp.name)
         self.enterContext(patch.object(wrapped, "RELEASE_DIR", self.release))
         self.enterContext(patch.dict(wrapped._recent_shares, clear=True))
-        self.enterContext(patch.dict(wrapped._recent_dms, clear=True))
+        self.enterContext(patch.dict(wrapped._dm_retry_at, clear=True))
+        self.now = self.enterContext(patch.object(wrapped, "monotonic", return_value=1000))
         self.download = self.enterContext(patch.object(wrapped, "_download_video", return_value=b"own film"))
         self.manifest = self.release / "manifest.json"
         self.data = _release()
@@ -227,6 +228,10 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.command.response.defer.await_args.kwargs["ephemeral"])
         self.command.edit_original_response.assert_awaited_once()
         self.general.send.assert_not_awaited()
+        self.command.user.send.reset_mock()
+        self.command.user.send.side_effect = self._read_files
+        await self._request()  # Opening DMs should allow an immediate retry.
+        self.assertEqual(self.sent[".mp4"], b"own film")
 
     async def test_only_the_owner_in_the_dm_can_share(self):
         button = await self._request()
@@ -264,8 +269,36 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         await button.callback(self.click)
         self.general.send.assert_not_awaited()
 
-    async def test_repeat_request_does_not_double_send(self):
+    async def _retry_at_boundary(self, seconds):
+        self.command.user.send.reset_mock()
+        self.download.reset_mock()
+        start = self.now.return_value
+        for elapsed in (0, seconds - 1):
+            self.now.return_value = start + elapsed
+            await wrapped.handle_wrapped_command(self.command)
+            self.command.user.send.assert_not_awaited()
+            self.download.assert_not_awaited()
+            expected = "1 second" if elapsed else ("30 minutes" if seconds == 1800 else "60 seconds")
+            self.assertIn(expected, self.command.edit_original_response.await_args.kwargs["content"])
+        self.now.return_value = start + seconds
+        await self._request(self.command.user.id)
+
+    async def test_video_cooldown_is_thirty_minutes(self):
         await self._request()
-        await wrapped.handle_wrapped_command(self.command)
-        self.command.user.send.assert_awaited_once()
+        await self._retry_at_boundary(1800)
         self.download.assert_awaited_once()
+        self.assertEqual(self.sent[".mp4"], b"own film")
+
+    async def test_card_only_cooldown_is_thirty_minutes(self):
+        await self._request(OTHER)
+        await self._retry_at_boundary(1800)
+        self.download.assert_not_awaited()
+        self.assertEqual(self.sent, {".png": b"other card"})
+
+    async def test_drive_failure_allows_retry_after_one_minute(self):
+        self.download.side_effect = TimeoutError()
+        await self._expect_card_and_retry()
+        self.download.side_effect = None
+        await self._retry_at_boundary(60)
+        self.download.assert_awaited_once()
+        self.assertEqual(self.sent[".mp4"], b"own film")

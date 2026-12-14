@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import re
+from math import ceil
 from pathlib import Path
 from time import monotonic
 
@@ -15,11 +16,13 @@ from config import CHANNELS, GUILD_ID
 log = logging.getLogger(__name__)
 RELEASE_DIR = Path.home() / "ukplace-wrapped" / "2026"
 PERIOD = "1 January to 16 December 2026"
+DM_COOLDOWN_SECONDS = 30 * 60
+FILM_RETRY_SECONDS = 60
 # Limit concurrent uploads on the bot, especially just after the announcement.
 _uploads = asyncio.Semaphore(3)
 _pending_dms = set()
 _pending_shares = set()
-_recent_dms = {}
+_dm_retry_at = {}
 _recent_shares = {}
 
 
@@ -170,8 +173,14 @@ async def handle_wrapped_command(interaction: discord.Interaction):
     uid = interaction.user.id
     await interaction.response.defer(ephemeral=True, thinking=True)
     reply = interaction.edit_original_response
-    if uid in _pending_dms or monotonic() - _recent_dms.get(uid, -30) < 30:
+    if uid in _pending_dms:
         await reply(content="I've already got your request. Check your DMs in a moment.")
+        return
+    remaining = _dm_retry_at.get(uid, 0) - monotonic()
+    if remaining > 0:
+        amount, unit = (ceil(remaining / 60), "minute") if remaining > 60 else (ceil(remaining), "second")
+        wait = f"{amount} {unit}{'s' if amount != 1 else ''}"
+        await reply(content=f"Check your DMs for your Wrapped. You can run /wrapped again in {wait}.")
         return
     _pending_dms.add(uid)
     try:
@@ -204,7 +213,8 @@ async def handle_wrapped_command(interaction: discord.Interaction):
                 f"**Your UKPlace Wrapped 2026**\n{PERIOD}\n\n{note}",
                 files=files, view=view, allowed_mentions=discord.AllowedMentions.none(),
             )
-            _recent_dms[uid] = monotonic()
+            # A card sent because Drive failed must still allow the promised video retry.
+            _dm_retry_at[uid] = monotonic() + (FILM_RETRY_SECONDS if delayed else DM_COOLDOWN_SECONDS)
     except discord.Forbidden:
         await reply(content="I couldn't DM you. Allow direct messages from UKPlace members, then run /wrapped again.")
     except (discord.HTTPException, OSError, ValueError, KeyError, TypeError):
