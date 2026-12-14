@@ -925,7 +925,8 @@ ADVENT_LIVE_CHANNEL = 0                               # where the live calendar 
 ADVENT_OPERATOR_IDS = {USERS.OGGERS, USERS.HADIDAS, USERS.KAIZO, USERS.CHIN}  # may press the test panel
 ADVENT_FIRST_DAY = 2                                  # the badge counts from here: launched late on 1 Dec, so day 1 is a bonus
 ADVENT_BADGE_ID = "advent_2026"
-ADVENT_BADGE_RULE = "all"                             # "all": opened every window from ADVENT_FIRST_DAY to 25
+ADVENT_BADGE_RULE = "none"                            # "none": no advent badge (Oggers, 14 Dec 2026)
+                                                      # "all": opened every window from ADVENT_FIRST_DAY to 25
                                                       # "christmas": anyone who opens the 25th
 ADVENT_SOURCE_CHANNEL = CHANNELS.GENERAL               # the chat each day's picture is drawn from
 ADVENT_PICTURE_HOUR = 23                              # the next day's picture is made at 23:20 UK the night before

@@ -312,7 +312,7 @@ def undo_open(state: dict, user_id: int, window: int) -> None:
 
 def badge_due(state: dict, user_id: int, rule: str = "all", start: int = 1) -> bool:
     mine = opened(state, user_id)
-    if LAST_DAY not in mine:
+    if rule == "none" or LAST_DAY not in mine:
         return False
     if rule == "christmas":
         return True
@@ -529,9 +529,9 @@ def _header(today: int) -> str:
     else:
         lines.append("That's the lot. Merry Christmas.")
     rule = getattr(config, "ADVENT_BADGE_RULE", "all")
-    badge = ("Open every window to the 25th for the Christmas badge." if rule == "all"
-             else "Open the 25th for the Christmas badge.")
-    lines.append(f"-# One window a day, and missed days stay shut. {badge}")
+    badge = ("" if rule == "none" else " Open every window to the 25th for the Christmas badge." if rule == "all"
+             else " Open the 25th for the Christmas badge.")
+    lines.append(f"-# One window a day, and missed days stay shut.{badge}")
     if is_test():
         lines.append(f"-# 🧪 Test mode: nothing is paid and no badge is given. Calendar day: {today}")
     return "\n".join(lines)
@@ -660,8 +660,8 @@ async def open_door(client, user_id: int, day: int) -> dict:
         result.update(kind=None, amount=0, text=refusal_text(outcome, day, today))
         return result
 
-    if outcome == "opened" and day == LAST_DAY:
-        rule = getattr(config, "ADVENT_BADGE_RULE", "all")
+    rule = getattr(config, "ADVENT_BADGE_RULE", "all")
+    if outcome == "opened" and day == LAST_DAY and rule != "none":
         if badge_due(state, uid, rule, first_day()):
             if is_test():
                 result["badge"] = "You'd get the Christmas badge for this. Test mode, so it wasn't given."
