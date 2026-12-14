@@ -958,6 +958,97 @@ _MOVE_MEMORY = 120
 _krampus_warned: set = set()
 
 
+# A member whose own colour role sits above an event role wouldn't show the event colour. For them the bot makes a
+# copy of the event role (same name and colours) just above their colour role, and deletes it when the event role
+# comes off. The bot can only place roles below its own top role, so members coloured by roles above that are left be.
+
+def _colour_top(member, skip: set):
+    best = None
+    for r in getattr(member, "roles", None) or []:
+        if r.id in skip or getattr(r, "is_default", lambda: False)():
+            continue
+        if getattr(getattr(r, "colour", None), "value", 0) and (best is None or r.position > best.position):
+            best = r
+    return best
+
+
+async def overlay_on(guild, member, base, owned: set, reason: str) -> Optional[int]:
+    """Make and give `member` a copy of `base` above their colour role when that role outranks `base`. `owned`
+    holds the ids of copies already made (they don't count as the member's colour). Returns the copy's id, or None
+    when it isn't needed or can't be done."""
+    top = _colour_top(member, owned | {base.id})
+    me = getattr(guild, "me", None)
+    if top is None or top.position < base.position or me is None or top.position + 1 >= me.top_role.position:
+        return None
+    try:
+        kw = {}
+        for attr in ("secondary_colour", "tertiary_colour"):
+            c = getattr(base, attr, None)
+            if c is not None and getattr(c, "value", 0):
+                kw[attr] = c
+        copy = await guild.create_role(name=base.name, colour=base.colour, permissions=discord.Permissions.none(),
+                                       hoist=False, mentionable=False, reason=reason, **kw)
+    except discord.HTTPException:
+        log.exception("advent: could not make a %s copy for %s", base.name, member.id)
+        return None
+    try:
+        await copy.edit(position=top.position + 1, reason=reason)
+        await member.add_roles(copy, reason=reason)
+    except discord.HTTPException:
+        log.exception("advent: could not place the %s copy for %s", base.name, member.id)
+        try:
+            await copy.delete(reason="Advent calendar: overlay couldn't be placed")
+        except discord.HTTPException:
+            pass
+        return None
+    log.info("advent: %s copy %s for %s above %s", base.name, copy.id, member.id, top.name)
+    return copy.id
+
+
+async def overlay_off(guild, role_id, reason: str) -> bool:
+    """Delete an overlay copy. True when it's gone (or was never there)."""
+    role = guild.get_role(int(role_id)) if guild is not None and role_id else None
+    if role is None:
+        return True
+    try:
+        await role.delete(reason=reason)
+        return True
+    except discord.NotFound:
+        return True
+    except discord.HTTPException:
+        log.exception("advent: could not delete overlay %s", role_id)
+        return False
+
+
+def _krampus_overlays(state: dict, day: int) -> dict:
+    return _krampus_rec(state, day).setdefault("overlays", {})
+
+
+async def _krampus_overlay_on(guild, member, role, day: int) -> None:
+    async with adv._open_lock:
+        state = adv.load_state()
+        ov = _krampus_overlays(state, day)
+        if str(member.id) in ov:
+            return
+        owned = {int(v) for v in ov.values()}
+    rid = await overlay_on(guild, member, role, owned, f"Advent calendar: Krampus colour above {member.id}'s colour role")
+    if rid:
+        async with adv._open_lock:
+            state = adv.load_state()
+            _krampus_overlays(state, day)[str(member.id)] = rid
+            adv.save_state(state)
+
+
+async def _krampus_overlay_off(guild, user_id: int, day: int) -> None:
+    async with adv._open_lock:
+        rid = _krampus_overlays(adv.load_state(), day).get(str(user_id))
+    if rid and await overlay_off(guild, rid, "Advent calendar: Krampus moved on"):
+        async with adv._open_lock:
+            state = adv.load_state()
+            _krampus_overlays(state, day).pop(str(user_id), None)
+            adv.save_state(state)
+
+
 def krampus_role_id() -> int:
     return int(getattr(config, "ADVENT_KRAMPUS_ROLE", 0) or 0)
 
@@ -1060,6 +1151,8 @@ async def _krampus(client, user_id: int, day: int, already: bool) -> Grant:
                     rec["holders"].append(int(user_id))
                 r = adv.set_reward(state, user_id, day, **look)
                 adv.save_state(state)
+            if krampus_today() == day:
+                await _krampus_overlay_on(guild, member, role, day)
         log.info("advent: Krampus on %s (window %s)", user_id, day)
     v = krampus_view(r if r.get("role_name") else look, day)
     holding = holds_krampus(member) if member is not None else None
@@ -1166,6 +1259,8 @@ async def maybe_pass_krampus(client, message, now: Optional[float] = None) -> Op
             rec["passes"].append(moved)
             rec["holders"] = [h for h in rec["holders"] if int(h) != int(giver.id)] + [int(target.id)]
             adv.save_state(state)
+        await _krampus_overlay_off(guild, giver.id, day)
+        await _krampus_overlay_on(guild, target, role, day)
     log.info("advent: %s passed Krampus to %s", giver.id, target.id)
     try:
         await message.add_reaction(KRAMPUS_EMOJI)
@@ -1269,6 +1364,10 @@ async def krampus_sweep(client, now: Optional[float] = None) -> int:
                 except discord.HTTPException:
                     log.exception("advent: could not take Krampus off %s", uid)
                     left = True
+            for uid in list((rec.get("overlays") or {}).keys()):
+                await _krampus_overlay_off(guild, int(uid), day)
+            async with adv._open_lock:
+                left = left or bool(_krampus_overlays(adv.load_state(), day))
             if not left:
                 async with adv._open_lock:
                     state = adv.load_state()
