@@ -250,8 +250,8 @@ class AClient(discord.Client):
         # Secret Santa (one-off event): the coordinators' control panel buttons.
         if getattr(config, "SECRET_SANTA_ENABLED", False):
             try:
-                from lib.features.secret_santa import ControlButton, DetailsButton, DetailsReviewButton
-                self.add_dynamic_items(ControlButton, DetailsButton, DetailsReviewButton)
+                from lib.features.secret_santa import ControlButton, DetailsButton, DetailsReviewButton, SentButton
+                self.add_dynamic_items(ControlButton, DetailsButton, DetailsReviewButton, SentButton)
                 logger.info("Registered Secret Santa buttons.")
             except Exception as e:
                 logger.warning(f"Could not register Secret Santa buttons: {e}")
