@@ -413,6 +413,97 @@ async def run_live_draw(client: discord.Client, by: int) -> tuple[int, list[int]
 
 
 # ---------------------------------------------------------------------------
+# "I've sent it": after the draw, gifters confirm their parcel is on its way
+# ---------------------------------------------------------------------------
+# Only the giver's own id and a timestamp are stored, so the panel can say who hasn't
+# confirmed yet without ever saying who they're buying for.
+
+def unconfirmed_senders(state: dict) -> list[int]:
+    draw = state.get("draw") or {}
+    sent = draw.get("sent", {})
+    return [int(g) for g in draw.get("pairs", {}) if g not in sent]
+
+
+def mark_sent(user_id: int) -> Optional[bool]:
+    """None if they aren't a giver in the live draw, False if already confirmed, True if newly confirmed."""
+    state = load_state()
+    draw = state.get("draw") or {}
+    key = str(int(user_id))
+    if key not in draw.get("pairs", {}):
+        return None
+    if key in draw.get("sent", {}):
+        return False
+    draw.setdefault("sent", {})[key] = _now()
+    save_state(state)
+    log.info("Secret Santa: %s confirmed their gift is sent", key)
+    return True
+
+
+async def send_sent_requests(client: discord.Client) -> tuple[int, list[int]]:
+    """DM every giver who hasn't confirmed yet a button to say they've sent their gift."""
+    sent, failed = 0, []
+    for uid in unconfirmed_senders(load_state()):
+        user = await _user(client, uid)
+        delivered = False
+        if user is not None:
+            try:
+                await user.send(view=SentDMView(), allowed_mentions=NO_PINGS)
+                delivered = True
+            except discord.HTTPException:
+                log.info("Secret Santa: sent-confirmation DM to %s failed", uid)
+        fresh = load_state()
+        if fresh.get("draw"):
+            fresh["draw"].setdefault("sent_asks", {})[str(uid)] = "sent" if delivered else "failed"
+            save_state(fresh)
+        if delivered:
+            sent += 1
+        else:
+            failed.append(uid)
+        await asyncio.sleep(DM_GAP_SECONDS)
+    return sent, failed
+
+
+class SentButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ss:sent"):
+    def __init__(self):
+        super().__init__(discord.ui.Button(label="I've sent my gift", style=discord.ButtonStyle.success,
+                                           emoji="\N{PACKAGE}", custom_id="ss:sent"))
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match, /):
+        return cls()
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        result = mark_sent(interaction.user.id) if enabled() else None
+        if result is None:
+            await interaction.response.send_message("This button isn't available to you.", ephemeral=True)
+            return
+        await interaction.response.edit_message(view=SentDMView(confirmed=True), allowed_mentions=NO_PINGS)
+        if result:
+            await refresh_messages(interaction.client)
+
+
+class SentDMView(discord.ui.LayoutView):
+    def __init__(self, confirmed: bool = False):
+        super().__init__(timeout=None)
+        card = discord.ui.Container(accent_colour=ACCENT)
+        if confirmed:
+            card.add_item(discord.ui.TextDisplay(
+                f"## {SANTA} Secret Santa\n"
+                "\N{WHITE HEAVY CHECK MARK} Thanks! You've confirmed your gift is on its way. "
+                "The coordinators can see that you've sent it, never who it's for."))
+        else:
+            card.add_item(discord.ui.TextDisplay(
+                f"## {SANTA} Secret Santa - have you sent your gift?\n"
+                "Once your parcel is on its way, please press the button so the coordinators know "
+                "nobody is going to miss out. They only see that you've sent it, never who it's for.\n\n"
+                "Not sent yet? That's fine, press it once you have. If anything is holding you up, "
+                "message Chin or Kaizo. We'd rather know and sort something out than have anyone "
+                "end up with nothing!"))
+            card.add_item(discord.ui.ActionRow(SentButton()))
+        self.add_item(card)
+
+
+# ---------------------------------------------------------------------------
 # Views
 # ---------------------------------------------------------------------------
 
@@ -509,6 +600,13 @@ def panel_text(state: dict) -> str:
         if missing:
             lines.append("**No DM yet:** " + ", ".join(f"<@{u}>" for u in missing)
                          + "\n-# Ask them to open their DMs, then press Retry.")
+        waiting = unconfirmed_senders(state)
+        lines.append(f"**Gifts confirmed sent:** {len(draw['pairs']) - len(waiting)}/{len(draw['pairs'])}")
+        if waiting and draw.get("sent_asks"):
+            lines.append("**Not confirmed yet:** " + ", ".join(f"<@{u}>" for u in waiting[:60]))
+        failed_asks = [u for u in waiting if draw.get("sent_asks", {}).get(str(u)) == "failed"]
+        if failed_asks:
+            lines.append("**Confirm DM failed:** " + ", ".join(f"<@{u}>" for u in failed_asks[:60]))
         lines.append("-# Who has who is kept on the VM only, never shown here.")
     return "\n".join(lines)
 
@@ -563,9 +661,12 @@ class ControlPanelView(discord.ui.LayoutView):
         card.add_item(discord.ui.ActionRow(
             ControlButton("details", "Request missing details", emoji="✉️", disabled=drawn),
             ControlButton("review", "Review pending details", emoji="📋", disabled=drawn)))
-        if drawn and undelivered(state):
-            card.add_item(discord.ui.ActionRow(
-                ControlButton("retry", "Retry failed DMs", discord.ButtonStyle.primary, "\N{ENVELOPE}")))
+        if drawn:
+            row = [ControlButton("sent_ask", "Ask gifters to confirm sending", discord.ButtonStyle.primary,
+                                 "\N{PACKAGE}", disabled=not unconfirmed_senders(state))]
+            if undelivered(state):
+                row.append(ControlButton("retry", "Retry failed DMs", discord.ButtonStyle.primary, "\N{ENVELOPE}"))
+            card.add_item(discord.ui.ActionRow(*row))
         self.add_item(card)
 
 
@@ -787,7 +888,21 @@ async def _act_review(interaction: discord.Interaction) -> None:
     await interaction.followup.send(f"Posted {count} pending reviews.", ephemeral=True)
 
 
+async def _act_sent_ask(interaction: discord.Interaction) -> None:
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    if not is_drawn(load_state()):
+        await interaction.followup.send("Names haven't been drawn yet.", ephemeral=True)
+        return
+    sent, failed = await send_sent_requests(interaction.client)
+    await interaction.followup.send(
+        f"{sent} gifters who haven't confirmed yet got a button to say they've sent it."
+        + (" Could not DM: " + ", ".join(f"<@{u}>" for u in failed) if failed else ""),
+        ephemeral=True, allowed_mentions=NO_PINGS)
+    await refresh_messages(interaction.client)
+
+
 PANEL_ACTIONS = {
+    "sent_ask": _act_sent_ask,
     "review": _act_review,
     "details": _act_details,
     "mode": _act_mode,
