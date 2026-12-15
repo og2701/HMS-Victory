@@ -466,3 +466,46 @@ def test_unchanged_submission_preserves_review_and_approval(ss, monkeypatch, pen
     assert "Nothing changed" in interaction.response.send_message.call_args.args[0]
     ss._channel.assert_not_awaited()
     ss.refresh_messages.assert_not_awaited()
+
+
+def test_gifters_confirm_sent_without_revealing_pairs(ss, monkeypatch):
+    _setup_live(ss)
+    asyncio.run(ss.run_live_draw(FakeClient(), by=1))
+    monkeypatch.setattr(ss, "refresh_messages", AsyncMock())
+    client = FakeClient(closed_dms=[5])
+    sent, failed = asyncio.run(ss.send_sent_requests(client))
+    assert (sent, failed) == (4, [5])
+    for _, message in client.messages:
+        message["view"].to_components()
+        assert "member" not in _text(message["view"])  # no receiver named in the ask
+    assert "Confirm DM failed" in ss.panel_text(ss.load_state())
+
+    press = _interaction(ss, 2)
+    asyncio.run(ss.SentButton().callback(press))
+    assert "confirmed" in _text(press.response.edit_message.call_args.kwargs["view"])
+    state = ss.load_state()
+    assert "2" in state["draw"]["sent"] and 2 not in ss.unconfirmed_senders(state)
+    assert ss.mark_sent(2) is False and ss.mark_sent(99) is None
+
+    text = ss.panel_text(state)
+    assert "Gifts confirmed sent:** 1/5" in text
+    assert "→" not in text
+    ss.ControlPanelView(state).to_components()
+
+    # Only people asked again: unconfirmed ones, not 2.
+    client2 = FakeClient()
+    asyncio.run(ss.send_sent_requests(client2))
+    assert 2 not in client2.sent and len(client2.sent) == 4
+
+
+def test_sent_button_refuses_nongivers_and_restores(ss):
+    _setup_live(ss)
+    press = _interaction(ss, 1)
+    asyncio.run(ss.SentButton().callback(press))  # before the draw
+    press.response.send_message.assert_awaited_once()
+    asyncio.run(ss.run_live_draw(FakeClient(), by=1))
+    outsider = _interaction(ss, 99)
+    asyncio.run(ss.SentButton().callback(outsider))
+    outsider.response.send_message.assert_awaited_once()
+    assert ss.SentButton.__discord_ui_compiled_template__.fullmatch("ss:sent")
+    ss.SentDMView().to_components()
