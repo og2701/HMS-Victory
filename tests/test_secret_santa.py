@@ -509,3 +509,66 @@ def test_sent_button_refuses_nongivers_and_restores(ss):
     outsider.response.send_message.assert_awaited_once()
     assert ss.SentButton.__discord_ui_compiled_template__.fullmatch("ss:sent")
     ss.SentDMView().to_components()
+
+
+def test_giftees_confirm_received_without_revealing_senders(ss, monkeypatch):
+    _setup_live(ss)
+    asyncio.run(ss.run_live_draw(FakeClient(), by=1))
+    monkeypatch.setattr(ss, "refresh_messages", AsyncMock())
+    pairs = ss.load_state()["draw"]["pairs"]
+    ids = dict(_custom_ids(ss.ControlPanelView(ss.load_state())))
+    assert ids["ss:ctl:received_ask"] is True  # nothing sent yet, nobody to ask
+
+    # Nobody is asked until their gifter has confirmed sending.
+    assert ss.awaiting_receipt(ss.load_state()) == []
+    assert asyncio.run(ss.send_received_requests(FakeClient())) == (0, [])
+    ss.mark_sent(1)
+    ss.mark_sent(2)
+    giftee1, giftee2 = int(pairs["1"]), int(pairs["2"])
+    state = ss.load_state()
+    assert sorted(ss.awaiting_receipt(state)) == sorted([giftee1, giftee2])
+    assert "Gifts received:** 0/2" in ss.panel_text(state)
+    assert dict(_custom_ids(ss.ControlPanelView(state)))["ss:ctl:received_ask"] is False
+
+    client = FakeClient(closed_dms=[giftee2])
+    sent, failed = asyncio.run(ss.send_received_requests(client))
+    assert (sent, failed) == (1, [giftee2]) and client.sent == [giftee1]
+    for _, message in client.messages:
+        message["view"].to_components()
+        text = _text(message["view"])
+        assert "member" not in text and "<@" not in text  # no gifter named
+    state = ss.load_state()
+    assert state["draw"]["received_asks"] == {str(giftee1): "sent", str(giftee2): "failed"}
+    assert "Arrival DM failed:** <@%d>" % giftee2 in ss.panel_text(state)
+
+    # Asking again only retries the failed DM, not someone already asked.
+    assert ss.received_ask_targets(state) == [giftee2]
+    client2 = FakeClient()
+    asyncio.run(ss.send_received_requests(client2))
+    assert client2.sent == [giftee2]
+
+    press = _interaction(ss, giftee1)
+    asyncio.run(ss.ReceivedButton().callback(press))
+    confirmed = _text(press.response.edit_message.call_args.kwargs["view"])
+    assert "arrived" in confirmed and "never who sent it" in confirmed
+    state = ss.load_state()
+    assert set(state["draw"]["received"]) == {str(giftee1)}
+    assert isinstance(state["draw"]["received"][str(giftee1)], str)  # only a timestamp, no sender
+    assert giftee1 not in ss.awaiting_receipt(state)
+    text = ss.panel_text(state)
+    assert "Gifts received:** 1/2" in text and "→" not in text
+    assert ss.mark_received(giftee1) is False and ss.mark_received(99) is None
+
+
+def test_received_button_refuses_nongiftees_and_restores(ss):
+    _setup_live(ss)
+    press = _interaction(ss, 1)
+    asyncio.run(ss.ReceivedButton().callback(press))  # before the draw
+    press.response.send_message.assert_awaited_once()
+    asyncio.run(ss.run_live_draw(FakeClient(), by=1))
+    outsider = _interaction(ss, 99)
+    asyncio.run(ss.ReceivedButton().callback(outsider))
+    outsider.response.send_message.assert_awaited_once()
+    assert ss.ReceivedButton.__discord_ui_compiled_template__.fullmatch("ss:received")
+    ss.ReceivedDMView().to_components()
+    ss.ReceivedDMView(confirmed=True).to_components()
