@@ -2586,13 +2586,24 @@ def test_overlay_only_when_the_members_colour_outranks_the_event_role():
     import asyncio, types
     from lib.features import advent_rewards as ar
 
+    every = []
+
     class Role:
         def __init__(self, id, pos, colour, name="r"):
             self.id, self.position, self.name = id, pos, name
             self.colour = types.SimpleNamespace(value=colour)
             self.secondary_colour = None
+            every.append(self)
         def is_default(self): return False
-        async def edit(self, position=None, reason=None): self.position = position
+        async def edit(self, position=None, reason=None):
+            # Discord-style move: the roles it passes shift one place to close the gap.
+            old = self.position
+            for r in every:
+                if r is not self and old < r.position <= position:
+                    r.position -= 1
+                elif r is not self and position <= r.position < old:
+                    r.position += 1
+            self.position = position
         async def delete(self, reason=None): guild.deleted.append(self.id)
 
     class Member:
@@ -2606,6 +2617,7 @@ def test_overlay_only_when_the_members_colour_outranks_the_event_role():
         async def create_role(self, name, colour, **kw):
             r = Role(1000 + len(self.made), 1, colour.value, name); self.made.append(r); return r
         def get_role(self, rid): return next((r for r in self.made if r.id == rid), None)
+        async def fetch_roles(self): return list(every)
 
     guild = Guild()
     krampus = Role(1, 130, 0xC6FF3D, "Krampus")
@@ -2616,6 +2628,12 @@ def test_overlay_only_when_the_members_colour_outranks_the_event_role():
     assert run(ar.overlay_on(guild, low, krampus, set(), "t")) is None
     rid = run(ar.overlay_on(guild, high, krampus, set(), "t"))
     copy = guild.get_role(rid)
-    assert copy.position == 151 and copy.name == "Krampus" and copy in high.roles
+    assert copy.position == high.roles[0].position + 1 and copy.name == "Krampus" and copy in high.roles
+    # Stale cached position: the member's colour role really sits higher than the cache says.
+    stale = Role(11, 120, 0xFF0000)
+    mid = Member(8, [stale])
+    stale.position = 160          # what the server would report
+    rid2 = run(ar.overlay_on(guild, mid, krampus, {rid}, "t"))
+    assert guild.get_role(rid2).position == stale.position + 1
     assert run(ar.overlay_on(guild, above_bot, krampus, set(), "t")) is None
     assert run(ar.overlay_off(guild, rid, "t")) and guild.deleted == [rid]
