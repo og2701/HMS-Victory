@@ -2004,7 +2004,6 @@ def test_krampus_pass_moves_the_role_reacts_and_dms(adv, monkeypatch):
     (7, 5 * 60 + 1, "old message"),
     (99, 10, "bot"),
     (42, 10, "self"),
-    (8, 10, "already has him"),
     (12345, 10, "not a member"),
 ])
 def test_krampus_pass_rules(adv, monkeypatch, to, sent_ago, why):
@@ -2655,3 +2654,15 @@ def test_krampus_new_holder_keeps_him_five_minutes(adv, monkeypatch):
     later = DAY13 + 5 * 60 + 1
     assert _run(advent_rewards.maybe_pass_krampus(c, _reply(guild, 7, 8, 10, now=later), now=later))
     assert advent_rewards.pass_error(guild.members[8], guild.members[42], DAY13, DAY13 + 60, None, DAY13) == "cooldown"
+
+
+def test_krampus_can_be_dumped_on_someone_who_has_him(adv, monkeypatch):
+    from lib.features import advent_rewards
+    guild = _krampus_setup(adv, monkeypatch)
+    c = _client(guild)
+    _hold(guild, 42, 8)
+    moved = _run(advent_rewards.maybe_pass_krampus(c, _reply(guild, 42, 8, 10), now=DAY13))
+    assert moved and moved["doubled"] and moved["to"] == 8
+    assert guild.members[42].roles == [] and guild.members[8].roles == [guild.role]
+    assert "one fewer" in guild.members[8].dms[0]
+    assert adv.load_state("live")["krampus"]["13"]["holders"].count(8) == 1
