@@ -985,6 +985,7 @@ ADVENT_COAL_HOURS = 4
 ADVENT_KRAMPUS_ROLE = 1579824857846386710            # Krampus (C6FF3D to 2E7D32), just below Coal
 ADVENT_KRAMPUS_REPLY_MINS = 5
 ADVENT_KRAMPUS_NO_BACKSIES_MINS = 10
+ADVENT_KRAMPUS_HOLD_MINS = 5                       # a new holder keeps him this long before passing (Oggers, 16 Dec)
 ADVENT_KRAMPUS_BADGE_KEY = "a12"
 ADVENT_KRAMPUS_BADGE_PAY = None
 # secret_message: one anonymous DM per opener, sendable until the advent ends (midnight UK after the 25th). Plain text
