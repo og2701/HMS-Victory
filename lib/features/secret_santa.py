@@ -504,6 +504,103 @@ class SentDMView(discord.ui.LayoutView):
 
 
 # ---------------------------------------------------------------------------
+# "It's arrived": once a gifter has confirmed sending, their giftee confirms receipt
+# ---------------------------------------------------------------------------
+# Only the giftee's own id and a timestamp are stored, never who sent it.
+
+def awaiting_receipt(state: dict) -> list[int]:
+    """Giftees whose gifter has confirmed sending but who haven't confirmed it arrived."""
+    draw = state.get("draw") or {}
+    sent, received = draw.get("sent", {}), draw.get("received", {})
+    return [int(r) for g, r in draw.get("pairs", {}).items()
+            if g in sent and str(r) not in received]
+
+
+def received_ask_targets(state: dict) -> list[int]:
+    """Giftees to DM: still awaiting receipt and not already asked successfully."""
+    asks = (state.get("draw") or {}).get("received_asks", {})
+    return [u for u in awaiting_receipt(state) if asks.get(str(u)) != "sent"]
+
+
+def mark_received(user_id: int) -> Optional[bool]:
+    """None if they aren't a giftee in the live draw, False if already confirmed, True if newly confirmed."""
+    state = load_state()
+    draw = state.get("draw") or {}
+    key = str(int(user_id))
+    if key not in {str(r) for r in draw.get("pairs", {}).values()}:
+        return None
+    if key in draw.get("received", {}):
+        return False
+    draw.setdefault("received", {})[key] = _now()
+    save_state(state)
+    log.info("Secret Santa: %s confirmed their gift arrived", key)
+    return True
+
+
+async def send_received_requests(client: discord.Client) -> tuple[int, list[int]]:
+    """DM every giftee whose gifter has confirmed sending a button to say it's arrived."""
+    sent, failed = 0, []
+    for uid in received_ask_targets(load_state()):
+        user = await _user(client, uid)
+        delivered = False
+        if user is not None:
+            try:
+                await user.send(view=ReceivedDMView(), allowed_mentions=NO_PINGS)
+                delivered = True
+            except discord.HTTPException:
+                log.info("Secret Santa: received-confirmation DM to %s failed", uid)
+        fresh = load_state()
+        if fresh.get("draw"):
+            fresh["draw"].setdefault("received_asks", {})[str(uid)] = "sent" if delivered else "failed"
+            save_state(fresh)
+        if delivered:
+            sent += 1
+        else:
+            failed.append(uid)
+        await asyncio.sleep(DM_GAP_SECONDS)
+    return sent, failed
+
+
+class ReceivedButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ss:received"):
+    def __init__(self):
+        super().__init__(discord.ui.Button(label="It's arrived", style=discord.ButtonStyle.success,
+                                           emoji="\N{WRAPPED PRESENT}", custom_id="ss:received"))
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match, /):
+        return cls()
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        result = mark_received(interaction.user.id) if enabled() else None
+        if result is None:
+            await interaction.response.send_message("This button isn't available to you.", ephemeral=True)
+            return
+        await interaction.response.edit_message(view=ReceivedDMView(confirmed=True), allowed_mentions=NO_PINGS)
+        if result:
+            await refresh_messages(interaction.client)
+
+
+class ReceivedDMView(discord.ui.LayoutView):
+    def __init__(self, confirmed: bool = False):
+        super().__init__(timeout=None)
+        card = discord.ui.Container(accent_colour=ACCENT)
+        if confirmed:
+            card.add_item(discord.ui.TextDisplay(
+                f"## {SANTA} Secret Santa\n"
+                "\N{WHITE HEAVY CHECK MARK} Thanks! You've confirmed your gift has arrived. "
+                "The coordinators can see that it's arrived, never who sent it. "
+                "No peeking till Christmas!"))
+        else:
+            card.add_item(discord.ui.TextDisplay(
+                f"## {SANTA} Secret Santa - has your gift arrived?\n"
+                "Your Secret Santa says your gift is on its way. Has a parcel for it arrived yet? "
+                "If it came in a delivery box, open the outer box to check, but anything wrapped "
+                "inside stays shut till Christmas. Press the button once it's here."))
+            card.add_item(discord.ui.ActionRow(ReceivedButton()))
+        self.add_item(card)
+
+
+# ---------------------------------------------------------------------------
 # Views
 # ---------------------------------------------------------------------------
 
@@ -607,6 +704,12 @@ def panel_text(state: dict) -> str:
         failed_asks = [u for u in waiting if draw.get("sent_asks", {}).get(str(u)) == "failed"]
         if failed_asks:
             lines.append("**Confirm DM failed:** " + ", ".join(f"<@{u}>" for u in failed_asks[:60]))
+        awaiting = awaiting_receipt(state)
+        shipped = len(draw["pairs"]) - len(waiting)
+        lines.append(f"**Gifts received:** {shipped - len(awaiting)}/{shipped}")
+        failed_receipts = [u for u in awaiting if draw.get("received_asks", {}).get(str(u)) == "failed"]
+        if failed_receipts:
+            lines.append("**Arrival DM failed:** " + ", ".join(f"<@{u}>" for u in failed_receipts[:60]))
         lines.append("-# Who has who is kept on the VM only, never shown here.")
     return "\n".join(lines)
 
@@ -663,7 +766,9 @@ class ControlPanelView(discord.ui.LayoutView):
             ControlButton("review", "Review pending details", emoji="📋", disabled=drawn)))
         if drawn:
             row = [ControlButton("sent_ask", "Ask gifters to confirm sending", discord.ButtonStyle.primary,
-                                 "\N{PACKAGE}", disabled=not unconfirmed_senders(state))]
+                                 "\N{PACKAGE}", disabled=not unconfirmed_senders(state)),
+                   ControlButton("received_ask", "Ask giftees if it arrived", discord.ButtonStyle.primary,
+                                 "\N{WRAPPED PRESENT}", disabled=not received_ask_targets(state))]
             if undelivered(state):
                 row.append(ControlButton("retry", "Retry failed DMs", discord.ButtonStyle.primary, "\N{ENVELOPE}"))
             card.add_item(discord.ui.ActionRow(*row))
@@ -901,8 +1006,23 @@ async def _act_sent_ask(interaction: discord.Interaction) -> None:
     await refresh_messages(interaction.client)
 
 
+
+async def _act_received_ask(interaction: discord.Interaction) -> None:
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    if not is_drawn(load_state()):
+        await interaction.followup.send("Names haven't been drawn yet.", ephemeral=True)
+        return
+    sent, failed = await send_received_requests(interaction.client)
+    await interaction.followup.send(
+        f"{sent} giftees whose gift is on its way got a button to say it's arrived."
+        + (" Could not DM: " + ", ".join(f"<@{u}>" for u in failed) if failed else ""),
+        ephemeral=True, allowed_mentions=NO_PINGS)
+    await refresh_messages(interaction.client)
+
+
 PANEL_ACTIONS = {
     "sent_ask": _act_sent_ask,
+    "received_ask": _act_received_ask,
     "review": _act_review,
     "details": _act_details,
     "mode": _act_mode,
