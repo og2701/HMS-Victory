@@ -972,6 +972,21 @@ def _colour_top(member, skip: set):
     return best
 
 
+async def _place_just_above(guild, copy, top, reason: str) -> None:
+    """Move `copy` to sit directly above `top`, working from fresh positions each try. The member cache's
+    positions go stale while overlays are being made and deleted, and moving a role up shifts the roles it passes
+    down by one, so a single edit to `top.position + 1` can land a place too high or, from stale numbers, below."""
+    for _ in range(3):
+        fresh = {r.id: r.position for r in await guild.fetch_roles()}
+        t, c = fresh.get(top.id), fresh.get(copy.id)
+        if t is None or c is None or c == t + 1:
+            return
+        await copy.edit(position=t if c < t else t + 1, reason=reason)
+    fresh = {r.id: r.position for r in await guild.fetch_roles()}
+    if fresh.get(copy.id, 0) <= fresh.get(top.id, 0):
+        log.warning("advent: %s copy %s still not above %s", copy.name, copy.id, top.name)
+
+
 async def overlay_on(guild, member, base, owned: set, reason: str) -> Optional[int]:
     """Make and give `member` a copy of `base` above their colour role when that role outranks `base`. `owned`
     holds the ids of copies already made (they don't count as the member's colour). Returns the copy's id, or None
@@ -992,7 +1007,7 @@ async def overlay_on(guild, member, base, owned: set, reason: str) -> Optional[i
         log.exception("advent: could not make a %s copy for %s", base.name, member.id)
         return None
     try:
-        await copy.edit(position=top.position + 1, reason=reason)
+        await _place_just_above(guild, copy, top, reason)
         await member.add_roles(copy, reason=reason)
     except discord.HTTPException:
         log.exception("advent: could not place the %s copy for %s", base.name, member.id)
