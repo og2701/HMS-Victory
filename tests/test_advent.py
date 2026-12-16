@@ -1909,6 +1909,7 @@ def _krampus_setup(adv, monkeypatch, live=True):
     monkeypatch.setattr(config, "ADVENT_KRAMPUS_ROLE", 777)
     monkeypatch.setattr(config, "ADVENT_KRAMPUS_REPLY_MINS", 5)
     monkeypatch.setattr(config, "ADVENT_KRAMPUS_NO_BACKSIES_MINS", 10)
+    monkeypatch.setattr(config, "ADVENT_KRAMPUS_HOLD_MINS", 0)
     monkeypatch.setattr(config, "ADVENT_KRAMPUS_BADGE_PAY", 0)
     monkeypatch.setattr(config, "ADVENT_MODE", "live" if live else "test")
     monkeypatch.setattr(adv, "today_for", lambda state, now=None: 13)
@@ -2637,3 +2638,20 @@ def test_overlay_only_when_the_members_colour_outranks_the_event_role():
     assert guild.get_role(rid2).position == stale.position + 1
     assert run(ar.overlay_on(guild, above_bot, krampus, set(), "t")) is None
     assert run(ar.overlay_off(guild, rid, "t")) and guild.deleted == [rid]
+
+
+def test_krampus_new_holder_keeps_him_five_minutes(adv, monkeypatch):
+    import config
+    from lib.features import advent_rewards
+    guild = _krampus_setup(adv, monkeypatch)
+    monkeypatch.setattr(config, "ADVENT_KRAMPUS_HOLD_MINS", 5)
+    c = _client(guild)
+    _hold(guild, 42)
+    assert _run(advent_rewards.maybe_pass_krampus(c, _reply(guild, 42, 7, 10), now=DAY13))  # no record: free to pass
+    assert "first 5 minutes" in guild.members[7].dms[0]
+    soon = DAY13 + 4 * 60
+    assert _run(advent_rewards.maybe_pass_krampus(c, _reply(guild, 7, 8, 10, now=soon), now=soon)) is None
+    assert guild.members[7].roles == [guild.role] and guild.members[8].roles == []
+    later = DAY13 + 5 * 60 + 1
+    assert _run(advent_rewards.maybe_pass_krampus(c, _reply(guild, 7, 8, 10, now=later), now=later))
+    assert advent_rewards.pass_error(guild.members[8], guild.members[42], DAY13, DAY13 + 60, None, DAY13) == "cooldown"
