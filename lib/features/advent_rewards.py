@@ -1078,6 +1078,11 @@ def reply_window() -> float:
     return max(1.0, float(getattr(config, "ADVENT_KRAMPUS_REPLY_MINS", 5) or 5)) * 60
 
 
+def hold_cooldown() -> float:
+    """How long a new holder must keep Krampus before they can pass him on (Oggers, 16 Dec 2026)."""
+    return max(0.0, float(getattr(config, "ADVENT_KRAMPUS_HOLD_MINS", 5) or 0)) * 60
+
+
 def no_backsies() -> float:
     return max(0.0, float(getattr(config, "ADVENT_KRAMPUS_NO_BACKSIES_MINS", 10) or 0)) * 60
 
@@ -1162,6 +1167,7 @@ async def _krampus(client, user_id: int, day: int, already: bool) -> Grant:
             async with adv._open_lock:
                 state = adv.load_state()
                 rec = _krampus_rec(state, day)
+                rec.setdefault("got", {})[str(int(user_id))] = int(time.time())
                 if int(user_id) not in rec["holders"]:
                     rec["holders"].append(int(user_id))
                 r = adv.set_reward(state, user_id, day, **look)
@@ -1186,9 +1192,12 @@ def krampus_candidate(message) -> bool:
     return holds_krampus(author)
 
 
-def pass_error(giver, target, sent_at: float, now: float, last_from: Optional[dict]) -> Optional[str]:
+def pass_error(giver, target, sent_at: float, now: float, last_from: Optional[dict],
+               got_at: Optional[float] = None) -> Optional[str]:
     """Why a reply from `giver` to `target`'s message (sent at `sent_at`) can't pass Krampus on, or None when it
     can. `last_from` is the pass that gave the giver Krampus ({from, at}), if any. Pure, for the tests."""
+    if got_at is not None and hold_cooldown() and now - float(got_at) < hold_cooldown():
+        return "cooldown"
     if target is None:
         return "no member"
     if int(target.id) == int(giver.id):
@@ -1250,8 +1259,12 @@ async def maybe_pass_krampus(client, message, now: Optional[float] = None) -> Op
         if not holds_krampus(giver, t):                       # passed on already, by a reply a moment ago
             return None
         async with adv._open_lock:
-            last = _last_pass_to(adv.load_state().get("krampus", {}).get(str(day)) or {}, giver.id)
-        why = pass_error(giver, target, sent, t, last)
+            rec_now = adv.load_state().get("krampus", {}).get(str(day)) or {}
+            last = _last_pass_to(rec_now, giver.id)
+        got_at = (rec_now.get("got") or {}).get(str(int(giver.id)))
+        if got_at is None and last:
+            got_at = last.get("at")
+        why = pass_error(giver, target, sent, t, last, got_at)
         if why:
             log.debug("advent: Krampus stays with %s (%s)", giver.id, why)
             return None
@@ -1272,6 +1285,7 @@ async def maybe_pass_krampus(client, message, now: Optional[float] = None) -> Op
             state = adv.load_state()
             rec = _krampus_rec(state, day)
             rec["passes"].append(moved)
+            rec.setdefault("got", {})[str(int(target.id))] = int(t)
             rec["holders"] = [h for h in rec["holders"] if int(h) != int(giver.id)] + [int(target.id)]
             adv.save_state(state)
         await _krampus_overlay_off(guild, giver.id, day)
@@ -1288,9 +1302,11 @@ async def maybe_pass_krampus(client, message, now: Optional[float] = None) -> Op
 async def _dm_krampus(giver, target) -> None:
     name = discord.utils.escape_markdown(getattr(giver, "display_name", None) or "Someone")
     mins = int(reply_window() // 60)
+    hold = int(hold_cooldown() // 60)
+    wait = f"He's stuck with you for the first {hold} minutes. After that, to" if hold else "To"
     try:
-        await target.send(f"{KRAMPUS_EMOJI} **{name}** gave you Krampus. To move him on, reply to someone else's "
-                          f"recent message (last {mins} minutes).", allowed_mentions=NO_PINGS)
+        await target.send(f"{KRAMPUS_EMOJI} **{name}** gave you Krampus. {wait} move him on, reply to someone "
+                          f"else's recent message (last {mins} minutes).", allowed_mentions=NO_PINGS)
     except (discord.HTTPException, AttributeError):
         log.info("advent: couldn't DM Krampus to %s", getattr(target, "id", target))
 
