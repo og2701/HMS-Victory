@@ -1208,8 +1208,6 @@ def pass_error(giver, target, sent_at: float, now: float, last_from: Optional[di
         return "not in the server"
     if now - sent_at > reply_window():
         return "old message"
-    if holds_krampus(target, now):
-        return "already has him"
     if last_from and int(last_from.get("from", 0)) == int(target.id) and now - float(last_from.get("at", 0)) < no_backsies():
         return "no backsies"
     return None
@@ -1255,6 +1253,7 @@ async def maybe_pass_krampus(client, message, now: Optional[float] = None) -> Op
     sent = ref.created_at.timestamp() if getattr(ref, "created_at", None) else 0.0
     giver = message.author
     async with _krampus_lock:
+        doubled = False
         t = now if now is not None else time.time()
         if not holds_krampus(giver, t):                       # passed on already, by a reply a moment ago
             return None
@@ -1268,8 +1267,12 @@ async def maybe_pass_krampus(client, message, now: Optional[float] = None) -> Op
         if why:
             log.debug("advent: Krampus stays with %s (%s)", giver.id, why)
             return None
+        # Passing to someone who already wears him is allowed (Oggers, 16 Dec): the giver is free and there's one
+        # fewer Krampus about, down to a last one. Their hold timer doesn't restart.
+        doubled = holds_krampus(target, t)
         try:
-            await target.add_roles(role, reason=f"Advent calendar: Krampus, passed on by {giver.id}")
+            if not doubled:
+                await target.add_roles(role, reason=f"Advent calendar: Krampus, passed on by {giver.id}")
         except discord.HTTPException:
             log.exception("advent: could not pass Krampus to %s", target.id)
             return None
@@ -1284,9 +1287,12 @@ async def maybe_pass_krampus(client, message, now: Optional[float] = None) -> Op
         async with adv._open_lock:
             state = adv.load_state()
             rec = _krampus_rec(state, day)
+            if doubled:
+                moved["doubled"] = True
             rec["passes"].append(moved)
-            rec.setdefault("got", {})[str(int(target.id))] = int(t)
-            rec["holders"] = [h for h in rec["holders"] if int(h) != int(giver.id)] + [int(target.id)]
+            if not doubled:
+                rec.setdefault("got", {})[str(int(target.id))] = int(t)
+            rec["holders"] = [h for h in rec["holders"] if int(h) not in (int(giver.id), int(target.id))] + [int(target.id)]
             adv.save_state(state)
         await _krampus_overlay_off(guild, giver.id, day)
         await _krampus_overlay_on(guild, target, role, day)
@@ -1295,12 +1301,19 @@ async def maybe_pass_krampus(client, message, now: Optional[float] = None) -> Op
         await message.add_reaction(KRAMPUS_EMOJI)
     except (discord.HTTPException, AttributeError):
         pass
-    await _dm_krampus(giver, target)
+    await _dm_krampus(giver, target, doubled)
     return moved
 
 
-async def _dm_krampus(giver, target) -> None:
+async def _dm_krampus(giver, target, doubled: bool = False) -> None:
     name = discord.utils.escape_markdown(getattr(giver, "display_name", None) or "Someone")
+    if doubled:
+        try:
+            await target.send(f"{KRAMPUS_EMOJI} **{name}** dumped their Krampus on you as well. You were already "
+                              "wearing him, so now there's one fewer going round.", allowed_mentions=NO_PINGS)
+        except (discord.HTTPException, AttributeError):
+            log.info("advent: couldn't DM Krampus to %s", getattr(target, "id", target))
+        return
     mins = int(reply_window() // 60)
     hold = int(hold_cooldown() // 60)
     wait = f"He's stuck with you for the first {hold} minutes. After that, to" if hold else "To"
