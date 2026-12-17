@@ -30,6 +30,8 @@ def _release():
 
 class DriveTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(wrapped, "RELEASE_DIR", Path(tmp) / "2026"))
         self.spawn = self.enterContext(patch.object(wrapped.asyncio, "create_subprocess_exec"))
         self.process = MagicMock(returncode=0, communicate=AsyncMock(), wait=AsyncMock())
         self.spawn.return_value = self.process
@@ -42,6 +44,9 @@ class DriveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args[1:3], ("cat", f"gdrive:UKPlace Wrapped 2026 {RELEASE}/{DIGEST}.mp4"))
         self.assertIn("--drive-skip-shortcuts", args)
         self.assertEqual(args[args.index("--head") + 1], "9")
+        self.assertEqual(args[args.index("--low-level-retries") + 1], "5")
+        self.assertEqual(args[args.index("--retries") + 1], "1")
+        self.assertEqual(self.spawn.await_args.kwargs["stderr"], asyncio.subprocess.DEVNULL)
         self.process.kill.assert_not_called()
 
     def _stall_transfer(self):
@@ -64,7 +69,7 @@ class DriveTests(unittest.IsolatedAsyncioTestCase):
         wait_for = wrapped.asyncio.wait_for
 
         async def expire(awaitable, timeout):
-            self.assertGreater(timeout, 0)
+            self.assertEqual(timeout, 30)
             return await wait_for(awaitable, timeout=0)
 
         with patch.object(wrapped.asyncio, "wait_for", expire), self.assertRaises(TimeoutError):
@@ -105,6 +110,7 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(wrapped, "RELEASE_DIR", self.release))
         self.enterContext(patch.dict(wrapped._recent_shares, clear=True))
         self.enterContext(patch.dict(wrapped._dm_retry_at, clear=True))
+        self.enterContext(patch.dict(wrapped._film_retry_at, clear=True))
         self.now = self.enterContext(patch.object(wrapped, "monotonic", return_value=1000))
         self.download = self.enterContext(patch.object(wrapped, "_download_video", return_value=b"own film"))
         self.manifest = self.release / "manifest.json"
@@ -176,35 +182,42 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent, {".png": b"other card"})
         self.download.assert_not_awaited()
 
-    async def _expect_card_and_retry(self):
-        button = await self._request()
-        self.assertEqual(self.sent, {".png": b"own card"})
-        self.assertIn("/wrapped", self.command.user.send.await_args.args[0])
-        self.assertIsInstance(button, wrapped.ShareCard)
-        return button
+    async def _expect_queued_video(self):
+        with self.assertLogs(wrapped.log, level="WARNING") as logs:
+            await wrapped.handle_wrapped_command(self.command)
+        self.assertTrue(self.command.response.defer.await_args.kwargs["ephemeral"])
+        reply = self.command.edit_original_response.await_args.kwargs["content"]
+        self.assertIn("Your request is saved", reply)
+        self.assertIn("video and card", reply)
+        self.assertNotIn("gdrive:", reply + "".join(logs.output))
+        self.assertEqual(wrapped._queued(), [OWNER])
+        self.assertNotIn(OWNER, wrapped._dm_retry_at)
+        self.command.user.send.assert_not_awaited()
+        self.general.send.assert_not_awaited()
 
     async def test_wrong_video_same_size(self):
         self.download.return_value = b"not mine"
-        await self._expect_card_and_retry()
+        await self._expect_queued_video()
         self.download.assert_awaited_once()
 
-    async def test_video_timeout_still_allows_sharing(self):
+    async def test_video_timeout_defers_both_attachments_and_share_button(self):
         self.download.side_effect = TimeoutError("gdrive:private")
-        button = await self._expect_card_and_retry()
-        await button.callback(self.click)
-        self.general.send.assert_awaited_once()
+        await self._expect_queued_video()
+        await wrapped.handle_wrapped_command(self.command)
+        self.assertIn("already on the list", self.command.edit_original_response.await_args.kwargs["content"])
+        self.assertEqual(wrapped._queued(), [OWNER])
         self.download.assert_awaited_once()
 
     async def test_video_missing_from_drive(self):
         self.download.side_effect = FileNotFoundError("gdrive:private")
-        await self._expect_card_and_retry()
+        await self._expect_queued_video()
         self.download.assert_awaited_once()
 
     async def test_video_index_only_has_another_member(self):
         videos = self.data["drive"]["videos"]
         videos[str(OTHER)] = videos.pop(str(OWNER))
         self.manifest.write_text(json.dumps(self.data))
-        await self._expect_card_and_retry()
+        await self._expect_queued_video()
         self.download.assert_not_awaited()
 
     async def test_wrong_server(self):
@@ -560,6 +573,7 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         self.member.send.assert_not_awaited()
         self.assertEqual(wrapped._queued(), [OWNER])
         self.download.side_effect = None
+        self.now.return_value += 60
         await wrapped.deliver_queued(self.command.client)
         self.member.send.assert_awaited_once()
         self.assertEqual(self.sent, {".mp4": b"own film", ".png": b"own card"})
@@ -714,10 +728,185 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         self.download.assert_not_awaited()
         self.assertEqual(self.sent, {".png": b"other card"})
 
-    async def test_drive_failure_allows_retry_after_one_minute(self):
-        self.download.side_effect = TimeoutError()
-        await self._expect_card_and_retry()
+    async def test_drive_recovers_automatically_and_cooldown_starts_at_delivery(self):
+        self.download.side_effect = OSError("gdrive:private")
+        await self._expect_queued_video()
         self.download.side_effect = None
-        await self._retry_at_boundary(60)
-        self.download.assert_awaited_once()
+        self.now.return_value += 59
+        await wrapped.deliver_queued(self.command.client)
+        self.guild.fetch_member.assert_not_awaited()
+        self.member.send.assert_not_awaited()
+        self.now.return_value += 1
+        await wrapped.deliver_queued(self.command.client)
+        self.member.send.assert_awaited_once()
+        self.assertEqual(self.sent, {".png": b"own card", ".mp4": b"own film"})
+        self.assertEqual(wrapped._queued(), [])
+        self.assertIsInstance(self.member.send.await_args.kwargs["view"].children[0], wrapped.ShareCard)
+        await self._retry_at_boundary(1800)
+
+    async def test_previous_dm_cannot_suppress_queued_redelivery_after_cooldown(self):
+        await self._request()
+        self.command.user.send.reset_mock()
+        self.now.return_value += 1800
+        self.download.side_effect = TimeoutError()
+        await self._expect_queued_video()
+        self.download.side_effect = None
+        self.now.return_value += 60
+        await wrapped.deliver_queued(self.command.client)
+        self.member.send.assert_awaited_once()
+        self.assertEqual(self.sent, {".png": b"own card", ".mp4": b"own film"})
+        self.assertEqual(wrapped._queued(), [])
+
+    def _fallback(self, uid=OWNER):
+        directory = self.release.with_name("2026.fallback")
+        directory.mkdir(mode=0o700)
+        movie = directory / f"{uid}.mp4"
+        movie.touch(mode=0o600)
+        movie.write_bytes(b"small")
+        index = directory / "manifest.json"
+        index.touch(mode=0o600)
+        data = {k: self.data[k] for k in ("year", "since", "until")}
+        data["release"] = RELEASE
+        data["videos"] = {str(uid): {"bytes": 5, "sha256": sha256(b"small").hexdigest()}}
+        index.write_text(json.dumps(data))
+        return movie, index
+
+    async def test_valid_drive_video_never_accesses_fallback(self):
+        self._fallback()
+        with patch.object(wrapped, "_fallback_video") as fallback:
+            await self._request()
+        fallback.assert_not_called()
+        self.assertEqual(self.sent, {".mp4": b"own film", ".png": b"own card"})
+
+    async def test_drive_timeout_uses_verified_fallback_and_full_cooldown(self):
+        self._fallback()
+        self.download.side_effect = TimeoutError("gdrive:private")
+        await self._request()
+        self.download.assert_awaited_once_with(RELEASE, DIGEST, 8)
+        self.assertEqual(self.sent, {".mp4": b"small", ".png": b"own card"})
+        self.assertEqual(wrapped._queued(), [])
+        self.download.side_effect = None
+        await self._retry_at_boundary(1800)
         self.assertEqual(self.sent[".mp4"], b"own film")
+
+    async def test_queued_delivery_tries_drive_again_before_new_local_copy(self):
+        self.download.side_effect = OSError("quota")
+        await self._expect_queued_video()
+        self._fallback()
+        self.now.return_value += 60
+        self.download.reset_mock()
+        await wrapped.deliver_queued(self.command.client)
+        self.download.assert_awaited_once_with(RELEASE, DIGEST, 8)
+        self.member.send.assert_awaited_once()
+        self.assertEqual(self.sent, {".mp4": b"small", ".png": b"own card"})
+        self.assertEqual(wrapped._queued(), [])
+
+    async def test_corrupt_drive_content_uses_local_copy_during_rolling_release(self):
+        self._stage()
+        self._stream(OWNER)
+        self._fallback()
+        self.download.return_value = b"not mine"
+        await self._request()
+        self.download.assert_awaited_once_with(RELEASE, DIGEST, 8)
+        self.assertEqual(self.sent, {".mp4": b"small", ".png": b"own card"})
+
+    async def test_fallback_does_not_cross_releases_or_members(self):
+        movie, index = self._fallback()
+        self.download.side_effect = OSError("quota")
+        raw = index.read_bytes()
+        for field, bad in (("release", "b" * 64), ("until", "2026-12-10"), ("sha256", "0" * 64),
+                           ("bytes", 7 * 1024**2 + 1), ("bytes", 6), ("bytes", True), ("uid", OTHER)):
+            with self.subTest(field=field):
+                data = json.loads(raw)
+                if field == "uid":
+                    data["videos"][str(bad)] = data["videos"].pop(str(OWNER))
+                elif field in data:
+                    data[field] = bad
+                else:
+                    data["videos"][str(OWNER)][field] = bad
+                index.write_text(json.dumps(data))
+                with self.assertRaises((KeyError, ValueError)):
+                    wrapped._fallback_video(RELEASE, OWNER)
+        index.write_bytes(raw)
+        movie.write_bytes(b"other")
+        await self._expect_queued_video()
+
+    async def test_definite_discord_size_rejection_retries_with_smaller_video(self):
+        self._fallback()
+        for status, code in ((413, 0), (400, 40005)):
+            with self.subTest(status=status):
+                wrapped._dm_retry_at.clear()
+                attempts = []
+
+                def reject_large(*args, **kwargs):
+                    self._read_files(*args, **kwargs)
+                    attempts.append(self.sent)
+                    if len(attempts) == 1:
+                        for f in kwargs["files"]:
+                            f.close()
+                        raise discord.HTTPException(MagicMock(status=status), {"code": code, "message": "too large"})
+
+                self.command.user.send.side_effect = reject_large
+                await wrapped.handle_wrapped_command(self.command)
+                self.assertEqual(attempts, [
+                    {".mp4": b"own film", ".png": b"own card"},
+                    {".mp4": b"small", ".png": b"own card"},
+                ])
+                self.assertEqual(wrapped._dm_retry_at[OWNER], self.now.return_value + 1800)
+                self.assertEqual(wrapped._queued(), [])
+                self.general.send.assert_not_awaited()
+
+    async def test_size_rejection_before_fallback_is_ready_queues_delivery(self):
+        self.command.user.send.side_effect = discord.HTTPException(MagicMock(status=413), "too large")
+        await wrapped.handle_wrapped_command(self.command)
+        self.assertEqual(wrapped._queued(), [OWNER])
+        self.assertNotIn(OWNER, wrapped._dm_retry_at)
+        self._fallback()
+        self.member.send.side_effect = [discord.HTTPException(MagicMock(status=413), "too large"), MagicMock()]
+        self.now.return_value += 60
+        await wrapped.deliver_queued(self.command.client)
+        self.assertEqual(self.member.send.await_count, 2)
+        self.assertEqual(self.member.send.await_args.kwargs["files"][0].fp.read(), b"small")
+        self.assertEqual(wrapped._queued(), [])
+
+    async def test_ambiguous_discord_failure_never_sends_a_second_video(self):
+        self._fallback()
+        self.command.user.send.side_effect = discord.HTTPException(MagicMock(status=503), "busy")
+        with patch.object(wrapped, "_fallback_video") as fallback, self.assertLogs(wrapped.log, level="ERROR"):
+            await wrapped.handle_wrapped_command(self.command)
+        fallback.assert_not_called()
+        self.command.user.send.assert_awaited_once()
+        self.assertNotIn(OWNER, wrapped._dm_retry_at)
+
+    async def test_fallback_requires_private_regular_files_and_directories(self):
+        movie, index = self._fallback()
+        for path in (movie, index, movie.parent):
+            with self.subTest(path=path.name):
+                mode = path.stat().st_mode & 0o777
+                path.chmod(mode | 0o044)
+                with self.assertRaises(ValueError):
+                    wrapped._fallback_video(RELEASE, OWNER)
+                path.chmod(mode)
+                target = path.rename(path.with_name("elsewhere"))
+                path.symlink_to(target)
+                with self.assertRaises(OSError):
+                    wrapped._fallback_video(RELEASE, OWNER)
+                path.unlink()
+                target.rename(path)
+
+    async def test_missing_fallback_for_one_member_does_not_block_anyone_else(self):
+        video_member = OWNER + 2
+        self.data["members"][str(video_member)] = True
+        self.data["drive"]["videos"][str(video_member)] = {"sha256": DIGEST, "bytes": 8}
+        self.manifest.write_text(json.dumps(self.data))
+        (self.release / f"{video_member}.png").write_bytes(b"another card")
+        self.download.side_effect = OSError("quota")
+        self._fallback(video_member)
+        await self._expect_queued_video()
+        await self._request(video_member)
+        self.assertEqual(self.sent, {".png": b"another card", ".mp4": b"small"})
+        self.assertEqual(wrapped._queued(), [OWNER])
+        self.command.user.send.reset_mock()
+        await self._request(OTHER)
+        self.assertEqual(self.sent, {".png": b"other card"})
+        self.assertEqual(self.download.await_count, 2)
