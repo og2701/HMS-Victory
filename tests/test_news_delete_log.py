@@ -104,7 +104,7 @@ def _chronicle(mid, uid, content, channel_id=THREAD, parent_id=FORUM, bot=False,
     recorder._write([(recorder.MSG_SQL, (
         mid, GUILD, channel_id, parent_id, uid, int(bot), content, ts, None, None,
         json.dumps(attachments) if attachments else None, len(attachments or []), None, 0,
-        len(content), len(content.split()), None, "live", "2026-12-01", 12, 0, "default"))], stamp=False)
+        len(content), len(content.split()), None, "live", "2026-12-01", 12, 0, "default", None))], stamp=False)
 
 
 def _thread(tid=THREAD, parent=FORUM, name="Water bills to rise 9%"):
