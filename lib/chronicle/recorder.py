@@ -40,7 +40,7 @@ MSG_SQL = (
     "INSERT OR IGNORE INTO messages (message_id, guild_id, channel_id, parent_id, user_id, "
     "is_bot, content, ts, reply_to, reply_to_user, attachments, n_attachments, stickers, "
     "n_embeds, char_count, word_count, edited_ts, source, local_day, local_hour, flags, "
-    "msg_type) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+    "msg_type, voice_secs) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
 )
 MENTION_SQL = ("INSERT INTO mentions (message_id, ts, channel_id, user_id, target_id, kind) "
                "VALUES (?,?,?,?,?,?)")
@@ -239,6 +239,22 @@ def _emoji_rows(message_id, user_id, channel_id, ts, content):
 
 # ------------------------------------------------------------------------- messages
 
+def _attachment_json(a):
+    out = {"url": a.url, "filename": a.filename, "size": a.size,
+           "content_type": a.content_type}
+    duration = getattr(a, "duration", None)
+    if duration:
+        out["duration"] = duration
+    return out
+
+
+def voice_seconds(message):
+    """Length of a voice note in seconds, or None when the message isn't one. Discord
+    only sends duration_secs on voice message attachments, so any duration counts."""
+    secs = [d for d in (getattr(a, "duration", None) for a in message.attachments) if d]
+    return round(sum(secs), 2) if secs else None
+
+
 def message_rows(message, source="live"):
     """Every row one message produces. Separate from ``record_message`` so the
     backfill can batch-insert the same tuples without going through the queue."""
@@ -260,8 +276,7 @@ def message_rows(message, source="live"):
         if author is not None:
             reply_to_user = author.id
 
-    attachments = [{"url": a.url, "filename": a.filename, "size": a.size,
-                    "content_type": a.content_type} for a in message.attachments]
+    attachments = [_attachment_json(a) for a in message.attachments]
     stickers = [{"id": s.id, "name": s.name} for s in getattr(message, "stickers", [])]
 
     local_day, local_hour = _local(message.created_at)
@@ -274,7 +289,7 @@ def message_rows(message, source="live"):
         _json_or_none(attachments), len(attachments), _json_or_none(stickers),
         len(message.embeds or []), len(content), len(content.split()),
         _ts(message.edited_at), source, local_day, local_hour, flags,
-        getattr(getattr(message, "type", None), "name", None)))]
+        getattr(getattr(message, "type", None), "name", None), voice_seconds(message)))]
 
     poll = getattr(message, "poll", None)
     if poll is not None:
