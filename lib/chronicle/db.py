@@ -25,7 +25,7 @@ from config import CHRONICLE_DB_FILE
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # Timestamps are epoch SECONDS (UTC) everywhere. Discord snowflake ids are stored as
 # INTEGER - they fit in 64 bits and sort chronologically, which makes range scans on
@@ -65,7 +65,12 @@ CREATE TABLE IF NOT EXISTS messages (
     -- discord MessageType name: 'default', 'reply', 'pins_add', 'new_member', ... Pins,
     -- forwards and thread starters all carry a message reference just like a reply
     -- does, so reply_to alone can't say whether someone was actually replying.
-    msg_type     TEXT
+    msg_type     TEXT,
+    -- Length of a voice note in seconds, from Discord's attachment duration_secs. NULL
+    -- for everything that isn't one, so SUM(voice_secs) per user is total talk time.
+    -- No index of its own: building one scans the whole multi-GB table at startup, and
+    -- idx_messages_user_ts already narrows a per-user total to that user's rows.
+    voice_secs   REAL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_local_day ON messages(local_day);
 CREATE INDEX IF NOT EXISTS idx_messages_user_ts    ON messages(user_id, ts);
@@ -299,6 +304,7 @@ class ChronicleDB:
     _ADDED_COLUMNS = (
         ("messages", "flags", "INTEGER NOT NULL DEFAULT 0"),
         ("messages", "msg_type", "TEXT"),
+        ("messages", "voice_secs", "REAL"),
         ("reactions", "burst", "INTEGER NOT NULL DEFAULT 0"),
         ("reactions", "source", "TEXT NOT NULL DEFAULT 'live'"),
     )

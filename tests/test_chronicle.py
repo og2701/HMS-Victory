@@ -1,9 +1,11 @@
 """Chronicle: recording, edits/deletes, voice pairing and the wrapped aggregates."""
 
 import os
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+import json
 from types import SimpleNamespace
 
 import pytz
@@ -198,6 +200,38 @@ class TestAuditAndPolls(ChronicleTestCase):
         self.write(recorder.message_rows(_msg(41, 100, "", flags=8192)))
         self.assertEqual(
             ChronicleDB.fetch_one("SELECT flags FROM messages WHERE message_id = 41")[0], 8192)
+
+    def test_voice_note_length_is_kept(self):
+        msg = _msg(42, 100, "", flags=8192)
+        msg.attachments = [SimpleNamespace(url="u", filename="voice-message.ogg", size=9,
+                                           content_type="audio/ogg", duration=12.345)]
+        self.write(recorder.message_rows(msg))
+        secs, attachments = ChronicleDB.fetch_one(
+            "SELECT voice_secs, attachments FROM messages WHERE message_id = 42")
+        self.assertEqual(secs, 12.35)
+        self.assertEqual(json.loads(attachments)[0]["duration"], 12.345)
+
+    def test_ordinary_messages_have_no_voice_length(self):
+        self.write(recorder.message_rows(_msg(43, 100, "hi", attachments=["u"])))
+        row = ChronicleDB.fetch_one("SELECT voice_secs, attachments FROM messages WHERE message_id = 43")
+        self.assertIsNone(row[0])
+        self.assertNotIn("duration", json.loads(row[1])[0])
+
+    def test_old_file_gains_the_voice_column(self):
+        path = os.path.join(tempfile.mkdtemp(), "old.db")
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE messages (message_id INTEGER PRIMARY KEY, guild_id INTEGER, "
+                     "channel_id INTEGER NOT NULL, user_id INTEGER NOT NULL, ts INTEGER NOT NULL, "
+                     "local_day TEXT, reply_to INTEGER)")
+        conn.commit()
+        conn.close()
+        old = ChronicleDB._path
+        ChronicleDB.set_path(path)
+        try:
+            cols = {r[1] for r in ChronicleDB.fetch_all("PRAGMA table_info(messages)")}
+            self.assertIn("voice_secs", cols)
+        finally:
+            ChronicleDB.set_path(old)
 
 
 class TestEditsAndDeletes(ChronicleTestCase):
