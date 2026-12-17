@@ -1,5 +1,6 @@
 """Offline checks for private Wrapped delivery and explicit sharing to #general."""
 import asyncio
+import importlib.util
 import json
 import tempfile
 import unittest
@@ -99,7 +100,8 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.release = Path(tmp.name)
+        self.release = Path(tmp.name) / "2026"
+        self.release.mkdir(mode=0o700)
         self.enterContext(patch.object(wrapped, "RELEASE_DIR", self.release))
         self.enterContext(patch.dict(wrapped._recent_shares, clear=True))
         self.enterContext(patch.dict(wrapped._dm_retry_at, clear=True))
@@ -120,7 +122,8 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         i.user.send = AsyncMock(side_effect=self._read_files)
         self.guild = i.client.get_guild.return_value
         self.guild.id = GUILD_ID
-        self.member = MagicMock(id=OWNER, pending=False)
+        self.member = MagicMock(id=OWNER, pending=False, bot=False)
+        self.member.send = AsyncMock(side_effect=self._read_files)
         self.member.is_timed_out.return_value = False
         self.guild.fetch_member = AsyncMock(return_value=self.member)
         self.general = self.guild.get_channel.return_value
@@ -215,6 +218,224 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         await wrapped.handle_wrapped_command(self.command)
         self.command.edit_original_response.assert_awaited_once()
         self.command.user.send.assert_not_awaited()
+        self.assertEqual(wrapped._queued(), [])
+
+    def _stage(self):
+        # The inactive bundle is complete, but the bot can only use the small eligibility list.
+        self.enterContext(patch.object(wrapped.asyncio, "sleep", new_callable=AsyncMock))
+        self.ready = self.release.rename(self.release.with_name("2026.ready"))
+        pending = self.release.with_name("2026.pending")
+        pending.mkdir(mode=0o700)
+        self.pending = pending / "manifest.json"
+        self.pending.write_text(json.dumps({k: v for k, v in self.data.items() if k != "drive"}))
+
+    async def _queue(self, uid=OWNER):
+        self.command.user.id = uid
+        await wrapped.handle_wrapped_command(self.command)
+        self.assertTrue(self.command.response.defer.await_args.kwargs["ephemeral"])
+        reply = self.command.edit_original_response.await_args.kwargs["content"]
+        self.assertIn("DM", reply)
+        self.assertIn("card", reply)
+        self.assertEqual("video" in reply, uid == OWNER)
+        self.assertEqual(wrapped._queued(), [uid])
+        self.command.user.send.assert_not_awaited()
+        self.general.send.assert_not_awaited()
+        self.download.assert_not_awaited()
+
+    async def test_queued_video_delivers_once_after_restart_and_activation(self):
+        self._stage()
+        await self._queue()
+        await self._queue()
+        await wrapped.deliver_queued(self.command.client)
+        self.member.send.assert_not_awaited()
+        self.download.assert_not_awaited()
+
+        # Load a fresh module to ensure the request isn't held only in memory.
+        spec = importlib.util.spec_from_file_location("wrapped_restart", wrapped.__file__)
+        restarted = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(restarted)
+        restarted.RELEASE_DIR = self.release
+        restarted._download_video = self.download
+        restarted.monotonic = self.now
+        self.assertEqual(restarted._queued(), [OWNER])
+        self.ready.rename(self.release)
+        await restarted.handle_wrapped_command(self.command)
+        self.command.user.send.assert_not_awaited()
+        await restarted.deliver_queued(self.command.client)
+        await restarted.deliver_queued(self.command.client)
+        self.assertEqual(restarted._queued(), [])
+        self.guild.fetch_member.assert_awaited_once_with(OWNER)
+        self.download.assert_awaited_once_with(RELEASE, DIGEST, 8)
+        self.member.send.assert_awaited_once()
+        self.assertEqual(self.sent, {".mp4": b"own film", ".png": b"own card"})
+        self.general.send.assert_not_awaited()
+        self.assertNotRegex(self.member.send.await_args.args[0], r"https?://|gdrive:|[a-f0-9]{64}")
+        button = self.member.send.await_args.kwargs["view"].children[0]
+        self.assertIsInstance(button, restarted.ShareCard)
+        await button.callback(self.click)
+        self.general.send.assert_awaited_once()
+        self.assertEqual(self.sent, {".png": b"own card"})
+        await restarted.handle_wrapped_command(self.command)
+        self.assertIn("30 minutes", self.command.edit_original_response.await_args.kwargs["content"])
+        self.command.user.send.assert_not_awaited()
+
+    async def test_queued_card_only_never_promises_or_downloads_a_video(self):
+        self._stage()
+        await self._queue(OTHER)
+        self.member.id = OTHER
+        self.ready.rename(self.release)
+        await wrapped.deliver_queued(self.command.client)
+        self.guild.fetch_member.assert_awaited_once_with(OTHER)
+        self.member.send.assert_awaited_once()
+        self.assertEqual(self.sent, {".png": b"other card"})
+        self.assertEqual(wrapped._queued(), [])
+        self.download.assert_not_awaited()
+        self.general.send.assert_not_awaited()
+
+    async def test_ineligible_member_cannot_join_queue(self):
+        self._stage()
+        self.command.user.id = OWNER + 2
+        await wrapped.handle_wrapped_command(self.command)
+        self.assertIn("10 messages", self.command.edit_original_response.await_args.kwargs["content"])
+        self.assertEqual(wrapped._queued(), [])
+        self.command.user.send.assert_not_awaited()
+
+    async def test_queue_write_failure_never_promises_a_dm(self):
+        self._stage()
+        with patch.object(wrapped, "_enqueue", side_effect=OSError("storage failed")):
+            await wrapped.handle_wrapped_command(self.command)
+        self.assertTrue(self.command.response.defer.await_args.kwargs["ephemeral"])
+        reply = self.command.edit_original_response.await_args.kwargs["content"]
+        self.assertIn("try again", reply.lower())
+        self.assertNotIn("DM", reply)
+        self.assertEqual(wrapped._queued(), [])
+        self.command.user.send.assert_not_awaited()
+
+    async def test_wrong_period_in_pending_manifest_is_rejected(self):
+        self._stage()
+        data = json.loads(self.pending.read_text())
+        data["until"] = "2026-12-10"
+        self.pending.write_text(json.dumps(data))
+        with self.assertLogs(wrapped.log, level="ERROR"):
+            await wrapped.handle_wrapped_command(self.command)
+        self.assertEqual(wrapped._queued(), [])
+        self.command.user.send.assert_not_awaited()
+
+    async def test_queue_rejects_publicly_readable_storage(self):
+        self._stage()
+        self.pending.parent.chmod(0o755)
+        with self.assertLogs(wrapped.log, level="ERROR"):
+            await wrapped.handle_wrapped_command(self.command)
+        self.assertFalse((self.pending.parent / "requests").exists())
+        self.command.user.send.assert_not_awaited()
+
+    async def test_manual_request_during_queued_delivery_never_sends_twice(self):
+        self._stage()
+        await self._queue()
+        self.ready.rename(self.release)
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def download(*args, **kwargs):
+            started.set()
+            await release.wait()
+            return b"own film"
+
+        self.download.side_effect = download
+        worker = asyncio.create_task(wrapped.deliver_queued(self.command.client))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            await asyncio.wait_for(wrapped.handle_wrapped_command(self.command), timeout=2)
+            self.command.user.send.assert_not_awaited()
+        finally:
+            release.set()
+            await worker
+        self.member.send.assert_awaited_once()
+        self.download.assert_awaited_once()
+        self.assertEqual(wrapped._queued(), [])
+
+    async def test_queue_retries_drive_without_sending_incomplete_dm(self):
+        self._stage()
+        await self._queue()
+        self.ready.rename(self.release)
+        self.download.side_effect = TimeoutError("gdrive:private")
+        await wrapped.deliver_queued(self.command.client)
+        self.member.send.assert_not_awaited()
+        self.assertEqual(wrapped._queued(), [OWNER])
+        self.download.side_effect = None
+        await wrapped.deliver_queued(self.command.client)
+        self.member.send.assert_awaited_once()
+        self.assertEqual(self.sent, {".mp4": b"own film", ".png": b"own card"})
+        self.assertEqual(wrapped._queued(), [])
+        self.general.send.assert_not_awaited()
+
+    async def test_queue_worker_retries_transient_discord_failure_with_same_nonce(self):
+        self._stage()
+        await self._queue()
+        self.ready.rename(self.release)
+        client = self.command.client
+        client.is_closed.side_effect = [False, False, True]
+        client.wait_until_ready = AsyncMock()
+        self.member.send.side_effect = [discord.HTTPException(MagicMock(status=503), "busy"), MagicMock()]
+        await wrapped.run_wrapped_queue(client)
+        self.assertEqual(self.member.send.await_count, 2)
+        nonces = [call.kwargs["nonce"] for call in self.member.send.await_args_list]
+        self.assertTrue(nonces[0])
+        self.assertEqual(nonces[0], nonces[1])
+        self.assertEqual(wrapped._queued(), [])
+        self.general.send.assert_not_awaited()
+
+    async def test_failed_marker_cleanup_never_repeats_the_dm(self):
+        self._stage()
+        await self._queue()
+        self.ready.rename(self.release)
+        with patch.object(Path, "unlink", side_effect=OSError()), self.assertLogs(wrapped.log, level="ERROR"):
+            await wrapped.deliver_queued(self.command.client)
+        self.assertEqual(wrapped._queued(), [OWNER])
+        await wrapped.deliver_queued(self.command.client)
+        self.assertEqual(wrapped._queued(), [])
+        self.member.send.assert_awaited_once()
+
+    async def test_queued_request_dropped_if_member_left(self):
+        self._stage()
+        await self._queue()
+        self.ready.rename(self.release)
+        self.guild.fetch_member.side_effect = discord.NotFound(MagicMock(status=404), "left")
+        await wrapped.deliver_queued(self.command.client)
+        self.assertEqual(wrapped._queued(), [])
+        self.member.send.assert_not_awaited()
+        self.download.assert_not_awaited()
+        self.general.send.assert_not_awaited()
+
+    async def test_queued_request_rechecks_final_eligibility(self):
+        self._stage()
+        await self._queue()
+        self.ready.rename(self.release)
+        del self.data["members"][str(OWNER)]
+        self.manifest.write_text(json.dumps(self.data))
+        await wrapped.deliver_queued(self.command.client)
+        self.assertEqual(wrapped._queued(), [])
+        self.member.send.assert_not_awaited()
+        self.download.assert_not_awaited()
+
+    async def test_queue_never_sends_to_wrong_recipient(self):
+        self._stage()
+        await self._queue()
+        self.ready.rename(self.release)
+        self.member.id = OTHER
+        await wrapped.deliver_queued(self.command.client)
+        self.member.send.assert_not_awaited()
+        self.general.send.assert_not_awaited()
+
+    async def test_closed_dms_stop_queue_without_posting_publicly(self):
+        self._stage()
+        await self._queue()
+        self.ready.rename(self.release)
+        self.member.send.side_effect = discord.Forbidden(MagicMock(status=403), "closed")
+        await wrapped.deliver_queued(self.command.client)
+        await wrapped.deliver_queued(self.command.client)
+        self.member.send.assert_awaited_once()
+        self.assertEqual(wrapped._queued(), [])
+        self.general.send.assert_not_awaited()
 
     async def test_not_in_manifest(self):
         self.command.user.id = OWNER + 2
