@@ -248,6 +248,198 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         self.general.send.assert_not_awaited()
         self.download.assert_not_awaited()
 
+    def _stream(self, *uids):
+        flag = self.pending.with_name("stream.enabled")
+        flag.touch(mode=0o600)
+        ready = _release()
+        ready["members"] = {str(uid): ready["members"][str(uid)] for uid in uids}
+        if OWNER not in uids:
+            ready["drive"]["videos"].clear()
+        (self.ready / "manifest.json").write_text(json.dumps(ready))
+        return flag
+
+    async def test_stream_ready_video_delivers_immediately_and_share_posts_only_card(self):
+        self._stage()
+        self._stream(OWNER)
+        button = await self._request()
+        self.assertEqual(self.sent, {".mp4": b"own film", ".png": b"own card"})
+        self.assertEqual(wrapped._queued(), [])
+        await button.callback(self.click)
+        self.general.send.assert_awaited_once()
+        self.assertEqual(self.sent, {".png": b"own card"})
+        self.download.assert_awaited_once_with(RELEASE, DIGEST, 8)
+
+    async def test_stream_ready_card_only_member_does_not_need_video(self):
+        self._stage()
+        self._stream(OTHER)
+        await self._request(OTHER)
+        self.assertEqual(self.sent, {".png": b"other card"})
+        self.assertEqual(wrapped._queued(), [])
+        self.download.assert_not_awaited()
+
+    async def test_stream_unfinished_member_stays_queued_until_available(self):
+        self._stage()
+        self._stream(OTHER)  # The owner's PNG exists but the video isn't listed yet.
+        await self._queue()
+        await self._queue()
+        await wrapped.deliver_queued(self.command.client)
+        self.assertEqual(wrapped._queued(), [OWNER])
+        self.member.send.assert_not_awaited()
+        self.download.assert_not_awaited()
+        self._stream(OWNER, OTHER)
+        await wrapped.handle_wrapped_command(self.command)
+        self.command.user.send.assert_not_awaited()
+        await wrapped.deliver_queued(self.command.client)
+        await wrapped.deliver_queued(self.command.client)
+        self.member.send.assert_awaited_once()
+        self.assertEqual(self.sent, {".mp4": b"own film", ".png": b"own card"})
+        self.assertEqual(wrapped._queued(), [])
+        self.general.send.assert_not_awaited()
+
+    async def test_stream_requires_regular_operator_flag_for_commands_and_queue(self):
+        self._stage()
+        flag = self.pending.with_name("stream.enabled")
+        flag.symlink_to(self.pending)
+        await self._queue()
+        await wrapped.deliver_queued(self.command.client)
+        flag.unlink()
+        flag.mkdir()
+        await wrapped.deliver_queued(self.command.client)
+        self.assertEqual(wrapped._queued(), [OWNER])
+        self.member.send.assert_not_awaited()
+        self.download.assert_not_awaited()
+
+    async def test_stream_worker_sends_only_requested_ready_members(self):
+        self._stage()
+        await self._queue()
+        self.command.user.id = OTHER
+        await wrapped.handle_wrapped_command(self.command)
+        self.assertCountEqual(wrapped._queued(), [OWNER, OTHER])
+        self._stream(OTHER)
+        self.member.id = OTHER
+        await wrapped.deliver_queued(self.command.client)
+        self.assertEqual(wrapped._queued(), [OWNER])
+        self.member.send.assert_awaited_once()
+        self.assertEqual(self.sent, {".png": b"other card"})
+        self.download.assert_not_awaited()
+        self.general.send.assert_not_awaited()
+
+    async def test_stream_pause_during_member_check_defers_the_delivery(self):
+        self._stage()
+        await self._queue()
+        flag = self._stream(OWNER)
+
+        async def pause(uid):
+            flag.unlink()
+            return self.member
+
+        self.guild.fetch_member.side_effect = pause
+        await wrapped.deliver_queued(self.command.client)
+        self.member.send.assert_not_awaited()
+        self.download.assert_not_awaited()
+        self.assertEqual(wrapped._queued(), [OWNER])
+        self.guild.fetch_member.side_effect = None
+        flag.touch(mode=0o600)
+        await wrapped.deliver_queued(self.command.client)
+        self.member.send.assert_awaited_once()
+        self.assertEqual(wrapped._queued(), [])
+
+    async def test_activation_during_member_check_uses_final_files(self):
+        self._stage()
+        await self._queue()
+        self._stream(OWNER)
+
+        async def activate(uid):
+            self.ready.rename(self.release)
+            self.card.write_bytes(b"activated card")
+            return self.member
+
+        self.guild.fetch_member.side_effect = activate
+        await wrapped.deliver_queued(self.command.client)
+        self.member.send.assert_awaited_once()
+        self.assertEqual(self.sent, {".mp4": b"own film", ".png": b"activated card"})
+        self.assertEqual(wrapped._queued(), [])
+
+    async def test_stream_incomplete_card_or_wrong_period_never_becomes_deliverable(self):
+        self._stage()
+        self._stream(OWNER)
+        card = self.ready / self.card.name
+        card.unlink()
+        await self._queue()
+        card.write_bytes(b"own card")
+        self.data["until"] = "2026-12-10"
+        (self.ready / "manifest.json").write_text(json.dumps(self.data))
+        await wrapped.deliver_queued(self.command.client)
+        self.assertEqual(wrapped._queued(), [OWNER])
+        self.member.send.assert_not_awaited()
+        self.download.assert_not_awaited()
+
+    async def test_stream_disabled_after_dm_blocks_share(self):
+        self._stage()
+        flag = self._stream(OWNER)
+        button = await self._request()
+        flag.unlink()
+        await button.callback(self.click)
+        self.general.send.assert_not_awaited()
+
+    async def test_stream_rechecks_pending_eligibility_for_command_and_worker(self):
+        self._stage()
+        await self._queue()
+        self._stream(OWNER)
+        data = json.loads(self.pending.read_text())
+        del data["members"][str(OWNER)]
+        self.pending.write_text(json.dumps(data))
+        await wrapped.handle_wrapped_command(self.command)
+        self.assertIn("10 messages", self.command.edit_original_response.await_args.kwargs["content"])
+        await wrapped.deliver_queued(self.command.client)
+        self.member.send.assert_not_awaited()
+        self.command.user.send.assert_not_awaited()
+        self.download.assert_not_awaited()
+
+    async def test_stream_does_not_downgrade_an_eligible_video_to_a_card(self):
+        self._stage()
+        self._stream(OWNER)
+        manifest = self.ready / "manifest.json"
+        partial = json.loads(manifest.read_text())
+        partial["members"][str(OWNER)] = False
+        manifest.write_text(json.dumps(partial))
+        await self._queue()
+        partial["members"][str(OWNER)] = True
+        partial["drive"]["videos"].clear()
+        manifest.write_text(json.dumps(partial))
+        await wrapped.deliver_queued(self.command.client)
+        self.assertEqual(wrapped._queued(), [OWNER])
+        self.member.send.assert_not_awaited()
+        self.download.assert_not_awaited()
+
+    async def test_stream_never_upgrades_a_card_only_member_to_another_film(self):
+        self._stage()
+        self._stream(OTHER)
+        invalid = _release()
+        invalid["members"] = {str(OTHER): True}
+        films = invalid["drive"]["videos"]
+        films[str(OTHER)] = films.pop(str(OWNER))
+        (self.ready / "manifest.json").write_text(json.dumps(invalid))
+        await self._queue(OTHER)
+        self.member.id = OTHER
+        await wrapped.deliver_queued(self.command.client)
+        self.member.send.assert_not_awaited()
+        self.download.assert_not_awaited()
+
+    async def test_final_release_overrides_rolling_manifest_and_card(self):
+        self._stage()
+        self._stream(OWNER)
+        self.release.mkdir(mode=0o700)
+        self.data["members"] = {str(OTHER): False}
+        self.manifest.write_text(json.dumps(self.data))
+        (self.release / f"{OTHER}.png").write_bytes(b"final card")
+        await wrapped.handle_wrapped_command(self.command)
+        self.assertIn("10 messages", self.command.edit_original_response.await_args.kwargs["content"])
+        self.command.user.send.assert_not_awaited()
+        await self._request(OTHER)
+        self.assertEqual(self.sent, {".png": b"final card"})
+        self.download.assert_not_awaited()
+
     async def test_queued_video_delivers_once_after_restart_and_activation(self):
         self._stage()
         await self._queue()

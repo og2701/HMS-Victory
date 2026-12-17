@@ -8,6 +8,7 @@ import re
 from math import ceil
 from pathlib import Path
 from time import monotonic
+from typing import NamedTuple
 
 import aiohttp
 import discord
@@ -19,6 +20,7 @@ RELEASE_DIR = Path.home() / "ukplace-wrapped" / "2026"
 PERIOD = "1 January to 16 December 2026"
 DM_COOLDOWN_SECONDS = 30 * 60
 FILM_RETRY_SECONDS = 60
+QUEUE_POLL_SECONDS = 20
 # Limit concurrent uploads on the bot, especially just after the announcement.
 _uploads = asyncio.Semaphore(3)
 _pending_dms = set()
@@ -27,18 +29,15 @@ _dm_retry_at = {}
 _recent_shares = {}
 
 
-def _manifest(uid: int, directory: Path | None = None) -> dict | None:
-    """None means ineligible. Never infer eligibility from a stray file."""
-    manifest = json.loads(((directory or RELEASE_DIR) / "manifest.json").read_text(encoding="utf-8"))
+def _manifest(directory: Path) -> dict:
+    path = directory / "manifest.json"
+    if directory.is_symlink() or path.is_symlink() or not path.is_file():
+        raise ValueError("Invalid Wrapped manifest path")
+    manifest = json.loads(path.read_text(encoding="utf-8"))
     if (manifest["year"], manifest["since"], manifest["until"]) != (2026, "2026-01-01", "2026-12-16"):
         raise ValueError("Wrong Wrapped release")
     members = manifest["members"]
-    if not isinstance(members, dict) or not members:
-        raise ValueError("Invalid Wrapped manifest")
-    if str(uid) not in members:
-        return None
-    video = members[str(uid)]
-    if not isinstance(video, bool):
+    if not isinstance(members, dict) or not members or not all(type(v) is bool for v in members.values()):
         raise ValueError("Invalid Wrapped membership")
     return manifest
 
@@ -80,11 +79,70 @@ def _queued() -> list[int]:
             if re.fullmatch(r"[1-9][0-9]{0,19}", p.name) and not p.is_symlink() and p.is_file()]
 
 
-def _card(uid: int) -> bytes:
-    path = RELEASE_DIR / f"{uid}.png"
+def _card_path(directory: Path, uid: int) -> Path:
+    path = directory / f"{uid}.png"
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 18 * 1024**2:
         raise ValueError("Unavailable Wrapped attachment")
-    return path.read_bytes()
+    return path
+
+
+class _Release(NamedTuple):
+    # Eligibility always comes from the full list, never the rolling subset.
+    members: dict
+    directory: Path | None = None
+    manifest: dict | None = None
+
+    def ready(self, uid: int) -> bool:
+        key = str(uid)
+        if key not in self.members or self.manifest is None:
+            return False
+        if self.directory == RELEASE_DIR:
+            return True
+        video = self.members[key]
+        if self.manifest["members"].get(key) is not video:
+            return False
+        try:
+            if video:
+                _film_reference(self.manifest, uid)
+            _card_path(self.directory, uid)
+        except (KeyError, TypeError, ValueError, OSError):
+            return False
+        return True
+
+
+def _release() -> _Release | None:
+    """Only an explicit operator switch can make a partial release available."""
+    if (RELEASE_DIR / "manifest.json").is_file():
+        final = _manifest(RELEASE_DIR)
+        return _Release(final["members"], RELEASE_DIR, final)
+
+    pending = _pending_dir()
+    if not (pending / "manifest.json").is_file():
+        return None
+    _check_private(pending)
+    members = _manifest(pending)["members"]
+    switch = pending / "stream.enabled"
+    staged = RELEASE_DIR.with_name("2026.ready")
+    if switch.is_file() and not switch.is_symlink() and (staged / "manifest.json").is_file():
+        try:
+            _check_private(staged)
+            rolling = _manifest(staged)
+            drive = rolling["drive"]
+            if not re.fullmatch("[0-9a-f]{64}", drive["release"]) or not isinstance(drive["videos"], dict):
+                raise ValueError("Invalid Wrapped drive index")
+            return _Release(members, staged, rolling)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            log.warning("Rolling Wrapped index unavailable (%s)", type(error).__name__)
+    return _Release(members)
+
+
+def _attachment(uid: int) -> tuple[dict, bytes]:
+    # The operator can pause streaming or promote the final directory while a
+    # request is waiting for an upload slot. Resolve the card and index together.
+    release = _release()
+    if release is None or not release.ready(uid):
+        raise ValueError("Card withdrawn")
+    return release.manifest, _card_path(release.directory, uid).read_bytes()
 
 
 async def _download_video(release: str, digest: str, size: int) -> bytes:
@@ -113,7 +171,7 @@ async def _download_video(release: str, digest: str, size: int) -> bytes:
     return data
 
 
-async def _film(manifest: dict, uid: int) -> bytes:
+def _film_reference(manifest: dict, uid: int) -> tuple[str, str, int]:
     drive = manifest["drive"]
     release = drive["release"]
     entry = drive["videos"][str(uid)]
@@ -122,6 +180,11 @@ async def _film(manifest: dict, uid: int) -> bytes:
         raise ValueError("Invalid film reference")
     if type(size) is not int or not 0 < size <= 18 * 1024**2:
         raise ValueError("Invalid film size")
+    return release, digest, size
+
+
+async def _film(manifest: dict, uid: int) -> bytes:
+    release, digest, size = _film_reference(manifest, uid)
     data = await _download_video(release, digest, size)
     if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
         raise ValueError("Film did not match its member record")
@@ -179,9 +242,7 @@ class ShareCard(discord.ui.DynamicItem[discord.ui.Button],
                     or not perms.send_messages or not perms.attach_files):
                 await interaction.followup.send("You need permission to post pictures in UKPlace #general.", ephemeral=True)
                 return
-            if await asyncio.to_thread(_manifest, uid) is None:
-                raise ValueError("Card withdrawn")
-            card = await asyncio.to_thread(_card, uid)
+            _, card = await asyncio.to_thread(_attachment, uid)
             if _fingerprint(card) != self.digest:
                 await interaction.followup.send("Your card has changed. Run /wrapped again to see it first.", ephemeral=True)
                 return
@@ -203,11 +264,11 @@ class ShareCard(discord.ui.DynamicItem[discord.ui.Button],
             _pending_shares.discard(uid)
 
 
-async def _send_wrapped(recipient, manifest: dict, *, queued: bool = False) -> bool:
+async def _send_wrapped(recipient, *, queued: bool = False) -> bool:
     """Return whether a manual request had to fall back to just its card."""
     uid = recipient.id
     async with _uploads:
-        card = await asyncio.to_thread(_card, uid)
+        manifest, card = await asyncio.to_thread(_attachment, uid)
         files = [_file(card, "png")]
         view = discord.ui.View(timeout=None)
         view.add_item(ShareCard(uid, _fingerprint(card)))
@@ -238,14 +299,28 @@ async def _send_wrapped(recipient, manifest: dict, *, queued: bool = False) -> b
         return delayed
 
 
+def _deliverable() -> list[int]:
+    """Read one snapshot for the whole queue. Unfinished requests cost no Discord calls."""
+    requests = _queued()
+    if not requests:
+        return []
+    release = _release()
+    if release is None or release.directory is None:
+        return []
+    if release.directory == RELEASE_DIR:
+        return requests  # The final list can also withdraw earlier eligibility.
+    return [uid for uid in requests if release.ready(uid)]
+
+
 async def deliver_queued(client: discord.Client):
     """One pass through explicit requests only, paced separately from live commands."""
-    if not (RELEASE_DIR / "manifest.json").is_file():
+    candidates = await asyncio.to_thread(_deliverable)
+    if not candidates:
         return
     guild = client.get_guild(GUILD_ID)
     if guild is None:
         return
-    for index, uid in enumerate(await asyncio.to_thread(_queued)):
+    for index, uid in enumerate(candidates):
         if index:
             await asyncio.sleep(1)
         if getattr(client, "_shutting_down", False) is True:
@@ -255,13 +330,16 @@ async def deliver_queued(client: discord.Client):
             continue
         _pending_dms.add(uid)
         try:
-            manifest = await asyncio.to_thread(_manifest, uid)
+            # A pass may take minutes. Respect a pause or final rename between DMs.
+            release = await asyncio.to_thread(_release)
+            if release is None or (release.directory != RELEASE_DIR and not release.ready(uid)):
+                continue
             # A completed delivery may have left its marker after a filesystem
             # error. Retry the cleanup without issuing another DM.
-            if manifest is not None and uid not in _dm_retry_at:
+            if str(uid) in release.members and uid not in _dm_retry_at:
                 member = await guild.fetch_member(uid)
                 if member.id == uid and not member.bot:
-                    await _send_wrapped(member, manifest, queued=True)
+                    await _send_wrapped(member, queued=True)
         except (discord.NotFound, discord.Forbidden):
             # Member left or disabled DMs. They can run /wrapped again later.
             pass
@@ -283,7 +361,7 @@ async def run_wrapped_queue(client: discord.Client):
             await deliver_queued(client)
         except Exception:
             log.exception("Could not process pending Wrapped requests")
-        await asyncio.sleep(FILM_RETRY_SECONDS)
+        await asyncio.sleep(QUEUE_POLL_SECONDS)
 
 
 async def handle_wrapped_command(interaction: discord.Interaction):
@@ -305,18 +383,16 @@ async def handle_wrapped_command(interaction: discord.Interaction):
         return
     _pending_dms.add(uid)
     try:
-        active = (RELEASE_DIR / "manifest.json").is_file()
-        directory = RELEASE_DIR if active else _pending_dir()
-        if not active and not (directory / "manifest.json").is_file():
+        release = await asyncio.to_thread(_release)
+        if release is None:
             await reply(content="UKPlace Wrapped 2026 isn't ready yet. Check back after the announcement.")
             return
-        manifest = await asyncio.to_thread(_manifest, uid, directory)
-        if manifest is None:
+        if str(uid) not in release.members:
             await reply(content=f"Wrapped needs at least 10 messages in UKPlace from {PERIOD}.")
             return
-        if not active:
+        if not release.ready(uid):
             await asyncio.to_thread(_enqueue, uid)
-            delivery = ("your video and card as soon as they're ready" if manifest["members"][str(uid)]
+            delivery = ("your video and card as soon as they're ready" if release.members[str(uid)]
                         else "your card as soon as it's ready")
             await reply(content=(
                 "We're getting everyone's Wrapped ready in the background. Your request is saved! "
@@ -326,7 +402,7 @@ async def handle_wrapped_command(interaction: discord.Interaction):
         if (_requests() / str(uid)).is_file():
             await reply(content="You're already on the list. I'll DM your Wrapped as soon as it's ready.")
             return
-        delayed = await _send_wrapped(interaction.user, manifest)
+        delayed = await _send_wrapped(interaction.user)
     except discord.Forbidden:
         await reply(content="I couldn't DM you. Allow direct messages from UKPlace members, then run /wrapped again.")
     except (discord.HTTPException, aiohttp.ClientError, OSError, ValueError, KeyError, TypeError):
