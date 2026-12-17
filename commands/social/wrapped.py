@@ -9,6 +9,7 @@ from math import ceil
 from pathlib import Path
 from time import monotonic
 
+import aiohttp
 import discord
 
 from config import CHANNELS, GUILD_ID
@@ -26,9 +27,9 @@ _dm_retry_at = {}
 _recent_shares = {}
 
 
-def _manifest(uid: int) -> dict | None:
+def _manifest(uid: int, directory: Path | None = None) -> dict | None:
     """None means ineligible. Never infer eligibility from a stray file."""
-    manifest = json.loads((RELEASE_DIR / "manifest.json").read_text(encoding="utf-8"))
+    manifest = json.loads(((directory or RELEASE_DIR) / "manifest.json").read_text(encoding="utf-8"))
     if (manifest["year"], manifest["since"], manifest["until"]) != (2026, "2026-01-01", "2026-12-16"):
         raise ValueError("Wrong Wrapped release")
     members = manifest["members"]
@@ -40,6 +41,43 @@ def _manifest(uid: int) -> dict | None:
     if not isinstance(video, bool):
         raise ValueError("Invalid Wrapped membership")
     return manifest
+
+
+def _pending_dir() -> Path:
+    return RELEASE_DIR.with_name("2026.pending")
+
+
+def _check_private(directory: Path):
+    if directory.is_symlink() or directory.stat().st_mode & 0o077:
+        raise ValueError("Wrapped requests need a private directory")
+
+
+def _requests() -> Path:
+    return _pending_dir() / "requests"
+
+
+def _enqueue(uid: int) -> None:
+    # Empty, private markers survive restarts. Never persist interactions or DM content.
+    _check_private(_pending_dir())
+    queue = _requests()
+    queue.mkdir(mode=0o700, exist_ok=True)
+    _check_private(queue)
+    marker = queue / str(uid)
+    try:
+        marker.touch(mode=0o600, exist_ok=False)
+    except FileExistsError:
+        if marker.is_symlink() or not marker.is_file():
+            raise ValueError("Invalid request marker")
+
+
+def _queued() -> list[int]:
+    queue = _requests()
+    if not queue.is_dir():
+        return []
+    _check_private(_pending_dir())
+    _check_private(queue)
+    return [int(p.name) for p in queue.iterdir()
+            if re.fullmatch(r"[1-9][0-9]{0,19}", p.name) and not p.is_symlink() and p.is_file()]
 
 
 def _card(uid: int) -> bytes:
@@ -165,6 +203,89 @@ class ShareCard(discord.ui.DynamicItem[discord.ui.Button],
             _pending_shares.discard(uid)
 
 
+async def _send_wrapped(recipient, manifest: dict, *, queued: bool = False) -> bool:
+    """Return whether a manual request had to fall back to just its card."""
+    uid = recipient.id
+    async with _uploads:
+        card = await asyncio.to_thread(_card, uid)
+        files = [_file(card, "png")]
+        view = discord.ui.View(timeout=None)
+        view.add_item(ShareCard(uid, _fingerprint(card)))
+        delayed = False
+        if manifest["members"][str(uid)]:
+            try:
+                film = await _film(manifest, uid)
+            except (OSError, asyncio.TimeoutError, KeyError, TypeError, ValueError) as error:
+                log.warning("Wrapped film unavailable for %s (%s)", uid, type(error).__name__)
+                if queued:
+                    raise
+                delayed = True
+                note = "Here's your card. I couldn't fetch your video yet. Try /wrapped again in a minute."
+            else:
+                files.insert(0, _file(film, "mp4"))
+                note = "Press play to watch your video here. Only your card will be shared if you press the button."
+        else:
+            note = "Here's your card. Videos are for members who sent at least 50 messages."
+        # Discord enforces an explicit nonce, so a retry after a lost response
+        # or a restart during upload won't duplicate a recent queued DM.
+        await recipient.send(
+            f"**Your UKPlace Wrapped 2026**\n{PERIOD}\n\n{note}",
+            files=files, view=view, allowed_mentions=discord.AllowedMentions.none(),
+            nonce=f"w26-{uid}" if queued else None,
+        )
+        # A card sent because Drive failed must still allow the promised video retry.
+        _dm_retry_at[uid] = monotonic() + (FILM_RETRY_SECONDS if delayed else DM_COOLDOWN_SECONDS)
+        return delayed
+
+
+async def deliver_queued(client: discord.Client):
+    """One pass through explicit requests only, paced separately from live commands."""
+    if not (RELEASE_DIR / "manifest.json").is_file():
+        return
+    guild = client.get_guild(GUILD_ID)
+    if guild is None:
+        return
+    for index, uid in enumerate(await asyncio.to_thread(_queued)):
+        if index:
+            await asyncio.sleep(1)
+        if getattr(client, "_shutting_down", False) is True:
+            return
+        marker = _requests() / str(uid)
+        if uid in _pending_dms or not marker.is_file() or marker.is_symlink():
+            continue
+        _pending_dms.add(uid)
+        try:
+            manifest = await asyncio.to_thread(_manifest, uid)
+            # A completed delivery may have left its marker after a filesystem
+            # error. Retry the cleanup without issuing another DM.
+            if manifest is not None and uid not in _dm_retry_at:
+                member = await guild.fetch_member(uid)
+                if member.id == uid and not member.bot:
+                    await _send_wrapped(member, manifest, queued=True)
+        except (discord.NotFound, discord.Forbidden):
+            # Member left or disabled DMs. They can run /wrapped again later.
+            pass
+        except (discord.HTTPException, aiohttp.ClientError, OSError, ValueError, KeyError, TypeError) as error:
+            log.warning("Wrapped request retained for retry (%s)", type(error).__name__)
+            continue
+        finally:
+            _pending_dms.discard(uid)
+        try:
+            marker.unlink(missing_ok=True)
+        except OSError:
+            log.exception("Could not clear completed Wrapped request")
+
+
+async def run_wrapped_queue(client: discord.Client):
+    while not client.is_closed():
+        await client.wait_until_ready()
+        try:
+            await deliver_queued(client)
+        except Exception:
+            log.exception("Could not process pending Wrapped requests")
+        await asyncio.sleep(FILM_RETRY_SECONDS)
+
+
 async def handle_wrapped_command(interaction: discord.Interaction):
     """Acknowledge privately in UKPlace. Never fall back to posting files in a channel."""
     if interaction.guild_id != GUILD_ID or interaction.user.bot:
@@ -174,7 +295,7 @@ async def handle_wrapped_command(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True, thinking=True)
     reply = interaction.edit_original_response
     if uid in _pending_dms:
-        await reply(content="I've already got your request. Check your DMs in a moment.")
+        await reply(content="I'm already processing your request. No need to run /wrapped again.")
         return
     remaining = _dm_retry_at.get(uid, 0) - monotonic()
     if remaining > 0:
@@ -184,40 +305,30 @@ async def handle_wrapped_command(interaction: discord.Interaction):
         return
     _pending_dms.add(uid)
     try:
-        if not (RELEASE_DIR / "manifest.json").is_file():
+        active = (RELEASE_DIR / "manifest.json").is_file()
+        directory = RELEASE_DIR if active else _pending_dir()
+        if not active and not (directory / "manifest.json").is_file():
             await reply(content="UKPlace Wrapped 2026 isn't ready yet. Check back after the announcement.")
             return
-        manifest = await asyncio.to_thread(_manifest, uid)
+        manifest = await asyncio.to_thread(_manifest, uid, directory)
         if manifest is None:
             await reply(content=f"Wrapped needs at least 10 messages in UKPlace from {PERIOD}.")
             return
-        async with _uploads:
-            card = await asyncio.to_thread(_card, uid)
-            files = [_file(card, "png")]
-            view = discord.ui.View(timeout=None)
-            view.add_item(ShareCard(uid, _fingerprint(card)))
-            delayed = False
-            if manifest["members"][str(uid)]:
-                try:
-                    film = await _film(manifest, uid)
-                except (OSError, asyncio.TimeoutError, KeyError, TypeError, ValueError) as error:
-                    log.warning("Wrapped film unavailable for %s (%s)", uid, type(error).__name__)
-                    delayed = True
-                    note = "Here's your card. I couldn't fetch your video yet. Try /wrapped again in a minute."
-                else:
-                    files.insert(0, _file(film, "mp4"))
-                    note = "Press play to watch your video here. Only your card will be shared if you press the button."
-            else:
-                note = "Here's your card. Videos are for members who sent at least 50 messages."
-            await interaction.user.send(
-                f"**Your UKPlace Wrapped 2026**\n{PERIOD}\n\n{note}",
-                files=files, view=view, allowed_mentions=discord.AllowedMentions.none(),
-            )
-            # A card sent because Drive failed must still allow the promised video retry.
-            _dm_retry_at[uid] = monotonic() + (FILM_RETRY_SECONDS if delayed else DM_COOLDOWN_SECONDS)
+        if not active:
+            await asyncio.to_thread(_enqueue, uid)
+            what = "video and card" if manifest["members"][str(uid)] else "card"
+            await reply(content=(
+                f"You're on the list! I'll DM your {what} when Wrapped goes live. "
+                "No need to run /wrapped again. Keep your UKPlace DMs open."
+            ))
+            return
+        if (_requests() / str(uid)).is_file():
+            await reply(content="You're already on the list. I'll DM your Wrapped as soon as it's ready.")
+            return
+        delayed = await _send_wrapped(interaction.user, manifest)
     except discord.Forbidden:
         await reply(content="I couldn't DM you. Allow direct messages from UKPlace members, then run /wrapped again.")
-    except (discord.HTTPException, OSError, ValueError, KeyError, TypeError):
+    except (discord.HTTPException, aiohttp.ClientError, OSError, ValueError, KeyError, TypeError):
         log.exception("Could not deliver Wrapped for %s", uid)
         await reply(content="I couldn't send your Wrapped just now. Please try again later.")
     else:
