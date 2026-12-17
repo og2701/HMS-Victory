@@ -181,7 +181,7 @@ def expected_prize() -> float:
 
 # What can be behind a door (config.ADVENT_DOOR_REWARDS maps day -> kind; lib/features/advent_rewards.py).
 DOOR_KINDS = ("ukp", "holly_ivy", "gift", "vic_pass", "banner", "choice", "gift_shutcoins", "museum", "snowball",
-              "coal", "krampus", "secret_message", "naughty_nice")
+              "coal", "krampus", "secret_message", "naughty_nice", "cracker")
 PAYS_OPENER = {"ukp"}                    # the rolled prize goes to whoever opened it
 ROLLS_UKP = PAYS_OPENER | {"gift"}       # a gift rolls a prize too, but it goes to someone else
 GIFT_KINDS = {"gift", "gift_shutcoins"}  # the opener gives it to someone else; gift_shutcoins rolls Shutcoins on giving
@@ -726,6 +726,9 @@ async def open_window(interaction: discord.Interaction, day: int) -> None:
     if r["kind"] == "secret_message" and r["data"].get("left"):
         await interaction.followup.send("🤫 Who's getting your secret message? Pick them, then write it.",
                                         view=SecretView(interaction.user.id, day), ephemeral=True)
+    if r["kind"] == "cracker" and r["data"].get("left"):
+        await interaction.followup.send("🎄 Who are you pulling it with?", view=CrackerView(interaction.user.id, day),
+                                        ephemeral=True)
 
 
 async def _museum_png(client, user_id: int, day: int) -> Optional[bytes]:
@@ -841,6 +844,29 @@ class CoalView(discord.ui.View):
             await interaction.response.send_message(str(e), ephemeral=True)
             return
         await interaction.response.edit_message(content=c["text"], view=None)
+        self.stop()
+
+
+class CrackerView(discord.ui.View):
+    """The grid's cracker picker: one member to pull it with. The activity has its own (and the snapping cracker)."""
+
+    def __init__(self, opener_id: int, day: int):
+        super().__init__(timeout=600)
+        self.opener_id, self.day = opener_id, day
+        self.pick = discord.ui.UserSelect(placeholder="Who are you pulling it with?", min_values=1, max_values=1)
+        self.pick.callback = self._picked
+        self.add_item(self.pick)
+
+    async def _picked(self, interaction: discord.Interaction):
+        from lib.features import advent_cracker
+        target = self.pick.values[0] if self.pick.values else None
+        try:
+            c = await advent_cracker.pull(interaction.client, self.opener_id, target, self.day)
+        except advent_cracker.CrackerError as e:
+            await interaction.response.send_message(str(e), ephemeral=True)
+            return
+        await interaction.response.edit_message(content=c["text"], view=None,
+                                                allowed_mentions=discord.AllowedMentions.none())
         self.stop()
 
 
@@ -1106,6 +1132,9 @@ def view_for(user_id: int, now: Optional[dt.datetime] = None) -> dict:
             if r.get("kind") == "secret_message" and not r.get("fallback"):
                 from lib.features.advent_secret import secret_view
                 w.update(secret_view(r))
+            if r.get("kind") == "cracker" and not r.get("fallback"):
+                from lib.features.advent_cracker import cracker_view
+                w.update(cracker_view(r))
             if r.get("kind") == "choice":
                 w["picked"] = r.get("picked")              # None until they choose: shutcoins or ukp
                 if r.get("picked") == "shutcoins":
