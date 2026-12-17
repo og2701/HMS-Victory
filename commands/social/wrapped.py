@@ -320,7 +320,7 @@ async def handle_wrapped_command(interaction: discord.Interaction):
                         else "your card as soon as it's ready")
             await reply(content=(
                 "We're getting everyone's Wrapped ready in the background. Your request is saved! "
-                f"I'll DM you {delivery}. Keep your UKPlace DMs open. No need to run /wrapped again."
+                f"I'll DM you {delivery}. No need to run /wrapped again."
             ))
             return
         if (_requests() / str(uid)).is_file():
