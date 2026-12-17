@@ -950,10 +950,12 @@ ADVENT_DIR = os.path.join(JSON_DATA_DIR, "advent")    # gitignored: pictures, ca
 # lib/features/advent_secret.py). naughty_nice: Santa's list, everyone who's opened a live window this month put on
 # the naughty or the nice list by a fixed hash (ADVENT_NAUGHTY_NICE_SALT), drawn as a pixel-art scroll with the
 # opener's own name highlighted (Owen, 8 Dec 2026; door 24; lib/features/advent_naughty_nice.py). Door only, nothing
-# posted (Owen).
+# posted (Owen). cracker: a Christmas cracker the opener pulls with a member they pick; a coin flip gives one of them
+# the usual UKP roll and the other a groaner of a joke, the partner is DMed their half, and the same two never pull
+# together twice that day (Owen, 17 Dec 2026; door 22; lib/features/advent_cracker.py). Nothing posted.
 ADVENT_DOOR_REWARDS = {1: "ukp", 2: "holly_ivy", 3: "ukp", 4: "gift", 5: "banner", 6: "vic_pass", 7: "gift", 8: "museum",
                        9: "gift_shutcoins", 10: "holly_ivy", 11: "choice", 12: "snowball", 14: "coal", 16: "krampus",
-                       18: "secret_message", 20: "holly_ivy", 24: "naughty_nice"}
+                       18: "secret_message", 20: "holly_ivy", 22: "cracker", 24: "naughty_nice"}
 ADVENT_HOLLY_IVY_ROLE = 1577398677842960444           # the bot's role must sit above it (it's at position 79)
 # holly_ivy doors give a colour role for ADVENT_HOLLY_IVY_DAYS: each door's own role here, else ADVENT_HOLLY_IVY_ROLE.
 # Its name and colours come from the server. A None id gives no role, and the door pays UKPence instead. The bot's

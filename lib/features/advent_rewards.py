@@ -51,6 +51,10 @@
              fixed hash (nothing they did), drawn as a pixel-art scroll with the opener's name highlighted
              (lib/features/advent_naughty_nice.py; /advent/naughty-nice/<day> in the activity). Nothing posted,
              no UKPence.
+  cracker    a Christmas cracker the opener pulls with a member they pick (not themself, not a bot, never the same two
+             twice on the door's day). A coin flip: the winner gets the usual UKP roll, the loser a groaner of a joke
+             (lib/features/advent_cracker.py: the jokes, no repeats, the pull). The partner is DMed their half.
+             Nothing posted, nobody pinged.
   choice     the opener picks: ADVENT_CHOICE_SHUTCOINS (1 to 5) Shutcoins or the usual 50 to 100 UKPence,
              rolled when they pick (choose()). Paid once; until they pick it waits, any day.
 
@@ -140,6 +144,9 @@ async def grant(client, user_id: int, day: int, kind: str, amount: int, already:
     if kind == "naughty_nice":
         from lib.features import advent_naughty_nice
         return await advent_naughty_nice.grant(client, user_id, day)
+    if kind == "cracker":
+        from lib.features import advent_cracker
+        return await advent_cracker.grant(client, user_id, day)
     return Grant("")
 
 

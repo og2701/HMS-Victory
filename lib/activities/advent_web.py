@@ -10,6 +10,7 @@ rolls a prize or keeps the truth itself.
   POST /advent/snowball {day, to}: throw one of a snowball door's snowballs at a member
   POST /advent/coal {day, to}: give a coal door's lump of coal to a member (the Coal role for a few hours)
   POST /advent/secret {day, to, text}: send a secret_message door's one anonymous DM to a member
+  POST /advent/cracker {day, to}: pull a cracker door's cracker with a member (coin flip: UKPence or the joke)
   POST /advent/choose       {day, pick: shutcoins|ukp}: a choice door's pick
   GET  /advent/people?q=    members to give it to (not you, not bots)
   GET  /advent/museum/<day> a museum door's picture (PNG): your own framed message, drawn once and cached
@@ -211,6 +212,31 @@ async def secret(request):
     return _json({"secret": sent, "advent": advent.view_for(uid)})
 
 
+async def cracker(request):
+    from lib.activities import server
+    from lib.features import advent_cracker
+    uid, err = _who(request)
+    if err is not None:
+        return err
+    body = await _body(request)
+    day, to = _day(body), str(body.get("to") or "")
+    if day is None or not to.isdigit():
+        return _error("Pick who to pull it with.", 400)
+    client = request.app[server.CLIENT]
+    guild = client.get_guild(config.GUILD_ID)
+    target = guild.get_member(int(to)) if guild else None
+    if target is None:
+        return _error("They need to be in the server.", 422)
+    try:
+        pulled = await advent_cracker.pull(client, uid, target, day)
+    except advent_cracker.CrackerError as e:
+        return _error(str(e), 422)
+    except Exception:
+        log.error("advent cracker failed", exc_info=True)
+        return _error("Something went wrong. Your cracker's still in one piece; try again.", 500)
+    return _json({"cracker": pulled, "advent": advent.view_for(uid)})
+
+
 async def choose(request):
     from lib.activities import server
     from lib.features import advent_rewards
@@ -313,4 +339,5 @@ def add_routes(app: web.Application, prefix: str) -> None:
     app.router.add_post(f"{prefix}/advent/snowball", snowball)
     app.router.add_post(f"{prefix}/advent/coal", coal)
     app.router.add_post(f"{prefix}/advent/secret", secret)
+    app.router.add_post(f"{prefix}/advent/cracker", cracker)
     app.router.add_post(f"{prefix}/advent/test", test)
