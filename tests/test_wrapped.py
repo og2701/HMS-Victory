@@ -234,9 +234,14 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         await wrapped.handle_wrapped_command(self.command)
         self.assertTrue(self.command.response.defer.await_args.kwargs["ephemeral"])
         reply = self.command.edit_original_response.await_args.kwargs["content"]
-        self.assertIn("DM", reply)
-        self.assertIn("card", reply)
-        self.assertEqual("video" in reply, uid == OWNER)
+        self.assertIn("everyone's Wrapped ready in the background", reply)
+        self.assertIn("Your request is saved", reply)
+        self.assertIn("No need to run /wrapped again", reply)
+        if uid == OWNER:
+            self.assertIn("I'll DM you your video and card as soon as they're ready", reply)
+        else:
+            self.assertIn("I'll DM you your card as soon as it's ready", reply)
+            self.assertNotIn("video", reply)
         self.assertEqual(wrapped._queued(), [uid])
         self.command.user.send.assert_not_awaited()
         self.general.send.assert_not_awaited()

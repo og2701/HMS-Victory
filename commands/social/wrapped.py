@@ -316,10 +316,11 @@ async def handle_wrapped_command(interaction: discord.Interaction):
             return
         if not active:
             await asyncio.to_thread(_enqueue, uid)
-            what = "video and card" if manifest["members"][str(uid)] else "card"
+            delivery = ("your video and card as soon as they're ready" if manifest["members"][str(uid)]
+                        else "your card as soon as it's ready")
             await reply(content=(
-                f"You're on the list! I'll DM your {what} when Wrapped goes live. "
-                "No need to run /wrapped again. Keep your UKPlace DMs open."
+                "We're getting everyone's Wrapped ready in the background. Your request is saved! "
+                f"I'll DM you {delivery}. Keep your UKPlace DMs open. No need to run /wrapped again."
             ))
             return
         if (_requests() / str(uid)).is_file():
