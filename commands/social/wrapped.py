@@ -4,7 +4,9 @@ import hashlib
 import io
 import json
 import logging
+import os
 import re
+import stat
 from math import ceil
 from pathlib import Path
 from time import monotonic
@@ -150,14 +152,14 @@ async def _download_video(release: str, digest: str, size: int) -> bytes:
     process = await asyncio.create_subprocess_exec(
         str(Path.home() / ".local/bin/rclone"), "cat",
         f"gdrive:UKPlace Wrapped 2026 {release}/{digest}.mp4",
-        "--drive-skip-shortcuts", "--head", str(size + 1), "--retries", "1", "--low-level-retries", "2",
+        "--drive-skip-shortcuts", "--head", str(size + 1), "--retries", "1", "--low-level-retries", "5",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )
     # Keep the reader alive during cancellation. A full stdout pipe can block
     # process.wait() even after kill(), so let communicate() drain and reap.
     transfer = asyncio.create_task(process.communicate())
     try:
-        data, _ = await asyncio.wait_for(asyncio.shield(transfer), timeout=45)
+        data, _ = await asyncio.wait_for(asyncio.shield(transfer), timeout=30)
     finally:
         if process.returncode is None:
             try:
@@ -183,6 +185,51 @@ def _film_reference(manifest: dict, uid: int) -> tuple[str, str, int]:
     return release, digest, size
 
 
+def _private_file(directory: int, name: str, limit: int) -> bytes:
+    # Validate the open file itself. Staging can replace the index during a read.
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o077
+                or info.st_uid != os.geteuid() or not 0 < info.st_size <= limit):
+            raise ValueError("Invalid local Wrapped file")
+        data = stream.read(info.st_size + 1)
+        if len(data) != info.st_size:
+            raise ValueError("Local Wrapped file changed during read")
+        return data
+
+
+def _fallback_video(release: str, uid: int) -> bytes:
+    """The local copy has a separate checksum and is bound to the same release and recipient."""
+    if type(uid) is not int or not 0 < uid < 2**64:
+        raise ValueError("Invalid Wrapped recipient")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    root = os.open(RELEASE_DIR.parent, flags)
+    try:
+        directory = os.open("2026.fallback", flags, dir_fd=root)
+        try:
+            for fd in (root, directory):
+                info = os.fstat(fd)
+                if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                    raise ValueError("Wrapped fallback requires private storage")
+            index = json.loads(_private_file(directory, "manifest.json", 1024**2))
+            if (index["year"], index["since"], index["until"], index["release"]) != (
+                    2026, "2026-01-01", "2026-12-16", release):
+                raise ValueError("Wrong fallback release")
+            entry = index["videos"][str(uid)]
+            size, digest = entry["bytes"], entry["sha256"]
+            if type(size) is not int or not 0 < size <= 7 * 1024**2 or not re.fullmatch("[0-9a-f]{64}", digest):
+                raise ValueError("Invalid fallback video reference")
+            data = _private_file(directory, f"{uid}.mp4", size)
+            if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError("Fallback film did not match its member record")
+            return data
+        finally:
+            os.close(directory)
+    finally:
+        os.close(root)
+
+
 async def _film(manifest: dict, uid: int) -> bytes:
     release, digest, size = _film_reference(manifest, uid)
     data = await _download_video(release, digest, size)
@@ -197,6 +244,27 @@ def _fingerprint(card: bytes) -> str:
 
 def _file(data: bytes, suffix: str) -> discord.File:
     return discord.File(io.BytesIO(data), filename=f"UKPlace-Wrapped-2026.{suffix}")
+
+
+def _share_receipt(uid: int):
+    """Lock one member's receipt across overlapping bot processes. Empty means retryable."""
+    import fcntl
+    import os
+    import stat
+
+    directory = RELEASE_DIR.with_name("2026.shared")
+    directory.mkdir(mode=0o700, exist_ok=True)
+    _check_private(directory)
+    fd = os.open(directory / str(uid), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o077:
+            raise ValueError("Invalid Wrapped share receipt")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return os.fdopen(fd, "r+", encoding="ascii")
+    except Exception:
+        os.close(fd)
+        raise
 
 
 class ShareCard(discord.ui.DynamicItem[discord.ui.Button],
@@ -221,8 +289,8 @@ class ShareCard(discord.ui.DynamicItem[discord.ui.Button],
                 or interaction.message.author.id != interaction.client.user.id):
             await interaction.response.send_message("Only the recipient can share their card.", ephemeral=True)
             return
-        if uid in _pending_shares or monotonic() - _recent_shares.get(uid, -60) < 60:
-            await interaction.response.send_message("Your card is already being shared or was just posted.", ephemeral=True)
+        if uid in _pending_shares:
+            await interaction.response.send_message("Your card is already being shared.", ephemeral=True)
             return
 
         _pending_shares.add(uid)
@@ -246,57 +314,100 @@ class ShareCard(discord.ui.DynamicItem[discord.ui.Button],
             if _fingerprint(card) != self.digest:
                 await interaction.followup.send("Your card has changed. Run /wrapped again to see it first.", ephemeral=True)
                 return
-            posted = await channel.send(
-                f"<@{uid}> shared their **UKPlace Wrapped 2026**",
-                file=_file(card, "png"), allowed_mentions=discord.AllowedMentions.none(),
-            )
-            _recent_shares[uid] = monotonic()
+            with _share_receipt(uid) as receipt:
+                saved = receipt.read().strip()
+                url = saved or _recent_shares.get(uid)
+                if not url:
+                    # Explicit nonces deduplicate Discord retries after a lost response.
+                    posted = await channel.send(
+                        f"<@{uid}> shared their **UKPlace Wrapped 2026**",
+                        file=_file(card, "png"), allowed_mentions=discord.AllowedMentions.none(),
+                        nonce=f"w26s-{uid}",
+                    )
+                    url = posted.jump_url
+                    _recent_shares[uid] = url
+                if not re.fullmatch(r"https://discord\.com/channels/[0-9]+/[0-9]+/[0-9]+", url):
+                    raise ValueError("Invalid Wrapped share link")
+                if not saved:
+                    receipt.write(url)
+                    receipt.flush()
             view = discord.ui.View(timeout=None)
-            view.add_item(discord.ui.Button(label="View my card in #general", url=posted.jump_url))
+            view.add_item(discord.ui.Button(label="View my card in #general", url=url))
             try:
                 await interaction.edit_original_response(view=view)
             except discord.HTTPException:
-                await interaction.followup.send(f"Your card is in #general. {posted.jump_url}", ephemeral=True)
-        except (discord.HTTPException, OSError, ValueError, KeyError, TypeError):
+                await interaction.followup.send(f"Your card is in #general. {url}", ephemeral=True)
+        except BlockingIOError:
+            await interaction.followup.send("Your card is already being shared.", ephemeral=True)
+        except (discord.HTTPException, aiohttp.ClientError, OSError, ValueError, KeyError, TypeError):
             log.exception("Could not share Wrapped card for %s", uid)
             await interaction.followup.send("I couldn't share your card. Please try again later.", ephemeral=True)
         finally:
             _pending_shares.discard(uid)
 
 
+_film_retry_at: dict[int, float] = {}
+
+
+def _film_waiting(uid: int) -> bool:
+    return monotonic() < _film_retry_at.get(uid, 0)
+
+
+async def _send_attachments(recipient, card: bytes, film: bytes | None, queued: bool):
+    # Create fresh file handles on each attempt. Discord may close them even on rejection.
+    uid = recipient.id
+    files = [_file(card, "png")]
+    if film is not None:
+        files.insert(0, _file(film, "mp4"))
+        note = "Press play to watch your video here. Only your card will be shared if you press the button."
+    else:
+        note = "Here's your card. Videos are for members who sent at least 50 messages."
+    view = discord.ui.View(timeout=None)
+    view.add_item(ShareCard(uid, _fingerprint(card)))
+    # A stable nonce deduplicates recent queued DMs across retries and restarts.
+    await recipient.send(
+        f"**Your UKPlace Wrapped 2026**\n{PERIOD}\n\n{note}",
+        files=files, view=view, allowed_mentions=discord.AllowedMentions.none(),
+        nonce=f"w26-{uid}" if queued else None,
+    )
+    _dm_retry_at[uid] = monotonic() + DM_COOLDOWN_SECONDS
+    _film_retry_at.pop(uid, None)
+
+
 async def _send_wrapped(recipient, *, queued: bool = False) -> bool:
-    """Return whether a manual request had to fall back to just its card."""
+    """Send the entire requested recap or return False to keep it queued."""
     uid = recipient.id
     async with _uploads:
         manifest, card = await asyncio.to_thread(_attachment, uid)
-        files = [_file(card, "png")]
-        view = discord.ui.View(timeout=None)
-        view.add_item(ShareCard(uid, _fingerprint(card)))
-        delayed = False
-        if manifest["members"][str(uid)]:
-            try:
-                film = await _film(manifest, uid)
-            except (OSError, asyncio.TimeoutError, KeyError, TypeError, ValueError) as error:
-                log.warning("Wrapped film unavailable for %s (%s)", uid, type(error).__name__)
-                if queued:
-                    raise
-                delayed = True
-                note = "Here's your card. I couldn't fetch your video yet. Try /wrapped again in a minute."
-            else:
-                files.insert(0, _file(film, "mp4"))
-                note = "Press play to watch your video here. Only your card will be shared if you press the button."
+        if not manifest["members"][str(uid)]:
+            await _send_attachments(recipient, card, None, queued)
+            return True
+        if _film_waiting(uid):
+            return False
+        try:
+            film = await _film(manifest, uid)
+        except (OSError, asyncio.TimeoutError, KeyError, TypeError, ValueError) as error:
+            log.warning("Wrapped Drive film unavailable (%s)", type(error).__name__)
         else:
-            note = "Here's your card. Videos are for members who sent at least 50 messages."
-        # Discord enforces an explicit nonce, so a retry after a lost response
-        # or a restart during upload won't duplicate a recent queued DM.
-        await recipient.send(
-            f"**Your UKPlace Wrapped 2026**\n{PERIOD}\n\n{note}",
-            files=files, view=view, allowed_mentions=discord.AllowedMentions.none(),
-            nonce=f"w26-{uid}" if queued else None,
-        )
-        # A card sent because Drive failed must still allow the promised video retry.
-        _dm_retry_at[uid] = monotonic() + (FILM_RETRY_SECONDS if delayed else DM_COOLDOWN_SECONDS)
-        return delayed
+            try:
+                await _send_attachments(recipient, card, film, queued)
+                return True
+            except discord.HTTPException as error:
+                # Only retry a definite size rejection. The DM may have reached
+                # Discord despite a timeout or an ambiguous server error.
+                if error.status != 413 and error.code != 40005:
+                    raise
+        try:
+            release, _, size = _film_reference(manifest, uid)
+            smaller = await asyncio.to_thread(_fallback_video, release, uid)
+            if len(smaller) >= size:
+                raise ValueError("Local film is not smaller")
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            log.warning("Wrapped film deferred (%s)", type(error).__name__)
+            _film_retry_at[uid] = monotonic() + FILM_RETRY_SECONDS
+            return False
+        await _send_attachments(recipient, card, smaller, queued)
+        return True
 
 
 def _deliverable() -> list[int]:
@@ -320,9 +431,8 @@ async def deliver_queued(client: discord.Client):
     guild = client.get_guild(GUILD_ID)
     if guild is None:
         return
-    for index, uid in enumerate(candidates):
-        if index:
-            await asyncio.sleep(1)
+    sent_request = False
+    for uid in candidates:
         if getattr(client, "_shutting_down", False) is True:
             return
         marker = _requests() / str(uid)
@@ -337,9 +447,15 @@ async def deliver_queued(client: discord.Client):
             # A completed delivery may have left its marker after a filesystem
             # error. Retry the cleanup without issuing another DM.
             if str(uid) in release.members and uid not in _dm_retry_at:
+                if release.members[str(uid)] and _film_waiting(uid):
+                    continue
+                if sent_request:
+                    await asyncio.sleep(1)
+                sent_request = True
                 member = await guild.fetch_member(uid)
                 if member.id == uid and not member.bot:
-                    await _send_wrapped(member, queued=True)
+                    if not await _send_wrapped(member, queued=True):
+                        continue
         except (discord.NotFound, discord.Forbidden):
             # Member left or disabled DMs. They can run /wrapped again later.
             pass
@@ -390,7 +506,16 @@ async def handle_wrapped_command(interaction: discord.Interaction):
         if str(uid) not in release.members:
             await reply(content=f"Wrapped needs at least 10 messages in UKPlace from {PERIOD}.")
             return
-        if not release.ready(uid):
+        ready = release.ready(uid)
+        if ready and (_requests() / str(uid)).is_file():
+            await reply(content="You're already on the list. I'll DM your Wrapped as soon as it's ready.")
+            return
+        # A new request after a previous successful DM must survive a Drive
+        # failure. The worker uses this cache to recognise completed requests.
+        _dm_retry_at.pop(uid, None)
+        if not ready or not await _send_wrapped(interaction.user):
+            # Some final-only installations have never taken early requests.
+            await asyncio.to_thread(_pending_dir().mkdir, mode=0o700, exist_ok=True)
             await asyncio.to_thread(_enqueue, uid)
             delivery = ("your video and card as soon as they're ready" if release.members[str(uid)]
                         else "your card as soon as it's ready")
@@ -399,19 +524,12 @@ async def handle_wrapped_command(interaction: discord.Interaction):
                 f"I'll DM you {delivery}. No need to run /wrapped again."
             ))
             return
-        if (_requests() / str(uid)).is_file():
-            await reply(content="You're already on the list. I'll DM your Wrapped as soon as it's ready.")
-            return
-        delayed = await _send_wrapped(interaction.user)
     except discord.Forbidden:
         await reply(content="I couldn't DM you. Allow direct messages from UKPlace members, then run /wrapped again.")
     except (discord.HTTPException, aiohttp.ClientError, OSError, ValueError, KeyError, TypeError):
         log.exception("Could not deliver Wrapped for %s", uid)
         await reply(content="I couldn't send your Wrapped just now. Please try again later.")
     else:
-        if delayed:
-            await reply(content="Your card is in your DMs. Try /wrapped again in a minute for your video.")
-        else:
-            await reply(content="Your Wrapped is in your DMs. Only you can choose to share your card.")
+        await reply(content="Your Wrapped is in your DMs. Only you can choose to share your card.")
     finally:
         _pending_dms.discard(uid)
