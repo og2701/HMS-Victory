@@ -85,6 +85,13 @@ class AClient(discord.Client):
         self._chronicle_gap_start = read_last_alive()
         self._chronicle_disconnected_at = None
         self._chronicle_first_ready = True
+        # A member may share their card from an older Wrapped DM after a restart.
+        try:
+            from commands.social.wrapped import ShareCard, run_wrapped_queue
+            self.add_dynamic_items(ShareCard)
+            self._wrapped_queue = asyncio.create_task(run_wrapped_queue(self))
+        except Exception:
+            logger.exception("Could not start Wrapped delivery and card sharing")
         # Persistent 'Ask a follow-up' buttons on moderation analysis reports.
         try:
             from commands.moderation.user_analysis import FollowupButton

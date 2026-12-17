@@ -29,6 +29,7 @@ jobs:
           tests/test_economy_atomicity.py
           tests/test_lifecycle_safety.py
           tests/test_inbox.py
+          tests/test_wrapped.py
           tests/test_anti_raid.py
           tests/test_moderation_text.py
           tests/test_americanisms.py
