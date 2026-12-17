@@ -2666,3 +2666,224 @@ def test_krampus_can_be_dumped_on_someone_who_has_him(adv, monkeypatch):
     assert guild.members[42].roles == [] and guild.members[8].roles == [guild.role]
     assert "one fewer" in guild.members[8].dms[0]
     assert adv.load_state("live")["krampus"]["13"]["holders"].count(8) == 1
+
+
+# --- Christmas cracker (door 22): pull with a member, a coin flip for UKPence or the joke --------------------
+
+def _cracker_setup(adv, monkeypatch, live, paid=None):
+    import config
+    from lib.economy import economy_manager
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {22: "cracker"})
+    monkeypatch.setattr(config, "ADVENT_MODE", "live" if live else "test")
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 22)
+    monkeypatch.setattr(adv, "_pay", lambda *a: (paid.append(("opener",) + a) if paid is not None else None) or True)
+    monkeypatch.setattr(economy_manager, "add_bb",
+                        lambda uid, amount, **k: (paid.append((uid, amount)) if paid is not None else None) or True)
+    guild = _Guild(1)
+    for uid in (42, 7, 8, 9):
+        guild.members[uid] = _Member(uid)
+    guild.members[99] = _Member(99, bot=True)
+    return guild
+
+
+class _Flip:
+    """A stand-in rng: random() decides the coin flip (below 0.5, the opener wins); the rest is a seeded rng."""
+
+    def __init__(self, flip, seed=1):
+        self.flip, self.r = flip, random.Random(seed)
+
+    def random(self):
+        return self.flip
+
+    def randint(self, a, b):
+        return self.r.randint(a, b)
+
+    def choice(self, seq):
+        return self.r.choice(seq)
+
+
+def test_cracker_is_door_22():
+    import config
+    from lib.features import advent, advent_cracker
+    assert config.ADVENT_DOOR_REWARDS[22] == "cracker" and advent.door_kind(22) == "cracker"
+    assert "cracker" in advent.DOOR_KINDS and "cracker" not in advent.ROLLS_UKP
+    assert 38 <= len(advent_cracker.JOKES) <= 45 and len(set(advent_cracker.JOKES)) == len(advent_cracker.JOKES)
+    assert all(q.endswith("?") and a for q, a in advent_cracker.JOKES)
+
+
+def test_cracker_opens_with_one_cracker_and_pays_nothing(adv, monkeypatch):
+    paid = []
+    guild = _cracker_setup(adv, monkeypatch, live=True, paid=paid)
+    r = _run(adv.open_door(_client(guild), 42, 22))
+    assert r["outcome"] == "opened" and r["kind"] == "cracker" and r["amount"] == 0 and paid == []
+    assert r["data"] == {"crackerPulled": False, "left": 1} and "coin flip" in r["text"]
+    w = {x["day"]: x for x in adv.view_for(42)["windows"]}[22]
+    assert w["kind"] == "cracker" and w["left"] == 1 and not w["crackerPulled"]
+
+
+def test_cracker_opener_wins_gets_ukp_partner_gets_the_joke_by_dm(adv, monkeypatch):
+    from lib.features import advent_cracker as cr
+    paid = []
+    guild = _cracker_setup(adv, monkeypatch, live=True, paid=paid)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 22))
+    p = _run(cr.pull(c, 42, guild.members[7], 22, rng=_Flip(0.1)))
+    assert p["crackerWon"] and 50 <= p["crackerAmount"] <= 100 and p["to"] == "7" and not p["test"]
+    assert paid == [(42, p["crackerAmount"])]                       # the opener, through add_bb, once
+    assert adv.opened(adv.load_state("live"), 42)[22] == p["crackerAmount"]
+    setup, punch = p["crackerJoke"]
+    dm = guild.members[7].dms
+    assert len(dm) == 1 and "m42" in dm[0] and setup in dm[0] and f"||{punch}||" in dm[0] and "UKPence" not in dm[0]
+    assert guild.members[42].dms == []
+    with pytest.raises(cr.CrackerError, match="already pulled your cracker"):
+        _run(cr.pull(c, 42, guild.members[8], 22, rng=_Flip(0.1)))
+    assert len(paid) == 1
+    w = {x["day"]: x for x in adv.view_for(42)["windows"]}[22]
+    assert w["crackerPulled"] and w["crackerWith"] == "7" and w["crackerWithName"] == "m7" and w["left"] == 0
+    again = _run(adv.open_door(c, 42, 22))
+    assert again["outcome"] == "already" and again["data"]["crackerPulled"] and "big end" in again["text"]
+
+
+def test_cracker_partner_wins_gets_ukp_by_dm_opener_gets_the_joke(adv, monkeypatch):
+    from lib.features import advent_cracker as cr
+    paid = []
+    guild = _cracker_setup(adv, monkeypatch, live=True, paid=paid)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 22))
+    p = _run(cr.pull(c, 42, guild.members[7], 22, rng=_Flip(0.9)))
+    assert not p["crackerWon"] and paid == [(7, p["crackerAmount"])]
+    assert adv.opened(adv.load_state("live"), 42)[22] == 0
+    dm = guild.members[7].dms[0]
+    assert f"{p['crackerAmount']:,} UKPence" in dm and p["crackerJoke"][0] not in dm
+    assert "You got the joke" in p["text"] and p["crackerJoke"][1] in p["text"]
+
+
+def test_cracker_targets_not_self_bots_and_not_the_same_pair_twice(adv, monkeypatch):
+    from lib.features import advent_cracker as cr
+    guild = _cracker_setup(adv, monkeypatch, live=True, paid=[])
+    c = _client(guild)
+    with pytest.raises(cr.CrackerError, match="hasn't got a cracker"):
+        _run(cr.pull(c, 42, guild.members[7], 22))                          # not opened
+    _run(adv.open_door(c, 42, 22))
+    for bad in (guild.members[42], guild.members[99], None):
+        with pytest.raises(cr.CrackerError):
+            _run(cr.pull(c, 42, bad, 22))
+    _run(cr.pull(c, 42, guild.members[7], 22))
+    _run(adv.open_door(c, 7, 22))
+    with pytest.raises(cr.CrackerError, match="already pulled a cracker with m42"):
+        _run(cr.pull(c, 7, guild.members[42], 22))                         # the same two, the other way round
+    assert not adv.reward_of(adv.load_state("live"), 7, 22).get("pulled")
+    _run(cr.pull(c, 7, guild.members[8], 22))                              # someone else is fine
+    _run(adv.open_door(c, 9, 22))
+    _run(cr.pull(c, 9, guild.members[7], 22))                              # 7 can be pulled with by others
+
+
+def test_cracker_jokes_dont_repeat_for_either_of_them_and_spread_out_over_the_day(adv):
+    from lib.features import advent_cracker as cr
+    rng = random.Random(3)
+    assert cr.pick_joke({0, 1, 2}, {}, rng, n=4) == 3
+    assert cr.pick_joke({0, 1, 2, 3}, {0: 5, 1: 2, 2: 2, 3: 1}, rng, n=4) == 3   # had the lot: least told today
+    assert cr.pick_joke(set(), {0: 1, 1: 1, 2: 0, 3: 1}, rng, n=4) == 2
+    # many openers pulling on one day: nobody hears a joke twice, and no joke is told twice before all have been
+    state = {"rewards": {}}
+    n = len(cr.JOKES)
+    for i, uid in enumerate(range(1000, 1000 + n)):
+        seen = cr.jokes_seen(state, uid) | cr.jokes_seen(state, 42)
+        j = cr.pick_joke(seen, cr.jokes_told(state, 22), rng)
+        assert j not in cr.jokes_seen(state, 42)
+        state["rewards"][str(uid)] = {"22": {"kind": "cracker", "pulled": {"with": 42, "joke": j, "won": True}}}
+    assert sorted(cr.jokes_told(state, 22)) == list(range(n)) and set(cr.jokes_told(state, 22).values()) == {1}
+    assert cr.jokes_seen(state, 42) == set(range(n)) and cr.jokes_seen(state, 1000) == {
+        state["rewards"]["1000"]["22"]["pulled"]["joke"]}
+    assert cr.pulled_together(state, 22, 42, 1005) and cr.pulled_together(state, 22, 1005, 42)
+    assert not cr.pulled_together(state, 21, 42, 1005) and not cr.pulled_together(state, 22, 1005, 1006)
+
+
+def test_cracker_pull_avoids_jokes_either_has_had(adv, monkeypatch):
+    from lib.features import advent_cracker as cr
+    guild = _cracker_setup(adv, monkeypatch, live=False)
+    c = _client(guild)
+    for uid in (42, 8):
+        _run(adv.open_door(c, uid, 22))
+    first = _run(cr.pull(c, 42, guild.members[7], 22, rng=_Flip(0.1)))
+    j = cr.JOKES.index(tuple(first["crackerJoke"]))
+    picks = []
+    monkeypatch.setattr(cr, "pick_joke", lambda seen, told, rng, n=None: picks.append((set(seen), dict(told))) or 0)
+    _run(cr.pull(c, 8, guild.members[7], 22))
+    assert picks == [({j}, {j: 1})]                                         # 7 heard it once already, today
+
+
+def test_cracker_test_mode_pays_and_dms_nobody(adv, monkeypatch):
+    from lib.features import advent_cracker as cr
+    paid = []
+    guild = _cracker_setup(adv, monkeypatch, live=False, paid=paid)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 22))
+    p = _run(cr.pull(c, 42, guild.members[7], 22, rng=_Flip(0.9)))
+    assert p["test"] and "Test mode" in p["text"] and paid == [] and guild.members[7].dms == []
+    assert adv.reward_of(adv.load_state("test"), 42, 22)["pulled"]["with"] == 7
+
+
+def test_cracker_bank_failure_leaves_it_unpulled(adv, monkeypatch):
+    from lib.economy import economy_manager
+    from lib.features import advent_cracker as cr
+    guild = _cracker_setup(adv, monkeypatch, live=True)
+    monkeypatch.setattr(economy_manager, "add_bb", lambda *a, **k: False)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 22))
+    with pytest.raises(cr.CrackerError, match="still yours"):
+        _run(cr.pull(c, 42, guild.members[7], 22))
+    assert not adv.reward_of(adv.load_state("live"), 42, 22).get("pulled") and guild.members[7].dms == []
+
+
+def test_cracker_shut_dms_still_pull(adv, monkeypatch):
+    from lib.features import advent_cracker as cr
+    paid = []
+    guild = _cracker_setup(adv, monkeypatch, live=True, paid=paid)
+    guild.members[7] = _ShutDMs(7)
+    c = _client(guild)
+    _run(adv.open_door(c, 42, 22))
+    p = _run(cr.pull(c, 42, guild.members[7], 22, rng=_Flip(0.9)))
+    assert paid == [(7, p["crackerAmount"])] and adv.reward_of(adv.load_state("live"), 42, 22)["pulled"]
+
+
+def test_cracker_stats(adv, monkeypatch):
+    from lib.features import advent_cracker as cr
+    from lib.features import advent_stats as st
+    guild = _cracker_setup(adv, monkeypatch, live=True, paid=[])
+    c = _client(guild)
+    for uid in (42, 8, 9):
+        _run(adv.open_door(c, uid, 22))
+    a = _run(cr.pull(c, 42, guild.members[7], 22, rng=_Flip(0.1)))
+    b = _run(cr.pull(c, 8, guild.members[7], 22, rng=_Flip(0.9)))
+    s = st.day_stats(adv.load_state("live"), 22)
+    assert s["kind"] == "cracker" and s["crackers"] == 2 and s["crackers_open"] == 1 and s["cracker_wins"] == 1
+    assert s["paid"] == a["crackerAmount"] + b["crackerAmount"]
+    text = st.stats_text(s, {})
+    assert "**2** crackers pulled (1 won by whoever opened the door), 1 not pulled yet." in text
+
+
+def test_api_cracker(adv, monkeypatch):
+    from lib.activities import advent_web
+    guild = _cracker_setup(adv, monkeypatch, live=False)
+    app = _api(adv, monkeypatch, guild)
+    assert _call(advent_web.open_window, _Req(app, 42, {"day": 22}))[0] == 200
+    assert _call(advent_web.cracker, _Req(app, 42, {"day": 22}))[0] == 400
+    assert _call(advent_web.cracker, _Req(app, 42, {"day": 22, "to": "42"}))[0] == 422
+    assert _call(advent_web.cracker, _Req(app, 42, {"day": 22, "to": "12345"}))[0] == 422
+    status, body = _call(advent_web.cracker, _Req(app, 42, {"day": 22, "to": "7"}))
+    assert status == 200 and body["cracker"]["test"] and body["cracker"]["to"] == "7"
+    w = {x["day"]: x for x in body["advent"]["windows"]}[22]
+    assert w["crackerPulled"] and w["left"] == 0 and len(w["crackerJoke"]) == 2
+
+
+def test_grid_cracker_picker_pulls(adv, monkeypatch):
+    guild = _cracker_setup(adv, monkeypatch, live=False)
+    _run(adv.open_door(_client(guild), 42, 22))
+    view = adv.CrackerView(42, 22)
+    view.pick = SimpleNamespace(values=[guild.members[7]])
+    edits = []
+    inter = SimpleNamespace(client=_client(guild), response=SimpleNamespace(
+        edit_message=AsyncMock(side_effect=lambda **k: edits.append(k)), send_message=AsyncMock()))
+    _run(view._picked(inter))
+    assert "pulled a cracker with m7" in edits[0]["content"] and edits[0]["view"] is None
