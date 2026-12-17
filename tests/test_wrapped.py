@@ -236,6 +236,7 @@ class WrappedTests(unittest.IsolatedAsyncioTestCase):
         reply = self.command.edit_original_response.await_args.kwargs["content"]
         self.assertIn("everyone's Wrapped ready in the background", reply)
         self.assertIn("Your request is saved", reply)
+        self.assertNotIn("Keep your UKPlace DMs open", reply)
         self.assertIn("No need to run /wrapped again", reply)
         if uid == OWNER:
             self.assertIn("I'll DM you your video and card as soon as they're ready", reply)
