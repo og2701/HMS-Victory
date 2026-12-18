@@ -152,10 +152,14 @@ python3 <scripts>/board.py show | R -
    about 5 seconds, and starts typing. All the hits of one batch in one channel share a single typing loop (the
    later ones get `<id>.alias` files pointing at the first), so a card reply or a react.py reaction to ANY of them
    ends that channel's typing, while other batches' loops (parallel jobs) carry on; plain chatter in pending mode
-   gets neither. **In #vic-root only hits with `"direct": true` (a ping, a reply to Vic or "vic" in the text) get the
-   ACK and typing up front** (Oggers, 18 Dec 2026: only put vic_working on a msg once you determine it's for you).
-   Other #vic-root hits arrive bare: once you decide one is for Vic, put the ACK on it yourself first
-   (`R react.py <id> vic_working:1575137733268078672 workshop keep`), then work; leave the rest untouched.
+   gets neither. **In #vic-root a hit gets the ACK and typing up front only when it's for Vic** (Oggers, 18 Dec 2026:
+   only put vic_working on a msg once you determine it's for you): always for `"direct": true` (a ping, a reply to
+   Vic or "vic" in the text), and for the rest when a quick model check in watch.py (about a second, `WATCH_ACK_MODEL`)
+   says the line asks Vic for something or follows up on Vic's work (Owen, 18 Dec 2026: the emoji must still land
+   straight away on requests that don't name Vic). Each hit says `"acked": true/false`. If one with `false` turns out
+   to be for Vic, put the ACK on it yourself as your very first step
+   (`R react.py <id> vic_working:1575137733268078672 workshop keep`), then work; leave real banter untouched. If an
+   `acked` hit wasn't for Vic after all, dismiss it (dismiss.py) so no ACK is left on it.
    **Every hit aimed at Vic still needs closing:** answer it, react to it, or for a hit that needs
    nothing (a "lol", an "oh..." said to Vic), react anyway. Once a batch is handled, check no ACK is left on its hits.
    **A hit that isn't for Vic gets no sign of Vic** (Owen, 25 Nov 2026): in #vic-root every message wakes you, so
