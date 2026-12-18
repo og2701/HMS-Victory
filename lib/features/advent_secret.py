@@ -1,7 +1,8 @@
 """Advent door "secret_message": the opener picks one member and writes them a short message, and Vic DMs it to
 them anonymously (Owen, 8 Dec 2026; door 18).
 
-  - One message per opener. Opening the door gives it; send_secret() spends it. It can be sent any time until
+  - ADVENT_SECRET_PER_PERSON messages per opener (3 since Oggers' 18 Dec ask; was one). Opening the door gives
+    them; send_secret() spends one each time. r["sends"] lists every one sent, r["sent"] is the latest. It can be sent any time until
     the advent ends (midnight UK at the end of the 25th, send_until()).
   - Plain text, one paragraph, at most ADVENT_SECRET_MAX_CHARS (300). Mentions are neutralised (and the DM is
     sent with no pings at all), links and invites are refused, markdown is escaped.
@@ -40,6 +41,18 @@ LOG_NAME = "secret_messages.jsonl"
 
 def max_chars() -> int:
     return max(20, int(getattr(config, "ADVENT_SECRET_MAX_CHARS", 300) or 300))
+
+
+def per_person() -> int:
+    return max(1, int(getattr(config, "ADVENT_SECRET_PER_PERSON", 1) or 1))
+
+
+def sends_of(r: dict) -> list:
+    """Every message sent from this door, oldest first (records from before "sends" only have "sent")."""
+    sends = r.get("sends")
+    if sends is None:
+        sends = [r["sent"]] if r.get("sent") else []
+    return list(sends)
 
 
 def send_until(cal_year: Optional[int] = None) -> int:
@@ -141,8 +154,9 @@ def moderation_verdict(result: dict) -> Optional[str]:
         flagged, _ = result.get(cat, (False, 0.0))
         if flagged:
             return cat
+    limit = getattr(config, "ADVENT_SECRET_HARASSMENT_SCORE", 0.85)
     _, harass = result.get("harassment", (False, 0.0))
-    if harass >= float(getattr(config, "ADVENT_SECRET_HARASSMENT_SCORE", 0.85)):
+    if limit is not None and harass >= float(limit):      # None: rude banter always gets through (Oggers, 18 Dec)
         return "harassment"
     return None
 
@@ -227,18 +241,29 @@ def lookup_text(user_id: int, entries: list[dict]) -> str:
 
 def secret_view(r: dict) -> dict:
     """A secret_message door's record as the page shows it (never the text)."""
-    sent = r.get("sent") or None
-    return {"secretSent": bool(sent), "secretTo": str(sent["to"]) if sent else None,
+    sends, cap = sends_of(r), per_person()
+    sent = sends[-1] if sends else None
+    left = max(0, cap - len(sends))
+    # secretSent means none left, so the page keeps offering the box until every message is spent
+    return {"secretSent": left == 0, "secretTo": str(sent["to"]) if sent else None,
             "secretToName": sent.get("name") if sent else None, "secretAt": int(sent["at"]) if sent else None,
             "secretMax": max_chars(), "secretUntil": int(r.get("until") or send_until()),
-            "left": 0 if sent else 1}
+            "secretCount": len(sends), "secretPer": cap, "left": left}
 
 
 def door_text(v: dict) -> str:
+    cap, n = v.get("secretPer", 1), v.get("secretCount", 1 if v["secretSent"] else 0)
     if v["secretSent"]:
+        if cap > 1:
+            return f"You sent all {cap} of your secret messages."
         name = discord.utils.escape_markdown(v.get("secretToName") or "someone")
         return f"You sent your secret message to {name}."
-    return ("A secret message. Pick one member and write them up to "
+    if n:
+        left = cap - n
+        return (f"You've sent {n} of {cap} secret messages. {left} left: pick another member and write them up to "
+                f"{v['secretMax']} characters." + (" Test mode, so nothing gets sent." if adv.is_test() else ""))
+    many = f"{cap} secret messages. Pick a member for each" if cap > 1 else "A secret message. Pick one member"
+    return (f"{many} and write them up to "
             f"{v['secretMax']} characters: Vic DMs it to them without your name. It's anonymous to them, but the "
             "mods can see who sent it if it's reported." + (" Test mode, so nothing gets sent." if adv.is_test() else ""))
 
@@ -256,6 +281,11 @@ async def grant(client, user_id: int, day: int):
             adv.save_state(state)
     v = secret_view(r)
     return Grant(door_text(v), data=v)
+
+
+def _all_sent() -> str:
+    return "You've already sent your secret message." if per_person() == 1 else \
+        f"You've already sent all {per_person()} of your secret messages."
 
 
 def target_error(sender_id: int, target) -> Optional[str]:
@@ -289,8 +319,8 @@ async def send_secret(client, sender_id: int, target, day: int, text: str, moder
     r = adv.reward_of(state, sender_id, day)
     if day not in adv.opened(state, sender_id) or r.get("kind") != KIND or r.get("fallback"):
         raise SecretError("That window hasn't got a secret message in it.")
-    if r.get("sent"):
-        raise SecretError("You've already sent your secret message.")
+    if len(sends_of(r)) >= per_person():
+        raise SecretError(_all_sent())
     if now >= int(r.get("until") or send_until()):
         raise SecretError("The advent's over, so the secret message can't be sent any more.")
 
@@ -305,9 +335,10 @@ async def send_secret(client, sender_id: int, target, day: int, text: str, moder
     async with adv._open_lock:                          # held now, so a double-press can't send two
         state = adv.load_state()
         r = adv.reward_of(state, sender_id, day)
-        if r.get("sent"):
-            raise SecretError("You've already sent your secret message.")
-        adv.set_reward(state, sender_id, day, sent=sent, until=int(r.get("until") or send_until()))
+        sends = sends_of(r)
+        if len(sends) >= per_person():
+            raise SecretError(_all_sent())
+        adv.set_reward(state, sender_id, day, sent=sent, sends=sends + [sent], until=int(r.get("until") or send_until()))
         adv.save_state(state)
 
     body = dm_text(day, clean)
@@ -322,7 +353,8 @@ async def send_secret(client, sender_id: int, target, day: int, text: str, moder
     except (discord.HTTPException, AttributeError) as e:
         async with adv._open_lock:                      # not delivered: give the message back
             state = adv.load_state()
-            adv.set_reward(state, sender_id, day, sent=None)
+            sends = [x for x in sends_of(adv.reward_of(state, sender_id, day)) if x != sent]
+            adv.set_reward(state, sender_id, day, sends=sends, sent=sends[-1] if sends else None)
             adv.save_state(state)
         write_log("undelivered", sender_id, target.id, day, clean, e.__class__.__name__, now)
         log.info("advent: secret message to %s not delivered (%s)", target.id, e.__class__.__name__)
