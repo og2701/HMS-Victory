@@ -2129,11 +2129,12 @@ def _ok_mod(calls=None):
     return moderate
 
 
-def _secret_setup(adv, monkeypatch, live):
+def _secret_setup(adv, monkeypatch, live, per=1):
     import config
     monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {18: "secret_message"})
     monkeypatch.setattr(config, "ADVENT_MODE", "live" if live else "test")
     monkeypatch.setattr(config, "ADVENT_SECRET_MAX_CHARS", 300)
+    monkeypatch.setattr(config, "ADVENT_SECRET_PER_PERSON", per)
     monkeypatch.setattr(adv, "today_for", lambda state, now=None: 18)
     guild = _Guild(1)
     for uid in (42, 7, 8):
@@ -2271,6 +2272,37 @@ def test_secret_live_sends_one_anonymous_dm_once_and_logs_it(adv, monkeypatch):
     assert log[0]["mode"] == "live" and log[0]["at"] > 0 and "pancakes" in log[0]["text"]
     w = {x["day"]: x for x in adv.view_for(42)["windows"]}[18]
     assert w["secretSent"] and w["secretTo"] == "7" and w["left"] == 0 and "pancakes" not in str(w)
+
+
+def test_secret_three_per_person(adv, monkeypatch):
+    """Oggers, 18 Dec: three secret messages per opener."""
+    from lib.features import advent_secret as sec
+    guild = _secret_setup(adv, monkeypatch, live=True, per=3)
+    guild.members[9] = _ShutDMs(9)
+    c = _client(guild)
+    r = _run(adv.open_door(c, 42, 18))
+    assert r["data"]["left"] == 3 and "3 secret messages" in r["text"]
+    _run(sec.send_secret(c, 42, guild.members[7], 18, "one", moderate=_ok_mod()))
+    w = {x["day"]: x for x in adv.view_for(42)["windows"]}[18]
+    assert not w["secretSent"] and w["left"] == 2 and w["secretCount"] == 1 and w["secretTo"] == "7"
+    with pytest.raises(sec.SecretError, match="pick someone else"):                      # undelivered: not spent
+        _run(sec.send_secret(c, 42, guild.members[9], 18, "two", moderate=_ok_mod()))
+    assert len(sec.sends_of(adv.reward_of(adv.load_state("live"), 42, 18))) == 1
+    _run(sec.send_secret(c, 42, guild.members[8], 18, "two", moderate=_ok_mod()))
+    assert "1 left" in sec.door_text(sec.secret_view(adv.reward_of(adv.load_state("live"), 42, 18)))
+    _run(sec.send_secret(c, 42, guild.members[7], 18, "three", moderate=_ok_mod()))
+    with pytest.raises(sec.SecretError, match="all 3"):
+        _run(sec.send_secret(c, 42, guild.members[8], 18, "four", moderate=_ok_mod()))
+    assert len(guild.members[7].dms) == 2 and len(guild.members[8].dms) == 1
+    w = {x["day"]: x for x in adv.view_for(42)["windows"]}[18]
+    assert w["secretSent"] and w["left"] == 0 and w["secretCount"] == 3
+
+
+def test_secret_old_record_counts_as_one_sent(adv, monkeypatch):
+    from lib.features import advent_secret as sec
+    _secret_setup(adv, monkeypatch, live=True, per=3)
+    v = sec.secret_view({"kind": "secret_message", "sent": {"to": 5, "name": "x", "at": 1}, "until": 9})
+    assert v["left"] == 2 and not v["secretSent"] and v["secretTo"] == "5"
 
 
 def test_secret_shut_dms_give_the_message_back(adv, monkeypatch):

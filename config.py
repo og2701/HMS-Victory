@@ -990,13 +990,14 @@ ADVENT_KRAMPUS_NO_BACKSIES_MINS = 10
 ADVENT_KRAMPUS_HOLD_MINS = 5                       # a new holder keeps him this long before passing (Oggers, 16 Dec)
 ADVENT_KRAMPUS_BADGE_KEY = "a12"
 ADVENT_KRAMPUS_BADGE_PAY = None
-# secret_message: one anonymous DM per opener, sendable until the advent ends (midnight UK after the 25th). Plain text
+# secret_message: ADVENT_SECRET_PER_PERSON anonymous DMs per opener, sendable until the advent ends (midnight UK after the 25th). Plain text
 # up to ADVENT_SECRET_MAX_CHARS, no links, mentions neutralised. Refused by the server's hate-speech filter
 # (lib/core/moderation_text.py) or OpenAI's moderation endpoint (hate, threats, violence, self-harm, sexual/minors,
 # and harassment scoring at least ADVENT_SECRET_HARASSMENT_SCORE); the endpoint failing refuses it too. Every sent,
 # refused or undeliverable message is logged privately in ADVENT_DIR/secret_messages.jsonl (sender, recipient, time,
 # text) kept on the VM to check if someone complains (no command, Owen). Nothing is announced.
 ADVENT_SECRET_MAX_CHARS = 300
+ADVENT_SECRET_PER_PERSON = 3                         # messages each opener can send (Oggers, 18 Dec: 3)
 ADVENT_SECRET_HARASSMENT_SCORE = 0.85
 # naughty_nice: which list is a hash of (this salt, the year, the member's id), so nobody flips between looks and it
 # comes out about half and half. Changing it reshuffles everyone. The shared picture is redrawn for a changed list
