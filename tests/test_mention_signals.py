@@ -6,6 +6,17 @@ from unittest.mock import patch
 import aiohttp
 
 from lib.features import mention_signals as ms
+
+_BACKEND_PATCH = patch.object(ms, "DECISION_BACKEND", "jev")
+
+
+def setUpModule():
+    # The tests below were written for Jev; the Gemini path has its own tests at the end.
+    _BACKEND_PATCH.start()
+
+
+def tearDownModule():
+    _BACKEND_PATCH.stop()
 from lib.features.mention_signals import (
     MentionSignals,
     QUESTIONS,
@@ -433,7 +444,7 @@ class TestJudgeMention(unittest.IsolatedAsyncioTestCase):
         call = session.calls[0]
         self.assertEqual(call["url"], ms.TYPESAFE_URL)
         self.assertEqual(call["headers"]["Authorization"], "Bearer test-key")
-        self.assertEqual(call["json"]["model"], ms.MENTION_SIGNALS_MODEL)
+        self.assertEqual(call["json"]["model"], ms.JEV_MODEL)
         self.assertIs(call["json"]["questions"], QUESTIONS)
         self.assertEqual(call["json"]["state"]["message"]["text"], "draw yourself")
         self.assertTrue(call["json"]["state"]["bot_recent_image"]["posted"])
@@ -474,3 +485,51 @@ class TestJudgeMention(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGeminiDecisionBackend(unittest.IsolatedAsyncioTestCase):
+    PAYLOAD = {"model": "x", "state": {"message": {"text": "hi"}},
+               "questions": {
+                   "answer": {"type": "noul", "instructions": {"question": "Is it a greeting?", "rules": ["Waves count"]},
+                              "criteria": {"true": {"what": "A greeting", "examples": ["hi", "yo"]}, "false": "Anything else"}},
+                   "which": {"type": "choice", "instructions": "Pick one",
+                             "criteria": {"a": {"what": "First"}, "b": "Second"}}}}
+
+    def test_translation(self):
+        g = ms.to_gemini_payload(self.PAYLOAD)
+        self.assertEqual(g["model"], "gemini-decision-2")
+        self.assertIn('"text": "hi"', g["input"])
+        a = g["questions"]["answer"]
+        self.assertEqual(a["type"], "noul")
+        self.assertIn("Is it a greeting?", a["instructions"])
+        self.assertIn("- Waves count", a["instructions"])
+        self.assertEqual(a["criteria"], {"true_description": "A greeting Examples: hi | yo", "false_description": "Anything else"})
+        self.assertEqual(g["questions"]["which"]["criteria"], {"a": "First", "b": "Second"})
+
+    async def test_gemini_first_with_google_key(self):
+        body = {"answers": {"answer": {"noul": 0.9}}, "usage": {"total_input_tokens": 77}}
+        session = _FakeSession([_FakeResponse(200, body)])
+        with patch.object(ms, "DECISION_BACKEND", "gemini"), patch.dict(os.environ, {"GEMINI_TOKEN": "g-key"}):
+            out = await ms._post(self.PAYLOAD, "jev-key", session=session, timeout=4)
+        self.assertEqual(out["answers"]["answer"]["noul"], 0.9)
+        self.assertEqual(out["usage"]["input_tokens"], 77)
+        self.assertEqual(len(session.calls), 1)
+        self.assertEqual(session.calls[0]["url"], ms.GEMINI_DECISIONS_URL)
+        self.assertEqual(session.calls[0]["headers"]["x-goog-api-key"], "g-key")
+
+    async def test_falls_back_to_jev_on_safety_block(self):
+        jev_body = {"answers": {"answer": {"noul": 0.2}}, "usage": {"input_tokens": 50}}
+        session = _FakeSession([_FakeResponse(400, text="blocked"), _FakeResponse(200, jev_body)])
+        with patch.object(ms, "DECISION_BACKEND", "gemini"), patch.dict(os.environ, {"GEMINI_TOKEN": "g-key"}):
+            out = await ms._post(self.PAYLOAD, "jev-key", session=session, timeout=4)
+        self.assertEqual(out, jev_body)
+        self.assertEqual([c["url"] for c in session.calls], [ms.GEMINI_DECISIONS_URL, ms.TYPESAFE_URL])
+        self.assertEqual(session.calls[1]["json"]["model"], ms.JEV_MODEL)
+        self.assertEqual(session.calls[1]["headers"]["Authorization"], "Bearer jev-key")
+
+    async def test_no_google_key_goes_straight_to_jev(self):
+        session = _FakeSession([_FakeResponse(200, {"answers": {}})])
+        with patch.object(ms, "DECISION_BACKEND", "gemini"), patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("GEMINI_TOKEN", None)
+            await ms._post(self.PAYLOAD, "jev-key", session=session, timeout=4)
+        self.assertEqual([c["url"] for c in session.calls], [ms.TYPESAFE_URL])
