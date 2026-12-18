@@ -1045,6 +1045,13 @@ ADVENT_POST_GRID = False
 XMAS_COUNTDOWN_ENABLED = True
 XMAS_COUNTDOWN_CHANNEL = CHANNELS.GENERAL
 
+# Vic's server avatar shows which Vic is on (lib/features/vic_avatar.py): green "T1" while the persona bot is on, blue
+# "T2" while live chat is on or for a while after Vic's own responder answers, red "T3" while the watcher has a watch
+# running; T3 beats T1 beats T2, and nothing on means the normal avatar. Owen, 18 Dec 2026.
+VIC_TIER_AVATAR_ENABLED = True
+VIC_TIER_AVATAR_T2_HOLD_SECS = 600  # blue stays this long after T2's last answer
+VIC_TIER_AVATAR_MIN_GAP_SECS = 60  # Discord limits avatar changes, so never switch faster than this
+
 # ---------------------------------------------------------------------------
 # Anti-alt / anti-farm / anti-laundering detection (lib/core/detection.py)
 #

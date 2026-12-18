@@ -326,6 +326,13 @@ class AClient(discord.Client):
         except Exception:
             logger.exception("could not ensure the persona bot card")
 
+        # Vic's server avatar follows which Vic is on: green T1, blue T2, red T3 (Owen, 18 Dec 2026).
+        try:
+            from lib.features import vic_avatar
+            vic_avatar.start(self)
+        except Exception:
+            logger.exception("could not start the tier avatar loop")
+
         # Vic's control panel thread: create it and its message if missing, redraw it, keep it fresh.
         try:
             from lib.bot.control_panel import ensure_panel
