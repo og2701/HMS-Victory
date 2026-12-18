@@ -118,8 +118,10 @@ def day_stats(state: dict, day: int) -> dict:
             else:
                 coal_open += 1
         elif kind == "secret_message":
-            if r.get("sent"):
-                secrets_sent += 1   # counted, never read: the text lives only in the private log
+            from lib.features.advent_secret import sends_of
+            n = len(sends_of(r))
+            if n:
+                secrets_sent += n   # counted, never read: the text lives only in the private log
             else:
                 secrets_open += 1
         elif kind == "cracker":
