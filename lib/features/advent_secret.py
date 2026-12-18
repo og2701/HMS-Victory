@@ -120,8 +120,13 @@ def shape_error(text: str) -> Optional[str]:
 
 # OpenAI moderation categories that stop a secret message. Plain "harassment" (rude, not threatening) only stops it
 # above ADVENT_SECRET_HARASSMENT_SCORE, so a bit of banter gets through and a nasty one doesn't.
-BLOCK_CATEGORIES = ("hate", "hate/threatening", "harassment/threatening", "violence", "self-harm",
-                    "self-harm/intent", "self-harm/instructions", "sexual/minors")
+_ALL_BLOCK = ("hate", "hate/threatening", "harassment/threatening", "violence", "self-harm",
+              "self-harm/intent", "self-harm/instructions", "sexual/minors")
+
+
+def block_categories() -> tuple:
+    """The moderation categories that refuse a message (ADVENT_SECRET_BLOCK, default all of them)."""
+    return tuple(getattr(config, "ADVENT_SECRET_BLOCK", _ALL_BLOCK))
 SELF_HARM_CATEGORIES = ("self-harm", "self-harm/intent", "self-harm/instructions")
 
 
@@ -150,7 +155,10 @@ async def _openai_moderation(text: str) -> dict:
 
 def moderation_verdict(result: dict) -> Optional[str]:
     """The blocked category from a moderation result ({category: (flagged, score)}), or None when it's fine."""
-    for cat in SELF_HARM_CATEGORIES + BLOCK_CATEGORIES:
+    blocks = block_categories()
+    for cat in SELF_HARM_CATEGORIES + blocks:
+        if cat not in blocks:
+            continue
         flagged, _ = result.get(cat, (False, 0.0))
         if flagged:
             return cat
@@ -169,7 +177,7 @@ async def check_text(text: str, moderate=None) -> tuple[str, Optional[str]]:
         raise SecretError(problem, rewrite=True)
     raw = " ".join(str(text).split())
     from lib.core.moderation_text import find_blocked_moderation_match
-    match = find_blocked_moderation_match(raw)
+    match = find_blocked_moderation_match(raw) if getattr(config, "ADVENT_SECRET_SERVER_FILTER", True) else None
     if match is not None:
         return tidy(raw), f"filter: {match.label}"
     try:
