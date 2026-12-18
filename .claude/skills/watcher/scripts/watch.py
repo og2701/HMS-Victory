@@ -5,7 +5,9 @@ optionally "pending" while a confirmation card waits for a go: any human message
 (it stopped being watched on 4 Nov 2026, at Oggers' ask).
 
 Polls #bot-workshop every few seconds and exits when anyone (not a bot) pings Vic, replies to Vic or
-says "vic". Each such message gets Vic's ACK reaction and its own typing loop straight away (a card reply or a
+says "vic". Each such message gets Vic's ACK reaction and its own typing loop straight away (in #vic-root, where
+every message is a hit, only the ones that ping, reply to or name Vic do; Vic ACKs the rest itself once it decides
+they're for it, with react.py <id> vic_working:1575137733268078672 workshop keep) (a card reply or a
 react.py reaction to that message takes both off). It then waits a few seconds so a follow-up line from the same
 person lands, and prints the channel, the hits, the 30 messages before them, everything posted after them and the
 last id seen. Gives up after 6 hours with "timeout": true.
@@ -157,6 +159,14 @@ def mentions_vic(m):
     return any(u["id"] == VIC for u in m.get("mentions", []))
 
 
+def direct_vic(m):
+    """Plainly for Vic: a DM, a ping, a reply to Vic or "vic" in the text. Only these get the ACK and typing straight
+    away; anything else in #vic-root comes through as a hit, and Vic adds the ACK itself once it decides the message
+    is for it (Oggers 18 Dec 2026: only put vic_working on a msg once you determine it's for you)."""
+    ref = (m.get("referenced_message") or {}).get("author", {}).get("id")
+    return m.get("channel_id") == DM or bool(ref == VIC or mentions_vic(m) or re.search(r"\bvic\b", text_of(m), re.I))
+
+
 def addresses_vic(m):
     ref = (m.get("referenced_message") or {}).get("author", {}).get("id")
     direct = bool(ref == VIC or mentions_vic(m) or re.search(r"\bvic\b", text_of(m), re.I))
@@ -276,7 +286,7 @@ def poll(cid):
     for m in sorted(page, key=lambda m: int(m["id"])):
         after[cid] = m["id"]
         if wanted(m, cid):
-            hits.append(dict(brief(m), addresses_vic=addresses_vic(m), channel=channel_name(cid)))
+            hits.append(dict(brief(m), addresses_vic=addresses_vic(m), direct=direct_vic(m), channel=channel_name(cid)))
     return hits
 
 
@@ -304,7 +314,7 @@ def check_edits(cid):
         prev = known.get(m["id"])
         known[m["id"]] = ts
         if not first and ts and ts != prev and int(m["id"]) <= int(after[cid]) and wanted(m, cid):
-            hits.append(dict(brief(m), addresses_vic=addresses_vic(m), channel=channel_name(cid), edited=True))
+            hits.append(dict(brief(m), addresses_vic=addresses_vic(m), direct=direct_vic(m), channel=channel_name(cid), edited=True))
     for mid in sorted(known, key=int)[:-4 * EDIT_WINDOW]:  # keep a few windows' worth
         known.pop(mid, None)
     try:
@@ -375,8 +385,8 @@ while time.time() < deadline:
         sys.exit(0)
     if hits:
         cid = channel_id(hits[0]["channel"])
-        aimed = [h for h in hits if h["addresses_vic"]]
-        for h in aimed:  # plain chatter in pending mode gets neither the ACK nor typing
+        aimed = [h for h in hits if h["addresses_vic"] and h.get("direct")]
+        for h in aimed:  # plain chatter (and #vic-root lines that don't name Vic) get neither the ACK nor typing
             ack(h)
             if not h.get("edited"):  # an edit usually needs no answer, so it gets the ACK but no typing to orphan
                 start_typing(h)
@@ -387,15 +397,16 @@ while time.time() < deadline:
             after[cid] = max(after[cid], later[-1]["id"], key=int)
         for m in later:  # a second request in the same channel during the wait gets its ACK too
             if wanted(m, cid) and addresses_vic(m) and m["id"] not in {h["id"] for h in hits}:
-                h = dict(brief(m), addresses_vic=True, channel=channel_name(cid))
-                ack(h)
-                start_typing(h)
+                h = dict(brief(m), addresses_vic=True, direct=direct_vic(m), channel=channel_name(cid))
+                if h["direct"]:
+                    ack(h)
+                    start_typing(h)
                 hits.append(h)
         for other in polled_channels():  # anything aimed at Vic elsewhere during the wait comes along too
             if other != cid:
                 more = poll(other)  # (not "extra": that's the watched-channels dict)
                 for h in more:
-                    if h["addresses_vic"]:
+                    if h["addresses_vic"] and h.get("direct"):
                         ack(h)
                         start_typing(h)
                 hits += more
