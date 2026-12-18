@@ -2213,7 +2213,13 @@ def test_secret_filter_rejects_and_logs_and_lets_them_rewrite(adv, monkeypatch):
     with pytest.raises(sec.SecretError, match="someone you trust"):
         _run(sec.send_secret(c, 42, guild.members[7], 18, "go and ...", moderate=flags_self_harm))
     # a high harassment score is refused, a low one isn't
+    import config
+    monkeypatch.setattr(config, "ADVENT_SECRET_HARASSMENT_SCORE", 0.85)
     assert sec.moderation_verdict({"harassment": (False, 0.95)}) == "harassment"
+    monkeypatch.setattr(config, "ADVENT_SECRET_HARASSMENT_SCORE", None)
+    assert sec.moderation_verdict({"harassment": (True, 0.99)}) is None
+    assert sec.moderation_verdict({"harassment/threatening": (True, 0.9)}) == "harassment/threatening"
+    monkeypatch.setattr(config, "ADVENT_SECRET_HARASSMENT_SCORE", 0.85)
     assert sec.moderation_verdict({"harassment": (True, 0.4)}) is None
     log = sec.read_log()
     assert [e["status"] for e in log] == ["rejected"] * 3
