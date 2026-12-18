@@ -3087,6 +3087,8 @@ class LiveChatManager:
     ):
         self.stop(clear_target=False)
         self.active = True
+        from lib.features import vic_avatar
+        vic_avatar.nudge()
         self.target_channel_id = channel_id
         self.target_channel_name = channel_name or f"Channel {channel_id}"
         self.start_time = time.time()
@@ -3123,6 +3125,8 @@ class LiveChatManager:
 
     def stop(self, clear_target: bool = False):
         self.active = False
+        from lib.features import vic_avatar
+        vic_avatar.nudge()
         self.target_channel_id = None
         self.target_channel_name = ""
         self.end_time = None
@@ -7340,6 +7344,8 @@ async def handle_chat_message(client: discord.Client, message: discord.Message) 
             logger.info("Direct mention from %s (%s) left to the persona bot, which is on in this server.", message.author, message.author.id)
             return False
         note_answering(message.id)
+        from lib.features import vic_avatar
+        vic_avatar.note_t2_reply()  # blue T2 avatar while Vic's own responder is answering
         return await handle_one_off_owner_mention(client, message)
 
     # 3. Standard live chat responder if currently active
