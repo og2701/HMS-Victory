@@ -701,6 +701,11 @@ JOIN_WATCH_FILE = os.path.join(JSON_DATA_DIR, "join_watch.json")  # oggers' AI r
 # message while the toggle changes about twice a week.
 JOIN_WATCH_BUFFERS_FILE = os.path.join(JSON_DATA_DIR, "join_watch_buffers.json")
 JOIN_WATCH_MAX_WATCH_HOURS = 168  # stop watching a joiner after 7d even if they never hit the message cap
+# Typed-question judgments (mention routing, data picks, news tags, EE scam asks, shop sorting, join-watch
+# shadow) go to Google's gemini-decision-2 on GEMINI_TOKEN, with Jev (TYPESAFE_API_KEY) as the fallback.
+# "jev" sends everything to Jev as before.
+DECISION_BACKEND = "gemini"
+
 # Jev (TypeSafe) screens every join-watch scan alongside OpenAI without acting, so the two can be
 # compared on real joiners. Each scan's pair of verdicts is appended to the JSONL file.
 JOIN_WATCH_JEV_SHADOW = True

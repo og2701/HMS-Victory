@@ -343,6 +343,10 @@ def calculate_cost(model: str, prompt_tokens: int, completion_tokens: int) -> fl
         # gpt-5.5: $5.00 / 1M prompt, $30.00 / 1M completion (short context)
         input_cost = (prompt_tokens / 1_000_000) * 5.00
         output_cost = (completion_tokens / 1_000_000) * 30.00
+    elif m.startswith("gemini-decision"):
+        # gemini-decision-2: ~$0.10 / 1M input (about twice Jev per call in the 18 Dec 2026 benchmark); no output
+        input_cost = (prompt_tokens / 1_000_000) * 0.10
+        output_cost = 0.0
     elif "jev" in m:
         # TypeSafe Jev: $0.042 / 1M input; output is not metered
         input_cost = (prompt_tokens / 1_000_000) * 0.042

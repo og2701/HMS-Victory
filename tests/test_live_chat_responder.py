@@ -113,6 +113,7 @@ if "discord" not in sys.modules:
     sys.modules["discord"] = discord
     sys.modules["discord.ui"] = ui
 
+from lib.features.mention_signals import MENTION_SIGNALS_MODEL
 from lib.features.chat_responder import (
     calculate_cost,
     LiveChatManager,
@@ -228,6 +229,7 @@ class TestLiveChatResponder(unittest.IsolatedAsyncioTestCase):
 
     def test_calculate_cost_jev(self):
         # 1M input tokens = $0.042; output is not metered
+        self.assertAlmostEqual(calculate_cost("gemini-decision-2", 1_000_000, 5_000), 0.10, places=6)
         self.assertAlmostEqual(calculate_cost("jev-latest", 1_000_000, 5_000), 0.042, places=6)
 
     def test_calculate_cost_gpt4o_mini(self):
@@ -3563,7 +3565,7 @@ class TestLiveChatResponder(unittest.IsolatedAsyncioTestCase):
         mock_generate.assert_called_once()
         self.assertEqual(mock_generate.call_args[1]["prompt"], "what league one games are on tonight")
         self.assertTrue(mock_generate.call_args[1]["force_search"])
-        mock_usage.assert_any_call("jev-latest", 350, 0)
+        mock_usage.assert_any_call(MENTION_SIGNALS_MODEL, 350, 0)
         self.assertEqual(mock_judge.call_args[0][0], "what league one games are on tonight")
 
     @patch("lib.features.chat_responder.classify_mention_intent")
