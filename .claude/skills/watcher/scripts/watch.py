@@ -185,10 +185,35 @@ def addresses_vic(m):
     return direct
 
 
+PERSONAS = os.path.join("data", "watcher", "personas.json")
+
+
+def personas():
+    """Webhook personas Vic voices in watched channels (Susie, Terra, Ogita...): {"name": {"webhook_id": ..}}. Owen,
+    18 Dec 2026: keep watching for them too and reply as them when it fits."""
+    try:
+        return json.load(open(PERSONAS))
+    except (OSError, ValueError):
+        return {}
+
+
+def persona_of(m):
+    """The persona a message is aimed at: a reply to its webhook post, or its name in the text."""
+    ps = personas()
+    ref = m.get("referenced_message") or {}
+    for name, p in ps.items():
+        if ref.get("webhook_id") and ref.get("webhook_id") == str(p.get("webhook_id")):
+            return name
+    for name in ps:
+        if re.search(r"\b" + re.escape(name) + r"\b", text_of(m), re.I):
+            return name
+    return None
+
+
 def wanted(m, cid):
-    if cid in extra:  # a channel Oggers asked Vic to watch: only the watch's users, and only when aimed at Vic
+    if cid in extra:  # a channel Oggers asked Vic to watch: only the watch's users, and only when aimed at Vic or a persona
         return not m["author"].get("bot") and (lambda us: "*" in us or m["author"]["id"] in us)({str(u) for u in extra[cid].get("users", [])}) \
-            and addresses_vic(m)
+            and (addresses_vic(m) or bool(persona_of(m)))
     if cid == DM:  # Vic's own responder answers Oggers' @mentions in DMs, so only plain messages come here
         return not m["author"].get("bot") and not mentions_vic(m)
     return not m["author"].get("bot") and (cid in pending or addresses_vic(m))
@@ -286,7 +311,7 @@ def poll(cid):
     for m in sorted(page, key=lambda m: int(m["id"])):
         after[cid] = m["id"]
         if wanted(m, cid):
-            hits.append(dict(brief(m), addresses_vic=addresses_vic(m), direct=direct_vic(m), channel=channel_name(cid)))
+            hits.append(dict(brief(m), addresses_vic=addresses_vic(m), direct=direct_vic(m), channel=channel_name(cid), persona=persona_of(m)))
     return hits
 
 
@@ -314,7 +339,7 @@ def check_edits(cid):
         prev = known.get(m["id"])
         known[m["id"]] = ts
         if not first and ts and ts != prev and int(m["id"]) <= int(after[cid]) and wanted(m, cid):
-            hits.append(dict(brief(m), addresses_vic=addresses_vic(m), direct=direct_vic(m), channel=channel_name(cid), edited=True))
+            hits.append(dict(brief(m), addresses_vic=addresses_vic(m), direct=direct_vic(m), channel=channel_name(cid), persona=persona_of(m), edited=True))
     for mid in sorted(known, key=int)[:-4 * EDIT_WINDOW]:  # keep a few windows' worth
         known.pop(mid, None)
     try:
