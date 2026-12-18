@@ -2129,12 +2129,31 @@ def _ok_mod(calls=None):
     return moderate
 
 
+def sec_all_block():
+    from lib.features import advent_secret
+    return advent_secret._ALL_BLOCK
+
+
+def test_secret_live_config_only_blocks_minors_and_self_harm(adv, monkeypatch):
+    """Owen, 18 Dec: remove all blockers; sexual/minors and self-harm still refuse."""
+    import config
+    from lib.features import advent_secret as sec
+    for cat in ("hate", "harassment/threatening", "violence", "hate/threatening"):
+        assert sec.moderation_verdict({cat: (True, 0.99)}) is None
+    assert sec.moderation_verdict({"sexual/minors": (True, 0.9)}) == "sexual/minors"
+    assert sec.moderation_verdict({"self-harm/intent": (True, 0.9)}) == "self-harm/intent"
+    clean, blocked = _run(sec.check_text("you n1gger", moderate=_ok_mod()))
+    assert blocked is None and config.ADVENT_SECRET_SERVER_FILTER is False
+
+
 def _secret_setup(adv, monkeypatch, live, per=1):
     import config
     monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {18: "secret_message"})
     monkeypatch.setattr(config, "ADVENT_MODE", "live" if live else "test")
     monkeypatch.setattr(config, "ADVENT_SECRET_MAX_CHARS", 300)
     monkeypatch.setattr(config, "ADVENT_SECRET_PER_PERSON", per)
+    monkeypatch.setattr(config, "ADVENT_SECRET_SERVER_FILTER", True)
+    monkeypatch.setattr(config, "ADVENT_SECRET_BLOCK", sec_all_block())
     monkeypatch.setattr(adv, "today_for", lambda state, now=None: 18)
     guild = _Guild(1)
     for uid in (42, 7, 8):
