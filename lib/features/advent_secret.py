@@ -154,8 +154,9 @@ def moderation_verdict(result: dict) -> Optional[str]:
         flagged, _ = result.get(cat, (False, 0.0))
         if flagged:
             return cat
+    limit = getattr(config, "ADVENT_SECRET_HARASSMENT_SCORE", 0.85)
     _, harass = result.get("harassment", (False, 0.0))
-    if harass >= float(getattr(config, "ADVENT_SECRET_HARASSMENT_SCORE", 0.85)):
+    if limit is not None and harass >= float(limit):      # None: rude banter always gets through (Oggers, 18 Dec)
         return "harassment"
     return None
 
