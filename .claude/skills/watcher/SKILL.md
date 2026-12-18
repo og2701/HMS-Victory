@@ -68,6 +68,12 @@ means start it again.
    and never chain "post the reply && restart the watcher" in one command: while you answer, nobody's ACK lands
    and every request waits in a queue behind the one you're on (Oggers, 10 Nov: "i don't like waiting for a
    response in a queue with these normies"). Restart, then answer.
+   **ACK first, in the same step as the restart** (Owen, 18 Dec 2026: requests that don't name Vic were getting the
+   emoji late or never). Before reading the context or thinking about an answer, look at the hits once: every
+   #vic-root hit with `"direct": false` that is plainly for Vic (an ask, a question, a follow-up or correction to
+   Vic's last work) gets `R react.py <id> vic_working:1575137733268078672 workshop keep`, sent in the same tool batch
+   as the watcher restart (several ids: one react.py call each, all in that batch). Don't do work, plan or pull data
+   before it lands. Banter ("lol", "ehh", people talking to each other) gets nothing.
    **Oggers first:** when a batch has several hits, his are answered (or handed to a worker) before anyone else's.
 2. **Do it here** only when it takes a minute or less: a thanks or a joke (react), a one-line answer or a short
    card you can write straight off, a go or a no on a card a worker posted (see 5), "stop the watcher", or a
@@ -154,8 +160,8 @@ python3 <scripts>/board.py show | R -
    ends that channel's typing, while other batches' loops (parallel jobs) carry on; plain chatter in pending mode
    gets neither. **In #vic-root only hits with `"direct": true` (a ping, a reply to Vic or "vic" in the text) get the
    ACK and typing up front** (Oggers, 18 Dec 2026: only put vic_working on a msg once you determine it's for you).
-   Other #vic-root hits arrive bare: once you decide one is for Vic, put the ACK on it yourself first
-   (`R react.py <id> vic_working:1575137733268078672 workshop keep`), then work; leave the rest untouched.
+   Other #vic-root hits arrive bare: the ones for Vic get the ACK from you as the very first thing on waking, with
+   the watcher restart (see "Orchestrating" step 1), never after the work has started; leave the rest untouched.
    **Every hit aimed at Vic still needs closing:** answer it, react to it, or for a hit that needs
    nothing (a "lol", an "oh..." said to Vic), react anyway. Once a batch is handled, check no ACK is left on its hits.
    **A hit that isn't for Vic gets no sign of Vic** (Owen, 25 Nov 2026): in #vic-root every message wakes you, so
