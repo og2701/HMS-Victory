@@ -9,8 +9,9 @@ shows the normal global avatar again. The tinted pictures are made from the glob
 is animated, with the tier's label on a plate in the middle, and cached in data/vic_avatar/ by the avatar's hash.
 
 What counts as "on", in this order when more than one is (the first wins):
-  T3  the hand-run watcher has a watch running in a channel of that server (watcher_channels.active_watches,
-      which already ignores expired watches and a stale heartbeat).
+  T3  the hand-run watcher has a watch running in one of VIC_TIER_AVATAR_T3_CHANNELS (#general), the "come on in
+      general" ask. Its standing #vic-root / #bot-workshop cover and the all-day advent-thread watch don't count
+      (Owen, 18 Dec 2026). watcher_channels.active_watches already ignores expired watches and a stale heartbeat.
   T1  the persona bot is on in that server (persona_control.persona_live: running, a channel not "off").
   T2  live chat is on, or Vic's own responder answered someone in the last VIC_TIER_AVATAR_T2_HOLD_SECS.
 Nothing on: the normal avatar.
@@ -39,6 +40,7 @@ logger = logging.getLogger(__name__)
 ENABLED = getattr(config, "VIC_TIER_AVATAR_ENABLED", True)
 T2_HOLD_SECS = float(getattr(config, "VIC_TIER_AVATAR_T2_HOLD_SECS", 600))
 MIN_GAP_SECS = float(getattr(config, "VIC_TIER_AVATAR_MIN_GAP_SECS", 60))
+T3_CHANNELS = {int(c) for c in getattr(config, "VIC_TIER_AVATAR_T3_CHANNELS", ())}
 POLL_SECS = 15.0
 BACKOFF_SECS = 600.0
 MAX_UPLOAD_BYTES = 9_500_000  # Discord turns avatars past about 10 MB away
@@ -166,9 +168,12 @@ def _watch_guilds(client: discord.Client) -> set:
     out = set()
     for w in active_watches():
         try:
-            channel = client.get_channel(int(w.get("channel_id")))
+            cid = int(w.get("channel_id"))
         except (TypeError, ValueError):
             continue
+        if cid not in T3_CHANNELS:
+            continue
+        channel = client.get_channel(cid)
         guild = getattr(channel, "guild", None)
         if guild is not None:
             out.add(guild.id)

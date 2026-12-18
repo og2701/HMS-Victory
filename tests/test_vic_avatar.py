@@ -15,6 +15,7 @@ def _sandbox(tmp_path, monkeypatch):
     monkeypatch.setattr(vic_avatar, "STATE_FILE", str(tmp_path / "vic_avatar.json"))
     monkeypatch.setattr(vic_avatar, "CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setattr(vic_avatar, "_t2_last", 0.0)
+    monkeypatch.setattr(vic_avatar, "T3_CHANNELS", {55})
     from lib.features import chat_responder, persona_control, watcher_channels
     monkeypatch.setattr(watcher_channels, "active_watches", lambda now=None: [])
     monkeypatch.setattr(persona_control, "persona_live", lambda gid: False)
@@ -63,6 +64,12 @@ def test_watch_beats_persona_only_in_its_server(monkeypatch):
     client = _client({55: 1})
     assert vic_avatar.desired_tier(client, 1) == "t3"
     assert vic_avatar.desired_tier(client, 2) == "t1"
+
+
+def test_watches_outside_the_t3_channels_dont_count(monkeypatch):
+    from lib.features import watcher_channels
+    monkeypatch.setattr(watcher_channels, "active_watches", lambda now=None: [{"channel_id": "66"}])
+    assert vic_avatar.desired_tier(_client({66: 1}), 1) is None
 
 
 def _png(size=64, colour=(200, 100, 50)):
