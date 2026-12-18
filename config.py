@@ -999,6 +999,10 @@ ADVENT_KRAMPUS_BADGE_PAY = None
 ADVENT_SECRET_MAX_CHARS = 300
 ADVENT_SECRET_PER_PERSON = 3                         # messages each opener can send (Oggers, 18 Dec: 3)
 ADVENT_SECRET_HARASSMENT_SCORE = None                 # off (Oggers, 18 Dec): plain rudeness isn't refused; threats still are
+# Owen, 18 Dec: no blockers apart from these two. The server slur filter is off for secret messages, and only
+# sexual content involving minors and self-harm still refuse (both Discord rules / real-harm). Links stay refused.
+ADVENT_SECRET_SERVER_FILTER = False
+ADVENT_SECRET_BLOCK = ("self-harm", "self-harm/intent", "self-harm/instructions", "sexual/minors")
 # naughty_nice: which list is a hash of (this salt, the year, the member's id), so nobody flips between looks and it
 # comes out about half and half. Changing it reshuffles everyone. The shared picture is redrawn for a changed list
 # at most this often (someone not on the picture yet gets it redrawn sooner, at most every 15 seconds).
