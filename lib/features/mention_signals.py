@@ -18,6 +18,12 @@ leaderboard, one member's balance, a comparison, a total) and which metric, wind
 and head-count it named. The catalogue of metrics comes from `data_queries`, so Jev is only
 ever offered numbers the code can actually produce.
 
+Since 18 Dec 2026 the questions go to Google's gemini-decision-2 first (same typed-question
+shape, better in the benchmark, on the bot's existing GEMINI_TOKEN and so the same Google
+billing account as its other Gemini calls). Jev is kept as the fallback: a Gemini error,
+timeout or safety block retries the same batch on Jev. `DECISION_BACKEND = "jev"` in config
+switches Gemini off.
+
 Nothing here ever blocks a reply: no key, a timeout, a bad status or a malformed body all
 come back as None and the caller falls through to what it did before.
 """
@@ -25,6 +31,7 @@ come back as None and the caller falls through to what it did before.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from dataclasses import dataclass
@@ -38,7 +45,16 @@ from lib.features.data_queries import (CASINO_GAMES, GAME_LABELS, PVP_GAMES, SHA
 logger = logging.getLogger(__name__)
 
 TYPESAFE_URL = "https://api.typesafe.ai/v1/systemone"
-MENTION_SIGNALS_MODEL = "jev-latest"
+JEV_MODEL = "jev-latest"
+GEMINI_DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
+GEMINI_DECISION_MODEL = "gemini-decision-2"
+try:
+    import config as _config
+    DECISION_BACKEND = str(getattr(_config, "DECISION_BACKEND", "gemini")).lower()
+except Exception:  # pragma: no cover - config always imports on the bot
+    DECISION_BACKEND = "gemini"
+# Callers stamp this on their payloads and record usage under it, so the cost table prices the backend in use.
+MENTION_SIGNALS_MODEL = GEMINI_DECISION_MODEL if DECISION_BACKEND == "gemini" else JEV_MODEL
 REQUEST_TIMEOUT_SECONDS = 4.0
 
 # A Noul is the probability of "yes"; 0.5 is a coin toss, not "somewhat". Every yes/no signal
@@ -805,7 +821,117 @@ async def judge_yes_no(
         return None
 
 
+def _flat(d: Any) -> str:
+    """A Jev criterion ({what, examples} or a string) as one line of text."""
+    if d is None:
+        return ""
+    if isinstance(d, str):
+        return d
+    if isinstance(d, dict):
+        out = str(d.get("what") or "")
+        ex = d.get("examples") or []
+        if ex:
+            out = (out + " " if out else "") + "Examples: " + " | ".join(map(str, ex))
+        return out
+    return str(d)
+
+
+def _flat_instructions(i: Any) -> str:
+    """Jev instructions can be a string, a list, or {question, rules: [...]}; Gemini takes text."""
+    if isinstance(i, str):
+        return i
+    if isinstance(i, list):
+        return "\n".join(_flat_instructions(x) for x in i)
+    if isinstance(i, dict):
+        out = str(i.get("question") or i.get("what") or "")
+        for k, v in i.items():
+            if k in ("question", "what"):
+                continue
+            if isinstance(v, list):
+                out += f"\n{str(k).capitalize()}:\n" + "\n".join("- " + _flat_instructions(x) for x in v)
+            else:
+                out += f"\n{str(k).capitalize()}: {_flat_instructions(v)}"
+        return out
+    return str(i)
+
+
+def to_gemini_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Translate a Jev System One payload into a gemini-decision-2 request. Answers come back in the same shape."""
+    questions: Dict[str, Any] = {}
+    for name, q in (payload.get("questions") or {}).items():
+        crit = q.get("criteria") or {}
+        g: Dict[str, Any] = {"type": q.get("type"), "instructions": _flat_instructions(q.get("instructions", ""))}
+        if q.get("type") == "noul":
+            if crit:
+                g["criteria"] = {"true_description": _flat(crit.get("true")) or "Yes",
+                                 "false_description": _flat(crit.get("false")) or "No"}
+        else:
+            g["criteria"] = {str(opt): _flat(desc) for opt, desc in crit.items()}
+        questions[name] = g
+    text = "Fields referred to in the questions (JSON):\n" + json.dumps(payload.get("state"), ensure_ascii=False, default=str)
+    return {"model": GEMINI_DECISION_MODEL, "input": text, "questions": questions}
+
+
+async def _post_gemini(payload: Dict[str, Any], key: str, session: aiohttp.ClientSession, timeout: float) -> Any:
+    """One gemini-decision-2 request, one retry on a blip. Returns a Jev-shaped body or None."""
+    body = to_gemini_payload(payload)
+    headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+    for attempt in (1, 2):
+        try:
+            async with session.post(GEMINI_DECISIONS_URL, json=body, headers=headers,
+                                    timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
+                if resp.status == 200:
+                    out = await resp.json()
+                    if not isinstance(out, dict) or not isinstance(out.get("answers"), dict):
+                        logger.warning("Gemini decision: no answers in body")
+                        return None
+                    usage = dict(out.get("usage") or {})
+                    usage.setdefault("input_tokens", int(usage.get("total_input_tokens", 0) or 0))
+                    usage.setdefault("output_tokens", 0)
+                    out["usage"] = usage
+                    out["backend"] = "gemini"
+                    return out
+                text = (await resp.text())[:300]
+                if (resp.status == 429 or resp.status >= 500) and attempt == 1:
+                    logger.warning("Gemini decision HTTP %s (attempt 1): %s", resp.status, text)
+                    await asyncio.sleep(0.3)
+                    continue
+                # A 400 here is usually a safety block on the input; Jev gets the batch instead.
+                logger.warning("Gemini decision HTTP %s: %s", resp.status, text)
+                return None
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            logger.warning("Gemini decision request failed (attempt %d): %s", attempt, exc)
+            if attempt == 1:
+                await asyncio.sleep(0.3)
+                continue
+            return None
+    return None
+
+
 async def _post(payload: Dict[str, Any], key: str, *, session: Optional[aiohttp.ClientSession], timeout: float) -> Any:
+    """Answer a typed-question batch: gemini-decision-2 first, Jev if Gemini can't. Returns the JSON body or None.
+
+    `key` is the TypeSafe key, used only for the Jev fallback. Gemini uses GEMINI_TOKEN, the key the bot's other
+    Gemini calls already bill to.
+    """
+    gemini_key = os.getenv("GEMINI_TOKEN")
+    if DECISION_BACKEND == "gemini" and gemini_key:
+        own = session is None
+        s = aiohttp.ClientSession() if own else session
+        try:
+            out = await _post_gemini(payload, gemini_key, s, timeout)
+        finally:
+            if own:
+                await s.close()
+        if out is not None:
+            return out
+        if not key:
+            return None
+        logger.info("Gemini decision unavailable; falling back to Jev")
+    return await _post_jev({**payload, "model": JEV_MODEL}, key, session=session, timeout=timeout)
+
+
+async def _post_jev(payload: Dict[str, Any], key: str, *, session: Optional[aiohttp.ClientSession], timeout: float) -> Any:
     """One System One request with a single retry on a blip. Returns the JSON body or None."""
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
 
