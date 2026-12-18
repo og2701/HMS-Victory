@@ -6,9 +6,8 @@ optionally "pending" while a confirmation card waits for a go: any human message
 
 Polls #bot-workshop every few seconds and exits when anyone (not a bot) pings Vic, replies to Vic or
 says "vic". Each such message gets Vic's ACK reaction and its own typing loop straight away (in #vic-root, where
-every message is a hit, the ones that ping, reply to or name Vic do, and the rest only when a quick model check says
-they're for Vic; each hit says "acked" true or false, and Vic ACKs a false one itself if it decides it's for it after
-all, with react.py <id> vic_working:1575137733268078672 workshop keep) (a card reply or a
+every message is a hit, only the ones that ping, reply to or name Vic do; Vic ACKs the rest itself once it decides
+they're for it, with react.py <id> vic_working:1575137733268078672 workshop keep) (a card reply or a
 react.py reaction to that message takes both off). It then waits a few seconds so a follow-up line from the same
 person lands, and prints the channel, the hits, the 30 messages before them, everything posted after them and the
 last id seen. Gives up after 6 hours with "timeout": true.
@@ -166,59 +165,6 @@ def direct_vic(m):
     is for it (Oggers 18 Dec 2026: only put vic_working on a msg once you determine it's for you)."""
     ref = (m.get("referenced_message") or {}).get("author", {}).get("id")
     return m.get("channel_id") == DM or bool(ref == VIC or mentions_vic(m) or re.search(r"\bvic\b", text_of(m), re.I))
-
-
-ACK_MODEL = os.environ.get("WATCH_ACK_MODEL", "gpt-5.4-mini")
-ACK_PROMPT = ("You decide, for a Discord bot called Vic, whether the NEWEST message in an admin channel is meant for Vic. People "
-              "there often talk to Vic without naming it. Say YES when the newest message asks Vic to do, make, change, fix or "
-              "find something, asks Vic a question, or follows up on or corrects Vic's recent work. Say NO when it is people "
-              "talking to each other, a reaction such as 'lol', 'oh dear' or 'ehh', or a side comment that needs nothing from "
-              "Vic. Answer with one word: YES or NO.")
-
-
-def chat_line(m):
-    who = "Vic" if m["author"]["id"] == VIC else (m["author"].get("global_name") or m["author"]["username"])
-    text = re.sub(rf"<@!?{VIC}>", "@Vic", text_of(m))[:400] + (" [image]" if m.get("attachments") else "")
-    ref = m.get("referenced_message") or {}
-    if ref.get("author"):
-        ref_who = "Vic" if ref["author"]["id"] == VIC else ref["author"].get("global_name") or ref["author"]["username"]
-        who += f" (replying to {ref_who})"
-    return f"{who}: {text}"
-
-
-def model_says_for_vic(cid, mid):
-    """#vic-root lines that don't name Vic: a quick model call (about a second) reads the last few messages and says
-    whether this one is for Vic, so the ACK still lands straight away (Owen 18 Dec 2026: the emoji had stopped showing
-    up on his requests) while banter between people gets none (Oggers 18 Dec 2026). Any failure means no ACK, and
-    Vic adds it itself as before."""
-    try:
-        m = get(f"/channels/{cid}/messages/{mid}")
-        ctx = sorted(get(f"/channels/{cid}/messages?before={mid}&limit=12"), key=lambda x: int(x["id"]))
-        body = {"model": ACK_MODEL, "reasoning_effort": "low", "max_completion_tokens": 400, "messages": [
-            {"role": "system", "content": ACK_PROMPT},
-            {"role": "user", "content": "Recent messages:\n" + "\n".join(chat_line(x) for x in ctx)
-                                        + "\n\nNewest message:\n" + chat_line(m)}]}
-        req = urllib.request.Request("https://api.openai.com/v1/chat/completions", data=json.dumps(body).encode(),
-                                     headers={"Authorization": "Bearer " + os.environ["OPENAI_TOKEN"],
-                                              "Content-Type": "application/json"})
-        answer = json.loads(urllib.request.urlopen(req, timeout=10).read())["choices"][0]["message"]["content"]
-        return answer.strip().upper().startswith("YES")
-    except Exception as e:
-        print("ack check failed", mid, e, file=sys.stderr)
-        return False
-
-
-def should_ack(hits):
-    """Marks each hit "acked" (the watcher puts the ACK on it now) and returns those. A direct hit always is; another
-    #vic-root hit is when the model check says it's for Vic. Checks run side by side so a batch costs one call's wait."""
-    from concurrent.futures import ThreadPoolExecutor
-    check = [h for h in hits if h.get("addresses_vic") and not h.get("direct") and not h.get("edited")
-             and channel_id(h.get("channel", "")) == CHANNELS["workshop"] and h.get("type") is None]
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        said = dict(zip([h["id"] for h in check], pool.map(lambda h: model_says_for_vic(CHANNELS["workshop"], h["id"]), check)))
-    for h in hits:
-        h["acked"] = bool(h.get("addresses_vic") and (h.get("direct") or said.get(h["id"])))
-    return [h for h in hits if h["acked"]]
 
 
 def addresses_vic(m):
@@ -439,8 +385,8 @@ while time.time() < deadline:
         sys.exit(0)
     if hits:
         cid = channel_id(hits[0]["channel"])
-        aimed = should_ack(hits)
-        for h in aimed:  # plain chatter (and #vic-root lines the check says aren't for Vic) get neither the ACK nor typing
+        aimed = [h for h in hits if h["addresses_vic"] and h.get("direct")]
+        for h in aimed:  # plain chatter (and #vic-root lines that don't name Vic) get neither the ACK nor typing
             ack(h)
             if not h.get("edited"):  # an edit usually needs no answer, so it gets the ACK but no typing to orphan
                 start_typing(h)
@@ -452,16 +398,17 @@ while time.time() < deadline:
         for m in later:  # a second request in the same channel during the wait gets its ACK too
             if wanted(m, cid) and addresses_vic(m) and m["id"] not in {h["id"] for h in hits}:
                 h = dict(brief(m), addresses_vic=True, direct=direct_vic(m), channel=channel_name(cid))
-                if should_ack([h]):
+                if h["direct"]:
                     ack(h)
                     start_typing(h)
                 hits.append(h)
         for other in polled_channels():  # anything aimed at Vic elsewhere during the wait comes along too
             if other != cid:
                 more = poll(other)  # (not "extra": that's the watched-channels dict)
-                for h in should_ack(more):
-                    ack(h)
-                    start_typing(h)
+                for h in more:
+                    if h["addresses_vic"] and h.get("direct"):
+                        ack(h)
+                        start_typing(h)
                 hits += more
         board += board_hits()  # presses come along after the messages
         board_typing(board)
