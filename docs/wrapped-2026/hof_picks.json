@@ -1,0 +1,176 @@
+{
+ "slides": [
+  {
+   "title": "BEGGING FOR REACTIONS",
+   "ids": [
+    "1525558263230369842",
+    "1525556834495107184",
+    "1553470865755078737"
+   ]
+  },
+  {
+   "title": "YOUR FAVOURITES",
+   "ids": [
+    "1544323985439985704",
+    "1538930915106095174",
+    "1510585926659866855"
+   ]
+  },
+  {
+   "title": "WE'RE NOT OKAY",
+   "ids": [
+    "1556224323390283777",
+    "1495773111906336818",
+    "1529235183641825331"
+   ]
+  },
+  {
+   "title": "AND FINALLY",
+   "ids": [
+    "1553115835512397837",
+    "1520810399858036756",
+    "1534256444218675331"
+   ]
+  }
+ ],
+ "interludes": [
+  {
+   "after": "channels",
+   "id": "1525621632897650689"
+  },
+  {
+   "after": "main-character",
+   "id": "1551670367628824707",
+   "kicker": "MEANWHILE, THE MAIN CHARACTER..."
+  },
+  {
+   "after": "trio",
+   "id": "1529219016726413503"
+  },
+  {
+   "after": "shut",
+   "id": "1495773111906336818",
+   "kicker": "MEANWHILE, IN OTHER SHUT NEWS..."
+  },
+  {
+   "after": "rookies",
+   "id": "1513909988760748082",
+   "kicker": "MEANWHILE, A NEW FACE..."
+  },
+  {
+   "after": "longest",
+   "id": "1545808187440242829"
+  },
+  {
+   "after": "richest",
+   "id": "1527744961951567963"
+  },
+  {
+   "after": "kart",
+   "id": "1554219549673529446"
+  }
+ ],
+ "iceberg": [
+  {
+   "entry": "Worm maxing",
+   "story": "It started on 26 Feb with \"would you still love me if I was a worm?\" Two weeks of worm noises later, it made the iceberg.",
+   "quote": {
+    "id": "1480943660530143262"
+   }
+  },
+  {
+   "entry": "Rinron Ramsey broke the oven",
+   "story": "28 May: one member broke the oven door, and HMS Victory was asked to roast them. Their parents got a refund, because it shouldn't have broken like that.",
+   "quote": {
+    "id": "1509597587320209613",
+    "text": "After a catastrophic oven incident so monumentally embarrassing that even your microwave is shaking in fear..."
+   }
+  },
+  {
+   "entry": "Joe gets a brick of Fred on tick",
+   "story": "2 Oct: a newcomer tried to do a deal with a pack of Freddos he'd won in the Liverpool server.",
+   "quote": {
+    "id": "1555505365351796778",
+    "text": "My man's got a brick of Fred on tick. He's got keys coming from overseas."
+   }
+  },
+  {
+   "entry": "The Council of Racists",
+   "story": "Made up by HMS Victory itself on 5 June, mid-argument. Asked who sits on it:",
+   "quote": {
+    "id": "1512476970657517568"
+   }
+  },
+  {
+   "entry": "HMS Vic & Stevens Marriage",
+   "story": "HMS Victory has said Steven's name {n} times this year. At the supermarket on 9 Oct:",
+   "count": {
+    "user": "bot",
+    "regex": "\\bsteven\\b"
+   },
+   "quote": {
+    "id": "1558120991610114133",
+    "text": "Two packs, and that's final. We aren't opening a butchers shop, Steven."
+   }
+  },
+  {
+   "entry": "Dillan with Seven Titties",
+   "story": "12 Sep: HMS Victory's caricature maker refused one member over its content rules, then gave Dillan seven nipples.",
+   "quote": {
+    "id": "1548410862354567230"
+   }
+  },
+  {
+   "entry": "Henry the hoovers shit kink",
+   "story": "Joined 27 Aug, posted about his own poo for four days (\"the turd is nearly cooked\") and got Shut 3 times. Then he DMed a member a picture of it, and was banned that night.",
+   "quote": {
+    "id": "1543747161429250199"
+   }
+  },
+  {
+   "entry": "Okay Daddy",
+   "story": "16 June: Lady Dadina asked chat for a \"British man between 18-25, prefferable with job\" to take her to dinner. Oggers stepped up:",
+   "quote": {
+    "id": "1516379780335927398",
+    "text": "Ok daddy\nTreat me like princess",
+    "reply": true,
+    "name": "Lady Dadina"
+   }
+  }
+ ],
+ "shipwright_crew": [
+  "198144909583056898",
+  "717070380795428866"
+ ],
+ "finale": [
+  {
+   "id": "1478432463813611643"
+  },
+  {
+   "id": "1495867117260505140",
+   "text": "jumping in this chat is almost like a break away from life ngl"
+  },
+  {
+   "id": "1524767495523667998"
+  },
+  {
+   "id": "1483855689724989532",
+   "text": "bro i weirdly love this server bruh only in UK place could i argue a stupid as fuck point ... then have an actual understandable chill conversation after a moderately heated argument"
+  },
+  {
+   "id": "1554111315818188841"
+  },
+  {
+   "id": "1547676361999524000"
+  },
+  {
+   "id": "1476435984735404143"
+  },
+  {
+   "id": "1553452199592329338"
+  },
+  {
+   "id": "1551684775960387746"
+  }
+ ]
+}
