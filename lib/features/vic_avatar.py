@@ -13,7 +13,8 @@ What counts as "on", in this order when more than one is (the first wins):
       general" ask. Its standing #vic-root / #bot-workshop cover and the all-day advent-thread watch don't count
       (Owen, 18 Dec 2026). watcher_channels.active_watches already ignores expired watches and a stale heartbeat.
   T1  the persona bot is on in that server (persona_control.persona_live: running, a channel not "off").
-  T2  live chat is on, or Vic's own responder answered someone in the last VIC_TIER_AVATAR_T2_HOLD_SECS.
+  T2  Vic's own responder (a tag, or live chat) answered someone in the last VIC_TIER_AVATAR_T2_HOLD_SECS. T2 is
+      always on, so it's blue only while it's being spoken to (Owen, 19 Dec 2026), not for live chat merely being on.
 Nothing on: the normal avatar.
 
 Discord limits how fast an avatar can change, so a change waits at least VIC_TIER_AVATAR_MIN_GAP_SECS after the
@@ -38,7 +39,7 @@ from lib.core.file_operations import atomic_write_json, load_json_file
 logger = logging.getLogger(__name__)
 
 ENABLED = getattr(config, "VIC_TIER_AVATAR_ENABLED", True)
-T2_HOLD_SECS = float(getattr(config, "VIC_TIER_AVATAR_T2_HOLD_SECS", 600))
+T2_HOLD_SECS = float(getattr(config, "VIC_TIER_AVATAR_T2_HOLD_SECS", 180))
 MIN_GAP_SECS = float(getattr(config, "VIC_TIER_AVATAR_MIN_GAP_SECS", 60))
 T3_CHANNELS = {int(c) for c in getattr(config, "VIC_TIER_AVATAR_T3_CHANNELS", ())}
 POLL_SECS = 15.0
@@ -187,8 +188,7 @@ def desired_tier(client: discord.Client, guild_id: int, now: Optional[float] = N
     from lib.features.persona_control import persona_live
     if persona_live(guild_id):
         return "t1"
-    from lib.features.chat_responder import live_chat_manager
-    if live_chat_manager.active or now - _t2_last < T2_HOLD_SECS:
+    if now - _t2_last < T2_HOLD_SECS:
         return "t2"
     return None
 

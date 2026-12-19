@@ -43,10 +43,10 @@ def test_t2_for_a_while_after_an_answer(monkeypatch):
     assert vic_avatar.desired_tier(_client(), 1, now + vic_avatar.T2_HOLD_SECS + 1) is None
 
 
-def test_live_chat_is_t2(monkeypatch):
+def test_live_chat_merely_being_on_is_not_t2(monkeypatch):
     from lib.features import chat_responder
     monkeypatch.setattr(chat_responder.live_chat_manager, "active", True)
-    assert vic_avatar.desired_tier(_client(), 1) == "t2"
+    assert vic_avatar.desired_tier(_client(), 1) is None
 
 
 def test_persona_beats_t2(monkeypatch):
