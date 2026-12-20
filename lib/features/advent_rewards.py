@@ -5,7 +5,9 @@
              is 24 hours): the door's own (ADVENT_FESTIVE_ROLES, else
              ADVENT_HOLLY_IVY_ROLE, Holly and Ivy), named and coloured from the server. The expiry is kept in the state file and
              the scheduler's sweep (advent.expiry_tick) takes the role off again, so a restart never
-             strands it. It always comes off before 18 Dec, when the holiday role colours start.
+             strands it. It always comes off before 18 Dec, when the holiday role colours start. A member whose own
+             colour role outranks it gets their own copy just above theirs (overlay_on, as for Krampus), kept on the
+             expiry and deleted when the role comes off. Frost and Coal do the same.
   gift       the rolled prize goes to a member the opener picks (not themself, not a bot). It's paid
              once, when they pick, and announced (no pings) in ADVENT_GIFT_ANNOUNCE_CHANNEL.
   vic_pass   a one-time pass to switch Vic on in ADVENT_VIC_PASS_CHANNEL for ADVENT_VIC_PASS_MINUTES, usable for
@@ -203,9 +205,10 @@ async def _holly_ivy(client, user_id: int, day: int, already: bool) -> Grant:
         log.exception("advent: could not add %s to %s", look["role_name"], user_id)
         return Grant("", ok=False)
     ts = int(until.timestamp())
+    extra = await _expiry_overlay(guild, member, role)
     async with adv._open_lock:
         state = adv.load_state()
-        adv.add_expiry(state, "role", ts, user_id=int(user_id), role_id=role.id, guild_id=guild.id)
+        adv.add_expiry(state, "role", ts, user_id=int(user_id), role_id=role.id, guild_id=guild.id, **extra)
         adv.set_reward(state, user_id, day, until=ts, role_id=role.id, **look)
         adv.save_state(state)
     log.info("advent: %s on %s until %s", look["role_name"], user_id, ts)
@@ -738,10 +741,11 @@ async def throw_snowball(client, thrower_id: int, target, day: int) -> dict:
                                hits=[h for h in r.get("hits") or [] if int(h["to"]) != int(target.id)])
                 adv.save_state(state)
             raise SnowballError("That snowball missed. Try again in a bit.")
+        extra = await _expiry_overlay(_guild(client), target, role)
         async with adv._open_lock:
             state = adv.load_state()
             adv.add_expiry(state, "role", until, user_id=int(target.id), role_id=role.id,
-                           guild_id=getattr(_guild(client), "id", config.GUILD_ID))
+                           guild_id=getattr(_guild(client), "id", config.GUILD_ID), **extra)
             adv.save_state(state)
     left = v["left"] - 1
     name = getattr(target, "display_name", None)
@@ -905,10 +909,11 @@ async def give_coal(client, giver_id: int, target, day: int) -> dict:
                                hits=[h for h in r.get("hits") or [] if int(h["to"]) != int(target.id)])
                 adv.save_state(state)
             raise CoalError("The coal didn't land. Try again in a bit.")
+        extra = await _expiry_overlay(_guild(client), target, role)
         async with adv._open_lock:
             state = adv.load_state()
             adv.add_expiry(state, "role", until, user_id=int(target.id), role_id=role.id,
-                           guild_id=getattr(_guild(client), "id", config.GUILD_ID))
+                           guild_id=getattr(_guild(client), "id", config.GUILD_ID), **extra)
             adv.save_state(state)
     name = getattr(target, "display_name", None)
     hours = _hours_words()
@@ -1040,6 +1045,37 @@ async def overlay_off(guild, role_id, reason: str) -> bool:
     except discord.HTTPException:
         log.exception("advent: could not delete overlay %s", role_id)
         return False
+
+
+def _owned_overlays(state: dict) -> set:
+    """Every overlay copy the calendar has made and not yet deleted: Krampus's and the expiring roles'. None of
+    them counts as a member's own colour role."""
+    owned = {int(e["overlay_id"]) for e in state.get("expiries") or [] if e.get("overlay_id")}
+    for rec in (state.get("krampus") or {}).values():
+        owned |= {int(v) for v in (rec.get("overlays") or {}).values() if v}
+    return owned
+
+
+async def _expiry_overlay(guild, member, role) -> dict:
+    """For a role that comes off by expiry (the festive door colours, Frost, Coal): a copy above the member's own
+    colour role when that outranks it, so they see the colour too. Returns {"overlay_id": id} to keep on the
+    expiry, so the sweep deletes the copy when the role comes off; {} when no copy was needed or made."""
+    if guild is None or member is None or role is None:
+        return {}
+    try:
+        async with adv._open_lock:
+            state = adv.load_state()
+            owned = _owned_overlays(state)
+            for e in state.get("expiries") or []:     # already wearing a copy of this role
+                if e.get("overlay_id") and int(e.get("user_id", 0)) == int(member.id) \
+                        and int(e.get("role_id", 0)) == int(role.id):
+                    return {}
+        rid = await overlay_on(guild, member, role, owned,
+                               f"Advent calendar: {getattr(role, 'name', 'event')} colour above {member.id}'s colour role")
+    except Exception:
+        log.exception("advent: %s overlay for %s failed", getattr(role, "name", role), getattr(member, "id", member))
+        return {}
+    return {"overlay_id": int(rid)} if rid else {}
 
 
 def _krampus_overlays(state: dict, day: int) -> dict:
@@ -1439,17 +1475,19 @@ async def _expire(client, e: dict) -> bool:
         return False
     if e.get("kind") == "role":
         role = guild.get_role(int(e["role_id"]))
-        if role is None:
-            return True
-        member = guild.get_member(int(e["user_id"]))
-        if member is None:
-            try:
-                member = await guild.fetch_member(int(e["user_id"]))
-            except discord.NotFound:
-                return True
-        if role in member.roles:
+        member = None
+        if role is not None:
+            member = guild.get_member(int(e["user_id"]))
+            if member is None:
+                try:
+                    member = await guild.fetch_member(int(e["user_id"]))
+                except discord.NotFound:
+                    member = None
+        if member is not None and role in member.roles:
             await member.remove_roles(role, reason="Advent calendar: the role colour's time is up")
             log.info("advent: festive role %s off %s", role.id, e["user_id"])
+        if e.get("overlay_id"):     # the member's own copy above their colour role goes with it
+            return await overlay_off(guild, e["overlay_id"], "Advent calendar: the role colour's time is up")
         return True
     return True
 
