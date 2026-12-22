@@ -326,11 +326,14 @@ def define_commands(tree, client):
             return
         await interaction.followup.send(file=file)
 
-    @app_commands.guild_only()
-    @command("wrapped", "Get your UKPlace Wrapped 2026 in a DM")
-    async def wrapped_command(interaction: Interaction):
-        from commands.social.wrapped import handle_wrapped_command
-        await handle_wrapped_command(interaction)
+    # /wrapped is only registered until WRAPPED_END (Oggers, 22 Dec 2026: gone on the first Monday of January).
+    # The bot syncs commands on start, so the first restart after that drops it (VM cron restarts it then).
+    if datetime.now(pytz.utc) < config.WRAPPED_END:
+        @app_commands.guild_only()
+        @command("wrapped", "Get your UKPlace Wrapped 2026 in a DM")
+        async def wrapped_command(interaction: Interaction):
+            from commands.social.wrapped import handle_wrapped_command
+            await handle_wrapped_command(interaction)
 
     @command("inbox", "Open your private notification inbox")
     async def inbox_command(interaction: Interaction):
