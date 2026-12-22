@@ -211,6 +211,8 @@ def persona_of(m):
 
 
 def wanted(m, cid):
+    if cid in extra and extra[cid].get("all"):  # Oggers 20 Dec 2026: an "all" watch assesses every message, no ACK there
+        return not m["author"].get("bot")
     if cid in extra:  # a channel Oggers asked Vic to watch: only the watch's users, and only when aimed at Vic or a persona
         return not m["author"].get("bot") and (lambda us: "*" in us or m["author"]["id"] in us)({str(u) for u in extra[cid].get("users", [])}) \
             and (addresses_vic(m) or bool(persona_of(m)))
@@ -236,6 +238,8 @@ while time.time() < end:
 def ack(h):
     """React with ACK so the asker knows it's been seen, long before the answer is ready."""
     cid = channel_id(h["channel"])
+    if cid in extra and extra[cid].get("all"):  # no ACK reactions in an "all" watch (Oggers 20 Dec 2026)
+        return
     req = urllib.request.Request(
         f"https://discord.com/api/v10/channels/{cid}/messages/{h['id']}/reactions/{urllib.parse.quote(ACK)}/@me",
         data=b"", method="PUT", headers={"Authorization": "Bot " + os.environ["DISCORD_TOKEN"], "User-Agent": "DiscordBot (x, 1)"})
@@ -254,6 +258,8 @@ def start_typing(h):
     ends the loop. Discord shows one "Vic is typing" per channel anyway, and a hit left unanswered in a burst can't
     orphan a loop. Separate batches (parallel jobs) still keep separate loops."""
     cid = channel_id(h["channel"])
+    if cid in extra and extra[cid].get("all"):  # an "all" watch sees every line: no typing loop per hit
+        return
     os.makedirs("/tmp/vic_typing", exist_ok=True)
     # <id>.meta: channel and asker, so answering someone's later message also ends the loops of their earlier,
     # unanswered ones in that channel (card.py / react.py); a follow-up answered on its own can't orphan the first.
