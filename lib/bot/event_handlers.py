@@ -1619,7 +1619,7 @@ async def on_message(client, message):
                 logger.error(f"Error launching roleadd flow: {e}", exc_info=True)
 
     is_deputy_pm = hasattr(message.author, "roles") and any(role.id == ROLES.DEPUTY_PM for role in message.author.roles)
-    if message.content.lower().strip() == "shopadmin" and message.author.id == USERS.OGGERS:
+    if message.content.lower().strip() == "shopadmin" and message.author.id in (USERS.OGGERS, USERS.HADIDAS):
         try:
             await message.delete()
             from lib.economy.admin_shop_ui import AdminShopLaunchView
