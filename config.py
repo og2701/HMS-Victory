@@ -1361,3 +1361,7 @@ NEWSFEED_FEEDS = {
     "sun_news": ("https://www.thesun.co.uk/news/feed/", "sun", "section"),
     "i_main": ("https://inews.co.uk/feed", "i", "section"),  # the whole site: lifestyle and culture are filtered out
 }
+
+# /wrapped stops being registered from this moment (first Monday of January 2027, UK midnight = UTC in winter).
+import datetime as _wrapped_dt
+WRAPPED_END = _wrapped_dt.datetime(2027, 1, 4, tzinfo=_wrapped_dt.timezone.utc)
