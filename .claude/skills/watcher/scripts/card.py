@@ -140,4 +140,16 @@ if {mode == "reply"}:  # the answer is in, so the watcher's "looking into it" co
         os.kill(int(open(f"/tmp/vic_typing/{{loop}}.pid").read()), signal.SIGTERM); os.remove(f"/tmp/vic_typing/{{loop}}.pid")
     except (OSError, ValueError):
         pass
+if {mode == "post"}:  # a plain post answers nobody in particular, so say whose typing is still on in this channel
+    import glob
+    open_ids = []
+    for f in glob.glob("/tmp/vic_typing/*.pid"):
+        try:
+            argv = open(f"/proc/{{int(open(f).read())}}/cmdline", "rb").read().split(b"\\0")
+            if len(argv) > 3 and b"/typing" in argv[2] and argv[3] == b"{CH}":
+                open_ids.append(os.path.basename(f)[:-4])
+        except (OSError, ValueError):
+            pass
+    if open_ids:
+        print("Vic is still typing here for", *open_ids, "- if this post answered them: R dismiss.py", *open_ids, "{CH}")
 ''')
