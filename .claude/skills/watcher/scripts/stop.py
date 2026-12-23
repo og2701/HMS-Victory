@@ -40,5 +40,8 @@ for f in glob.glob("/tmp/vic_typing/*.pid") + ["/tmp/vic_typing.pid"]:
         print("stopped typing", os.path.basename(f))
     except (OSError, ValueError):
         pass
+for pid in vt_loops():  # typing_common.py, which run.sh puts in front of this script: any loop whose pid file was lost
+    os.kill(pid, signal.SIGTERM)
+    print("stopped typing", pid)
 left = piped()
 print("still running:", left if left else "nothing")

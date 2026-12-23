@@ -28,10 +28,11 @@ data/watcher/extra_channels.json, re-read every poll, so no restart is needed). 
 pings, replies to Vic and "vic" count, pending mode doesn't apply, and those hits carry the channel's id as "channel"
 (the card, react, history and typing scripts take an id too). While a watch is on it touches data/watcher/heartbeat
 every poll; the bot only stands its own replies down while that's fresh. When a watch runs out it's taken out of the
-file and comes through as a hit with "type": "watch_expired". With no file, none of this does anything.
+file, its channel is cleared of typing and ACKs, and it comes through as a hit with "type": "watch_expired". With no file, none of
+this does anything.
 
 Only one watcher runs at a time: starting one stops any that's still going (to switch into pending mode, say)."""
-import atexit, fcntl, json, os, re, signal, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import atexit, fcntl, json, os, re, signal, sys, time, urllib.error, urllib.parse, urllib.request
 from dotenv import load_dotenv
 
 load_dotenv(".env")
@@ -70,6 +71,7 @@ try:
 except (OSError, ValueError):
     pass
 open(WATCH_PID, "w").write(str(os.getpid()))
+vt_prune()
 
 
 @atexit.register
@@ -147,8 +149,13 @@ def refresh_extra():
     if extra:
         open(HEARTBEAT, "a").close()
         os.utime(HEARTBEAT)
+    cleared = {}
+    for w in expired:  # nothing of Vic's stays behind in a channel it's no longer watching (Owen, 23 Dec 2026)
+        cid = str(w.get("channel_id"))
+        cleared[cid] = vt_clear_channel(cid, w.get("after") or "0")
     return [{"type": "watch_expired", "channel": "workshop", "id": w.get("request_id"), "channel_id": w.get("channel_id"),
-             "name": w.get("name"), "users": w.get("users"), "addresses_vic": False, "bot": False} for w in expired]
+             "name": w.get("name"), "users": w.get("users"), "addresses_vic": False, "bot": False,
+             **cleared[str(w.get("channel_id"))]} for w in expired]
 
 
 def polled_channels():
@@ -194,20 +201,6 @@ def wanted(m, cid):
     return not m["author"].get("bot") and (cid in pending or addresses_vic(m))
 
 
-TYPING_LOOP = r'''
-import os, sys, time, urllib.request
-req = lambda: urllib.request.Request(f"https://discord.com/api/v10/channels/{sys.argv[1]}/typing", data=b"", method="POST",
-    headers={"Authorization": "Bot " + os.environ["DISCORD_TOKEN"], "User-Agent": "DiscordBot (x, 1)"})
-end = time.time() + 600
-while time.time() < end:
-    try:
-        urllib.request.urlopen(req(), timeout=10)
-    except Exception:
-        pass
-    time.sleep(8)
-'''
-
-
 def ack(h):
     """React with ACK so the asker knows it's been seen, long before the answer is ready."""
     cid = channel_id(h["channel"])
@@ -242,10 +235,7 @@ def start_typing(h):
         os.kill(int(open(pid_file).read()), signal.SIGTERM)
     except (OSError, ValueError):
         pass
-    os.makedirs("/tmp/vic_typing", exist_ok=True)
-    p = subprocess.Popen([sys.executable, "-c", TYPING_LOOP, channel_id(h["channel"])], start_new_session=True,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    open(pid_file, "w").write(str(p.pid))
+    vt_start(cid, h["id"])  # typing_common.py, which run.sh puts in front of this script
 
 
 def text_of(m):
