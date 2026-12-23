@@ -47,7 +47,7 @@ fi
 if [ "$script" = "-" ]; then
     vm
 else
-    vm < "$here/$script"
+    cat "$here/typing_common.py" "$here/$script" | vm  # scripts on stdin can't import, so the shared part goes first
 fi
 rc=$?
 if [ "$rc" -eq 255 ]; then
