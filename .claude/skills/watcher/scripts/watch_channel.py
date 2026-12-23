@@ -13,6 +13,8 @@ there (nobody else's), and Vic's own chat replies stand down for everyone in tha
 (lib/features/watcher_channels.py). Both go by the expiry time, and the bot also wants the watcher's heartbeat from the
 last 5 minutes, so a crashed session can't leave a channel paused. watch.py reports an expiry as a "watch_expired" hit.
 
+Ending a watch (or watch.py seeing it run out) also stops Vic's typing in that channel and takes its ACKs off.
+
 State: data/watcher/extra_channels.json. Every change is appended to data/watcher/log.jsonl. Prints JSON."""
 import fcntl, json, os, re, subprocess, sys, time, urllib.error, urllib.request
 from contextlib import contextmanager
@@ -132,7 +134,8 @@ def end(args):
         save([w for w in watches if w not in gone])
         for w in gone:
             log("end", channel_id=w["channel_id"], name=w.get("name"), request_id=w.get("request_id"), by=by)
-    print(json.dumps({"ok": True, "ended": [w["channel_id"] for w in gone]}))
+    cleared = {w["channel_id"]: vt_clear_channel(w["channel_id"], w.get("after") or "0") for w in gone}
+    print(json.dumps({"ok": True, "ended": [w["channel_id"] for w in gone], "cleared": cleared}))
 
 
 def show():

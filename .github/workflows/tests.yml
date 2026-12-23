@@ -38,4 +38,5 @@ jobs:
           tests/test_roasts.py
           tests/test_glazes.py
           tests/test_persona_control.py
+          tests/test_watcher_typing.py
           -v
