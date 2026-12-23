@@ -3355,6 +3355,8 @@ class LiveChatManager:
             return False
 
         self.last_reply_time = now
+        from lib.features import vic_avatar
+        vic_avatar.note_t2_reply()  # blue T2 avatar while someone is talking to Vic
 
         # Extract nickname
         user_name = (

@@ -2944,3 +2944,65 @@ def test_grid_cracker_picker_pulls(adv, monkeypatch):
         edit_message=AsyncMock(side_effect=lambda **k: edits.append(k)), send_message=AsyncMock()))
     _run(view._picked(inter))
     assert "pulled a cracker with m7" in edits[0]["content"] and edits[0]["view"] is None
+
+
+def test_festive_role_copy_for_a_higher_colour_goes_with_the_expiry(adv, monkeypatch):
+    """Tinsel (door 20) for someone whose own colour role outranks it: a copy of Tinsel just above theirs, kept on
+    the expiry and deleted when Tinsel comes off. Someone below Tinsel, or above the bot's top role, gets none."""
+    import config, types
+    from lib.features import advent_rewards as ar
+    every = []
+
+    class Role:
+        def __init__(self, id, pos, colour, name="r"):
+            self.id, self.position, self.name = id, pos, name
+            self.colour = types.SimpleNamespace(value=colour)
+            self.secondary_colour = self.tertiary_colour = None
+            every.append(self)
+        def is_default(self): return False
+        async def edit(self, position=None, reason=None):
+            old = self.position
+            for r in every:
+                if r is not self and old < r.position <= position:
+                    r.position -= 1
+                elif r is not self and position <= r.position < old:
+                    r.position += 1
+            self.position = position
+        async def delete(self, reason=None):
+            guild.deleted.append(self.id)
+            guild.made = [r for r in guild.made if r is not self]
+
+    class Guild:
+        def __init__(self):
+            self.id, self.made, self.deleted, self.members = 1, [], [], {}
+            self.me = types.SimpleNamespace(top_role=Role(9, 200, 0))
+        async def create_role(self, name, colour, **kw):
+            r = Role(1000 + len(every), 1, colour.value, name); self.made.append(r); return r
+        def get_role(self, rid): return next((r for r in [tinsel] + self.made if r.id == rid), None)
+        def get_member(self, uid): return self.members.get(int(uid))
+        async def fetch_roles(self): return list(every)
+
+    guild = Guild()
+    tinsel = Role(777, 130, 0xD4AF37, "Tinsel")
+    for uid, pos in ((42, 150), (7, 100), (8, 199)):
+        m = _Member(uid)
+        m.roles = [Role(uid * 10, pos, 0xFF0000)]
+        guild.members[uid] = m
+    monkeypatch.setattr(adv, "_pay", lambda *a: True)
+    monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {20: "holly_ivy"})
+    monkeypatch.setattr(config, "ADVENT_FESTIVE_ROLES", {20: 777})
+    monkeypatch.setattr(config, "ADVENT_MODE", "live")
+    monkeypatch.setattr(adv, "today_for", lambda state, now=None: 20)
+    for uid in (42, 7, 8):
+        assert _run(adv.open_door(_client(guild), uid, 20))["outcome"] == "opened"
+    exp = {e["user_id"]: e for e in adv.load_state("live")["expiries"]}
+    assert "overlay_id" not in exp[7] and "overlay_id" not in exp[8]       # below Tinsel; above the bot
+    copy = guild.get_role(exp[42]["overlay_id"])
+    johnny = guild.members[42]
+    assert copy.name == "Tinsel" and copy in johnny.roles and tinsel in johnny.roles
+    assert copy.position == johnny.roles[0].position + 1
+    assert len(guild.made) == 1
+    # Tinsel's time is up: the role and the copy both go
+    assert _run(ar.sweep_expiries(_client(guild), now=exp[42]["at"] + 1)) == 3
+    assert tinsel not in johnny.roles and guild.deleted == [copy.id] and guild.made == []
+    assert adv.load_state("live")["expiries"] == []

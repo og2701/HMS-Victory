@@ -179,6 +179,9 @@ python3 <scripts>/board.py show | R -
    Answered one hit of a batch but still working on another? `R typing_indicator.py start <channel> <request_id>`
    turns typing back on. It gives up by itself after 10 minutes. `R typing_indicator.py stop` (no id) clears every
    loop and alias if one is ever orphaned.
+   **Typing follows the ACK** (23 Dec 2026): a loop stops by itself within about 10 seconds once the ACK is off every
+   hit it covers, or once the channel's watch ends. A plain `card.py ... post` answers nobody in particular, so it
+   prints the ids Vic is still typing for in that channel; dismiss the ones the post answered.
 2. **Nobody else is answering.** Vic's own chat responder stays out of #bot-workshop (and #cabinet, which
    now gets no answers to pings at all, by Oggers' choice), so every message aimed at Vic in #bot-workshop needs a card or a reaction from you.
 3. **Get the whole thread.** A fresh session knows nothing of earlier talk beyond those 30 messages. If the ask
@@ -296,6 +299,9 @@ R watch_channel.py list
   `channel`; pass that id as the channel to card.py, react.py, history.py and typing_indicator.py.
 - **Expiry** comes in as a hit with `"type": "watch_expired"` (`id` is the request that started it, `channel_id`,
   `name`). Post a quiet one-liner in #bot-workshop that the watch on that channel ended.
+- **Clean-up is automatic:** when a watch ends or runs out, Vic's typing there stops and its ACKs come off
+  (`typing_stopped` and `acks_cleared` in the output say how many). A job still running there loses its ACK too, so
+  finish answers before the watch ends, or extend it.
 - **Failsafes:** the bot only stands down while a watch is unexpired and the watcher's heartbeat
   (`data/watcher/heartbeat`, touched every poll while a watch is on) is under 5 minutes old, so a crashed session
   never leaves a channel without Vic for long. Stopping the watcher for good: also run `watch_channel.py end all`.
