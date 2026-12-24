@@ -90,7 +90,12 @@ class ShopOverviewView(View):
         self.items = items
         self.user_id = user_id
         self.guild = guild
-        self.add_item(ShopItemSelect(items, user_id, guild))
+        self._update_buttons()
+
+    def _update_buttons(self):
+        """Rebuild the dropdown with today's prices and stock. PurchaseConfirmationView calls this on the way back."""
+        self.clear_items()
+        self.add_item(ShopItemSelect(self.items, self.user_id, self.guild))
 
     def _create_embed(self) -> discord.Embed:
         user_balance = get_bb(self.user_id)
@@ -684,7 +689,7 @@ class VIPCaseSpinView(View):
 
         from lib.economy.shop_ui import ShopOverviewView
         
-        main_view = ShopOverviewView(items, interaction.user.id)
+        main_view = ShopOverviewView(items, interaction.user.id, interaction.guild)
         
         detail_view = PurchaseConfirmationView(vip_case_item, main_view)
 
@@ -984,7 +989,7 @@ class LuckyDipCaseSpinView(View):
 
         from lib.economy.shop_ui import ShopOverviewView
 
-        main_view = ShopOverviewView(items, interaction.user.id)
+        main_view = ShopOverviewView(items, interaction.user.id, interaction.guild)
 
         detail_view = PurchaseConfirmationView(lucky_dip_item, main_view)
 
