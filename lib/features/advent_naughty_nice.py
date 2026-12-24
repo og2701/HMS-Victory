@@ -7,7 +7,8 @@ person on either the naughty or nice list".
                 server, and bots, are left off.
   which list    list_for(): "random" but fixed. A hash of (ADVENT_NAUGHTY_NICE_SALT, the year, their id), so a
                 person never flips between looks, and it comes out about half and half. Nothing they did is read:
-                it's a joke.
+                it's a joke. move() puts someone on the other list by hand (moves.json), for anyone who
+                talks Vic round in chat.
   the picture   a pixel-art scroll in the museum door's style (lib/features/advent_museum.py: the same three pixel
                 faces, laid out on a 400-wide grid and shown at SCALE times with hard pixels). Two columns, Naughty
                 and Nice, names A to Z. It sizes itself to the list: big type in one column for a handful of
@@ -90,9 +91,52 @@ def refresh_secs() -> int:
     return max(MIN_GAP, int(getattr(config, "ADVENT_NAUGHTY_NICE_REFRESH_SECS", 300) or 300))
 
 
+def _moves_path() -> str:
+    return os.path.join(_nn_dir(), "moves.json")
+
+
+def moves(cal_year: Optional[int] = None) -> dict:
+    """Who Vic has moved by hand this year: {user id: "naughty" or "nice"}. No file, or a bad one, is nobody."""
+    try:
+        with open(_moves_path(), encoding="utf-8") as f:
+            mine = json.load(f).get(str(int(cal_year or adv.year())), {})
+        return {uid: m["side"] for uid, m in mine.items() if m.get("side") in LIST_NAMES}
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return {}
+
+
+def move(user_id: int, side: str, why: str = "") -> None:
+    """Put someone on the other list (Oggers, 24 Dec 2026: people can talk Vic into it). It shows the next time anyone
+    opens the door; moving them back to where the hash had them works the same way."""
+    if side not in LIST_NAMES:
+        raise ValueError(side)
+    try:
+        with open(_moves_path(), encoding="utf-8") as f:
+            years = json.load(f)
+    except (OSError, ValueError):
+        years = {}
+    years.setdefault(str(adv.year()), {})[str(int(user_id))] = {"side": side, "why": why, "at": int(time.time())}
+    os.makedirs(_nn_dir(), exist_ok=True)
+    tmp = _moves_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(years, f, indent=1)
+    os.replace(tmp, _moves_path())
+
+
+def moved_since(built: float) -> bool:
+    try:
+        return os.path.getmtime(_moves_path()) > float(built or 0)
+    except OSError:
+        return False
+
+
 def list_for(user_id: int, cal_year: Optional[int] = None) -> str:
-    """Naughty or nice: fixed for a person and a year, about half and half, from nothing they did."""
+    """Naughty or nice: where Vic moved them, or else fixed for a person and a year, about half and half, from nothing
+    they did."""
     y = int(cal_year or adv.year())
+    moved = moves(y).get(str(int(user_id)))
+    if moved:
+        return moved
     h = hashlib.sha256(f"{salt()}:{y}:{int(user_id)}".encode()).digest()
     return NAUGHTY if h[0] & 1 else NICE
 
@@ -469,6 +513,8 @@ async def shared_png(client, want: Optional[int] = None) -> tuple[bytes, dict]:
         es = entries(client)
         meta = _meta()
         redraw, wait = needs_redraw(meta, list_key(es), want, {e["id"] for e in es}, time.time())
+        if meta and not redraw and meta.get("key") != list_key(es) and moved_since(meta.get("built")):
+            redraw, wait = True, max(0.0, MIN_GAP - (time.time() - float(meta.get("built") or 0)))  # Vic moved someone
         if redraw and wait > 0:
             await asyncio.sleep(wait)
             es = entries(client)                  # whoever else opened meanwhile goes on too
