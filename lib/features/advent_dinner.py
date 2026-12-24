@@ -972,25 +972,35 @@ async def _fetch_face(user, sem: asyncio.Semaphore) -> Optional[Image.Image]:
     return face
 
 
+def table_for(client, day: int) -> tuple[tuple, list, object]:
+    """(what the picture depends on, the guests in seat order, Vic)"""
+    people = guests(client, day)
+    vic = getattr(_guild(client), "me", None) or getattr(client, "user", None)
+    return (day, _face_key(vic), tuple(p and (p["name"], _face_key(p["member"])) for p in people)), people, vic
+
+
+async def fetch_faces(people: list, vic) -> tuple[Optional[Image.Image], bool]:
+    """Put a face on everyone sitting down. Returns Vic's, and whether every one of them came."""
+    sem = asyncio.Semaphore(8)
+    sat = [p for p in people[:CAPACITY] if p]
+    faces = await asyncio.gather(_fetch_face(vic, sem), *(_fetch_face(p["member"], sem) for p in sat))
+    for p, face in zip(sat, faces[1:]):
+        p["face"] = face
+    return faces[0], all(f is not None for f in faces)
+
+
 async def render_png(client, user_id: int, day: int) -> bytes:
     """The dinner as this viewer sees it, with their own place card in yellow."""
     uid = int(user_id)
     async with _lock:
-        people = guests(client, day)
-        vic = getattr(_guild(client), "me", None) or getattr(client, "user", None)
-        key = (day, _face_key(vic), tuple(p and (p["name"], _face_key(p["member"])) for p in people))
+        key, people, vic = table_for(client, day)
         if (key, uid) in _viewers:
             _viewers.move_to_end((key, uid))
             return _viewers[(key, uid)]
         grid, whole = _shared.get(key), True
         if grid is None:
-            sem = asyncio.Semaphore(8)
-            sat = [p for p in people[:CAPACITY] if p]
-            faces = await asyncio.gather(_fetch_face(vic, sem), *(_fetch_face(p["member"], sem) for p in sat))
-            for p, face in zip(sat, faces[1:]):
-                p["face"] = face
-            grid = await asyncio.to_thread(draw, people, faces[0])
-            whole = all(f is not None for f in faces)      # one that's missing a face is drawn again next time
+            vic_face, whole = await fetch_faces(people, vic)
+            grid = await asyncio.to_thread(draw, people, vic_face)      # one that's missing a face is drawn again next time
             if whole:
                 _keep(_shared, key, grid, 2)
         png = await asyncio.to_thread(mark, grid, people, uid)
