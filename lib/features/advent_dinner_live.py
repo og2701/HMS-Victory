@@ -16,6 +16,7 @@ import math
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 from lib.features import advent_dinner as dn
+from lib.features import advent_dinner_props as props
 from lib.features.advent_cracker import JOKES
 
 STRIP_UP, STRIP_H = 20, 114              # a table's picture starts this far above its top edge
@@ -158,6 +159,15 @@ def scene(people: list, vic_face, year=None) -> dict:
     for name, rows in CAT.items():
         parts[name] = _part(len(rows[0]), len(rows), lambda im, d, rows=rows: dn._sprite(d, 0, 0, rows, _CAT))
 
+    paint = {k: dn._hex(v) for k, v in props.COLOURS.items()}
+    for name, rows in props.PROPS.items():
+        parts[name] = _part(max(map(len, rows)), len(rows), lambda im, d, rows=rows: dn._sprite(d, 0, 0, rows, paint))
+    for coat, (g, d_, w) in props.COATS.items():
+        look = {**_CAT, "g": dn._hex(g), "d": dn._hex(d_), "w": dn._hex(w)}
+        for name, rows in CAT.items():
+            parts[f"{name}.{coat}"] = _part(len(rows[0]), len(rows), lambda im, d, rows=rows, look=look: dn._sprite(d, 0, 0, rows, look))
+
+    who, said, words = props.cast([p and p["id"] for p in people[:len(dn.seats(n))]])
     guests, bites = [], {}
     for i, (p, c) in enumerate(zip(people, dn.seats(n))):
         g = {"table": c["table"], "side": c["side"], "x": c["x"]}
@@ -173,15 +183,17 @@ def scene(people: list, vic_face, year=None) -> dict:
             g.update(head=f"head{i}", body=f"body{j}.{pat}", crown=dn._pick(p["id"], "crown", len(dn.CROWNS)),
                      sleeve="#%02x%02x%02x" % col, cuff="#%02x%02x%02x" % trim, tag=dn.tag_lines(p["name"]),
                      dish=dish, brought=dn.DISHES[dish][0], bite=bites[dish])
+            if who[i]:
+                g["who"] = who[i]
         guests.append(g)
 
-    letters = _glyphs("".join("".join(g.get("tag", ())) for g in guests))
+    letters = _glyphs(words + "".join("".join(g.get("tag", ())) for g in guests))
     parts.update({f"ch{ord(ch)}": im for ch, (im, _) in letters.items()})
     sheet, at = _sheet(parts)
     out = io.BytesIO()
     sheet.save(out, format="PNG")
     more = len(people) - len(guests)
-    return {"w": dn.W, "h": h, "strip": STRIP_UP, "tables": tables, "guests": guests, "at": at,
+    return {"w": dn.W, "h": h, "strip": STRIP_UP, "tables": tables, "guests": guests, "pairs": said, "at": at,
             "adv": {ch: a for ch, (_, a) in letters.items()},
             "more": max(0, more), "jokes": [list(j) for j in JOKES],
             "lights": [[TREE[0] + x, TREE[1] + y] for x, y in LIGHTS], "fire": [FIRE[0] - 22, FIRE[1] - 37],
