@@ -163,6 +163,8 @@ AMERICAN_TO_BRITISH.update({
     "symbolize": "symbolise", "symbolized": "symbolised",
     "sympathize": "sympathise", "sympathized": "sympathised",
     "theorize": "theorise", "theorized": "theorised",
+    "unionize": "unionise", "unionized": "unionised", "unionizes": "unionises",
+    "unionizing": "unionising", "unionization": "unionisation",
     "utilize": "utilise", "utilized": "utilised", "utilizing": "utilising",
     "vandalize": "vandalise", "vandalized": "vandalised",
     "visualize": "visualise", "visualized": "visualised",
