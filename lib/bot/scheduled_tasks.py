@@ -714,6 +714,14 @@ def _register_client_jobs(client, scheduler):
                      id="ball_spay_sweep", name="Spay BallsDex farmers",
                      next_run_time=discord.utils.utcnow() + timedelta(minutes=3))
 
+    # Active Members ping role: worked out again each morning, and once after boot. Only changes are written.
+    from lib.features.active_role import sweep as active_role_sweep
+    _add_process_job(scheduler, active_role_sweep, CronTrigger(hour=5, minute=0, timezone="Europe/London"), args=[client],
+                     id="active_role_daily", name="Refresh the Active Members role")
+    _add_process_job(scheduler, active_role_sweep, args=[client], id="active_role_boot",
+                     name="Refresh the Active Members role (boot)",
+                     next_run_time=discord.utils.utcnow() + timedelta(minutes=4))
+
     # Advent calendar: redraw the grid just after midnight so today's window is the open one, and make
     # tomorrow's picture from today's chat the night before. ADVENT_ENABLED is read at run time.
     from lib.features.advent import midnight_tick as advent_midnight, picture_tick as advent_picture

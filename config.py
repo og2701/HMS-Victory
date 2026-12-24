@@ -500,6 +500,11 @@ BALL_SPAY_MIN_CATCHES = 5
 BALL_SPAY_MAX_MESSAGES = 10
 BALL_SPAY_LIFT_MESSAGES = 30
 BALL_SPAY_LIFT_DAYS = 5
+# --- Active Members (lib/features/active_role.py): a ping role for whoever has been about lately.
+# Active = posted or joined voice on ACTIVE_ROLE_MIN_DAYS+ different days in the window.
+ACTIVE_ROLE_ENABLED = True
+ACTIVE_ROLE_WINDOW_DAYS = 90
+ACTIVE_ROLE_MIN_DAYS = 3
 # Fletcher bot posts the same message-link summary HMS does; auto-delete its duplicate.
 FLETCHER_DEDUPE_ENABLED = True
 FLETCHER_BOT_ID = None            # set to Fletcher's user id for an exact match (optional)
@@ -760,6 +765,7 @@ class ROLES:
     VIP = 1417558416637034658
     PRED_NOTIFICATIONS = 1478709859422572595
     BUMPITY_BUMPS = 1215939975686918174
+    ACTIVE = 1585470101698773135          # Active Members: for pings, kept up to date by active_role.py
 
     # Chat Rank Roles
     ROYAL_DUKE = 1483496936232190094
