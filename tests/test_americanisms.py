@@ -45,6 +45,7 @@ def test_corrections():
         ("diagnosed with leukemia", "diagnosed with leukaemia"),
         ("mom canceled the vacation", "mum cancelled the holiday"),
         ("cozy pajamas and a donut", "cosy pyjamas and a doughnut"),
+        ("Unionize! unionizing works", "Unionise! unionising works"),
         # words that stay put: ordinary British English in another sense
         ("the program checks the draft", "the program checks the draft"),
         ("a gas meter on the first floor", "a gas meter on the first floor"),
