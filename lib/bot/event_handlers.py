@@ -998,17 +998,53 @@ async def _delete_fletcher_duplicate(client, trigger_message, quoted_message):
         await asyncio.sleep(1.0)
 
 
+_MESSAGE_LINK = re.compile(r"discord(?:app)?\.com/channels/(\d+)/(\d+)/(\d+)")
+
+
+def _can_read(channel, who) -> bool:
+    """Whether a member (or somebody holding only this role) can open the channel and read back through it."""
+    perms = channel.permissions_for(who)
+    return perms.view_channel and perms.read_message_history
+
+
+def _can_quote_into(source, destination, author) -> bool:
+    """Whether a message in `source` can be shown in `destination` without showing it to anybody who can't open it.
+
+    A channel every ordinary member can read may be quoted anywhere. Anything else (staff, VIP, opt-in channels) only
+    goes where the person linking it and everyone who can see the destination can already read the source.
+    """
+    if source.id == destination.id:
+        return True
+    guild = source.guild
+    member_role = guild.get_role(ROLES.MEMBER)
+    if member_role is not None and _can_read(source, member_role):
+        return True
+    if getattr(destination, "guild", None) != guild:
+        return False
+    if member_role is not None and destination.permissions_for(member_role).view_channel:
+        return False
+    if not isinstance(author, discord.Member) or not _can_read(source, author):
+        return False
+    return all(_can_read(source, m) for m in guild.members
+               if not m.bot and destination.permissions_for(m).view_channel)
+
+
 async def process_message_links(client, message):
     message_links = [part for part in message.content.split() if "discord.com/channels/" in part]
     if message_links:
         for link in message_links:
             try:
-                link_parts = link.split("/")
-                guild_id = int(link_parts[4])
-                channel_id = int(link_parts[5])
-                message_id = int(link_parts[6])
+                found = _MESSAGE_LINK.search(link)
+                if not found:
+                    continue  # a link to a channel, not to a message
+                guild_id, channel_id, message_id = (int(n) for n in found.groups())
                 guild = client.get_guild(guild_id)
-                channel = guild.get_channel(channel_id)
+                channel = guild.get_channel(channel_id) if guild else None
+                if channel is None:
+                    continue
+                if not _can_quote_into(channel, message.channel, message.author):
+                    logger.info("Not quoting a linked message from #%s: not everyone here can see it", channel.name)
+                    continue
                 quoted_message = await channel.fetch_message(message_id)
                 asyncio.create_task(_delete_fletcher_duplicate(client, message, quoted_message))
                 timestamp_unix = int(quoted_message.created_at.timestamp())
