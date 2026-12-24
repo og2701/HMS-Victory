@@ -2,21 +2,40 @@ import discord
 from discord import app_commands
 from lib.core.log_functions import create_quote_image
 
-async def handle_quote_context_menu(interaction: discord.Interaction, message: discord.Message):
-    # Process the context menu action
-    thread_id = 1193950705355071539
-    thread = interaction.guild.get_thread(thread_id)
-    
-    if not thread:
-        await interaction.response.send_message("Could not find the Quotes thread!", ephemeral=True)
-        return
+QUOTES_THREAD_ID = 1193950705355071539
 
+
+async def _open_quotes_thread(client: discord.Client, guild: discord.Guild):
+    """The Quotes thread, reopened if it went quiet. Discord archives idle threads, and archived
+    ones drop out of the guild's cache, so a cache miss doesn't mean the thread is gone."""
+    thread = guild.get_thread(QUOTES_THREAD_ID)
+    if thread is None:
+        try:
+            thread = await client.fetch_channel(QUOTES_THREAD_ID)
+        except discord.HTTPException as e:
+            print(f"Error fetching the Quotes thread: {e}")
+            return None
+    if thread.archived:
+        try:
+            thread = await thread.edit(archived=False)
+        except discord.HTTPException as e:
+            print(f"Error reopening the Quotes thread: {e}")
+            return None
+    return thread
+
+
+async def handle_quote_context_menu(interaction: discord.Interaction, message: discord.Message):
     # Check if the message has content or attachments
     if not message.content and not message.attachments:
         await interaction.response.send_message("This message has nothing to quote.", ephemeral=True)
         return
 
     await interaction.response.defer(ephemeral=True)
+
+    thread = await _open_quotes_thread(interaction.client, interaction.guild)
+    if thread is None:
+        await interaction.followup.send("Could not open the Quotes thread!", ephemeral=True)
+        return
 
     try:
         image_buffer = await create_quote_image(interaction.client, message)
