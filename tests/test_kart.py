@@ -40,6 +40,10 @@ def em(tmp_path, monkeypatch):
     monkeypatch.setattr(K, "_loaded", True)
     # the timings below are the village's; the track picking has its own test
     monkeypatch.setattr(K, "_pick_track", lambda: "village")
+    # badges pay UKPence too, which would throw the pot sums below out; they have their own tests
+    from lib.economy import activity_badges
+    for hook in ("kart_practice", "kart_race", "kart_ouch"):
+        monkeypatch.setattr(activity_badges, hook, lambda *a: None)
     clock = [1_000_000.0]
     monkeypatch.setattr(K.time, "time", lambda: clock[0])
     economy.clock = clock

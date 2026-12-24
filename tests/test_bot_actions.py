@@ -523,6 +523,7 @@ def test_helper_script_round_trips_through_the_queue(tmp_path):
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     proc.stdin.write(vm_script)
     proc.stdin.close()
+    proc.stdin = None                   # or communicate() tries to flush the closed pipe
     deadline = time.time() + 10
     while not [n for n in os.listdir(q.inbox) if n.endswith(".json")] and time.time() < deadline:
         time.sleep(0.05)
