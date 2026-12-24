@@ -51,12 +51,14 @@ def server_wrapped(year, top_n=10, include_bots=False):
     lo, hi = year_bounds(year)
     bots = "" if include_bots else " AND is_bot = 0"
     p = (lo, hi)
+    # Message counts come from the saved daily totals (lib/chronicle/daily.py), not messages itself.
+    days = (f"{year}-01-01", f"{year}-12-31")
 
     totals = ChronicleDB.fetch_one(
-        f"SELECT COUNT(*), COALESCE(SUM(char_count),0), COALESCE(SUM(word_count),0), "
-        f"COALESCE(SUM(n_attachments),0), COUNT(DISTINCT user_id), "
-        f"COALESCE(SUM(deleted_ts IS NOT NULL),0), COALESCE(SUM(edited_ts IS NOT NULL),0) "
-        f"FROM messages WHERE ts >= ? AND ts < ?{bots}", p) or (0,) * 7
+        f"SELECT COALESCE(SUM(messages),0), COALESCE(SUM(characters),0), COALESCE(SUM(words),0), "
+        f"COALESCE(SUM(attachments),0), COUNT(DISTINCT user_id), "
+        f"COALESCE(SUM(deleted),0), COALESCE(SUM(edited),0) "
+        f"FROM message_days WHERE local_day BETWEEN ? AND ?{bots}", days) or (0,) * 7
 
     return {
         "year": year,
@@ -72,11 +74,11 @@ def server_wrapped(year, top_n=10, include_bots=False):
         "members_left": _one("SELECT COUNT(*) FROM member_events WHERE ts >= ? AND ts < ? AND action = 'leave'", p),
         "commands_used": _one("SELECT COUNT(*) FROM interactions WHERE ts >= ? AND ts < ? AND kind = 'command'", p),
         "top_posters": _rows(
-            f"SELECT user_id, COUNT(*) n FROM messages WHERE ts >= ? AND ts < ?{bots} "
-            f"GROUP BY user_id ORDER BY n DESC LIMIT ?", (*p, top_n)),
+            f"SELECT user_id, SUM(messages) n FROM message_days WHERE local_day BETWEEN ? AND ?{bots} "
+            f"GROUP BY user_id ORDER BY n DESC LIMIT ?", (*days, top_n)),
         "top_channels": _rows(
-            f"SELECT channel_id, COUNT(*) n FROM messages WHERE ts >= ? AND ts < ?{bots} "
-            f"GROUP BY channel_id ORDER BY n DESC LIMIT ?", (*p, top_n)),
+            f"SELECT channel_id, SUM(messages) n FROM message_days WHERE local_day BETWEEN ? AND ?{bots} "
+            f"GROUP BY channel_id ORDER BY n DESC LIMIT ?", (*days, top_n)),
         "top_emoji": _rows(
             "SELECT emoji, emoji_id, SUM(n) total FROM emoji_uses WHERE ts >= ? AND ts < ? "
             "GROUP BY emoji, emoji_id ORDER BY total DESC LIMIT ?", (*p, top_n)),
@@ -87,14 +89,14 @@ def server_wrapped(year, top_n=10, include_bots=False):
             "SELECT name, COUNT(*) n FROM interactions WHERE ts >= ? AND ts < ? AND kind = 'command' "
             "GROUP BY name ORDER BY n DESC LIMIT ?", (*p, top_n)),
         "busiest_days": _rows(
-            f"SELECT local_day, COUNT(*) n FROM messages WHERE ts >= ? AND ts < ?{bots} "
-            f"GROUP BY local_day ORDER BY n DESC LIMIT ?", (*p, top_n)),
+            f"SELECT local_day, SUM(messages) n FROM message_hours WHERE local_day BETWEEN ? AND ?{bots} "
+            f"GROUP BY local_day ORDER BY n DESC LIMIT ?", (*days, top_n)),
         "by_hour": _rows(
-            f"SELECT local_hour, COUNT(*) n FROM messages "
-            f"WHERE ts >= ? AND ts < ?{bots} GROUP BY local_hour ORDER BY local_hour", p),
+            f"SELECT local_hour, SUM(messages) n FROM message_hours "
+            f"WHERE local_day BETWEEN ? AND ?{bots} GROUP BY local_hour ORDER BY local_hour", days),
         "by_month": _rows(
-            f"SELECT CAST(substr(local_day, 6, 2) AS INTEGER) m, COUNT(*) n FROM messages "
-            f"WHERE ts >= ? AND ts < ?{bots} GROUP BY m ORDER BY m", p),
+            f"SELECT CAST(substr(local_day, 6, 2) AS INTEGER) m, SUM(messages) n FROM message_hours "
+            f"WHERE local_day BETWEEN ? AND ?{bots} GROUP BY m ORDER BY m", days),
         "voice_hours": round(voice_seconds(lo, hi) / 3600, 1),
     }
 

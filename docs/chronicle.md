@@ -154,6 +154,23 @@ queries.server_wrapped(2026)        # totals, top posters/channels/emoji, by hou
 queries.user_wrapped(user_id, 2026) # rank, streak, who they reply to, voice hours
 ```
 
+**Counting messages over weeks or years? Read `message_days` or `message_hours`, not
+`messages`.** Grouping `messages` over a long stretch reads the whole table, over a minute on
+the VM. `lib/chronicle/daily.py` adds up each finished UK day at 02:30, and these two views put
+the saved days together with whatever isn't saved yet, so today counts too:
+
+| View | One row per | Columns |
+| --- | --- | --- |
+| `message_days` | day, member, channel | `local_day, user_id, channel_id, is_bot, messages, characters, words, attachments, deleted, edited` |
+| `message_hours` | day, hour | `local_day, local_hour, is_bot, messages` |
+
+```sql
+SELECT substr(local_day, 1, 7) AS month, SUM(messages), COUNT(DISTINCT user_id)
+  FROM message_days WHERE is_bot = 0 AND local_day >= '2026-01-01' GROUP BY 1;
+```
+
+Backfilled, edited and deleted messages from earlier days show up after the next 02:30 run.
+
 `voice_seconds` reconstructs time in voice by pairing each join/move with the next
 leave/move, closing anything still open at the end of the window.
 
