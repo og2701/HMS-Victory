@@ -26,7 +26,6 @@ import config
 from database import DatabaseManager
 from lib.economy.bank_manager import BankManager
 from lib.economy.economy_manager import UKPenceManager, get_bb
-from lib.features.inbox import create_notification
 
 log = logging.getLogger(__name__)
 ACCENT = discord.Colour(0x1C6B46)
@@ -342,22 +341,6 @@ async def mature_due(client):
             continue
 
         UKPenceManager._finish_change(change, high_roller=True)
-        notice_body = (
-            f"Your {g['term_days']}-day bond matured and paid {payout:,} UKPence "
-            f"({g['principal']:,} principal plus {interest:,} interest)."
-        )
-        try:
-            create_notification(
-                g["user_id"],
-                "economy",
-                "Bond matured",
-                notice_body,
-                created_at=now,
-            )
-        except Exception:
-            # Inbox persistence and Discord delivery are deliberately independent:
-            # a temporary storage failure must not suppress the existing DM path.
-            log.warning("bond maturity inbox notification failed", exc_info=True)
         try:
             user = client.get_user(int(g["user_id"])) or await client.fetch_user(int(g["user_id"]))
             await user.send(

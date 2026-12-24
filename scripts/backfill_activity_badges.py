@@ -1,5 +1,5 @@
 """One-shot backfill of the activity games' badges from what's already saved, through the bot's own award path
-(award_badge_with_notify: the badge, its UKPence from the bank, the inbox note, the bot-usage-log line and the DM),
+(award_badge_with_notify: the badge, its UKPence from the bank, the bot-usage-log line and the DM),
 for current members who don't hold them yet. Idempotent: a badge already held is skipped, so it's safe to re-run.
 
     Learner Plates   every kart race kept (kart_results), practice included
