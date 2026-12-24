@@ -4,15 +4,15 @@ import os
 import sqlite3
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 from types import SimpleNamespace
 
 import pytz
 
-from lib.chronicle import recorder
+from lib.chronicle import daily, recorder
 from lib.chronicle.db import ChronicleDB
-from lib.chronicle import queries
+from lib.chronicle import daily, queries
 
 UK = pytz.timezone("Europe/London")
 
@@ -356,6 +356,26 @@ class TestWrapped(ChronicleTestCase):
         self.assertEqual(out["reactions"], 1)
         self.assertEqual(out["top_posters"][0], (100, 10))
         self.assertEqual(out["top_channels"][0], (10, 13))
+
+    def test_server_totals_are_the_same_once_the_days_are_saved(self):
+        raw = queries.server_wrapped(2026)
+        self.assertEqual(daily.refresh(today=date(2026, 3, 5), pause=0), 5)
+        self.assertEqual(ChronicleDB.fetch_one("SELECT MAX(local_day) FROM daily_messages")[0], "2026-03-04")
+        self.assertEqual(queries.server_wrapped(2026), raw)          # part saved, part read live
+        daily.refresh(today=date(2026, 4, 1), pause=0)
+        self.assertEqual(queries.server_wrapped(2026), raw)
+        self.assertEqual(queries.server_wrapped(2026, include_bots=True)["messages"], 14)
+
+    def test_only_days_that_changed_are_added_up_again(self):
+        today = date(2026, 4, 1)
+        self.assertEqual(daily.refresh(today=today, pause=0), 11)
+        self.assertEqual(daily.refresh(today=today, pause=0), 0)
+        self.write(recorder.message_rows(                            # a backfill finds one more
+            _msg(5000, 300, "late", ts=datetime(2026, 3, 2, 9, 0, tzinfo=timezone.utc))))
+        self.write([("UPDATE messages SET deleted_ts = ? WHERE message_id = ? AND deleted_ts IS NULL", (1, 1005))])
+        self.assertEqual(daily.refresh(today=today, pause=0), 2)
+        out = queries.server_wrapped(2026)
+        self.assertEqual((out["messages"], out["deleted"]), (14, 1))
 
     def test_server_totals_can_include_bots(self):
         self.assertEqual(queries.server_wrapped(2026, include_bots=True)["messages"], 14)

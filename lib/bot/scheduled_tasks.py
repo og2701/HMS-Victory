@@ -539,6 +539,21 @@ async def _purge_message_archive(client):
         logger.error("Message archive purge failed", exc_info=True)
 
 
+async def refresh_daily_totals(only_if_never=False):
+    """Save each finished day's message totals (lib/chronicle/daily.py), off the event loop."""
+    from lib.chronicle import daily
+    from lib.chronicle.db import ChronicleDB
+    try:
+        if only_if_never and await asyncio.to_thread(
+                ChronicleDB.fetch_one, "SELECT 1 FROM meta WHERE key = ?", (daily.THROUGH_KEY,)):
+            return
+        started = datetime.now()
+        done = await asyncio.to_thread(daily.refresh)
+        logger.info("Chronicle daily totals: %d days added up in %.0fs", done, (datetime.now() - started).total_seconds())
+    except Exception:
+        logger.error("Chronicle daily totals failed", exc_info=True)
+
+
 async def _snapshot_xp(client):
     """Keep XP's history (xp is overwritten in place): hourly, each member's XP goes against the UK
     day, where it changed. The run just after midnight lands on the day that's ending, so a day's
@@ -619,6 +634,10 @@ def _register_client_jobs(client, scheduler):
     # a day out of the instance, nearly all of its data-transfer bill
     _add_process_job(scheduler, backup_database, CronTrigger(minute=0, timezone="Europe/London"), args=[client], id="backup_database_job", name="Backup SQLite Database")
     _add_process_job(scheduler, backup_json_data, CronTrigger(minute=1, timezone="Europe/London"), args=[client], id="backup_json_data_job", name="Backup JSON State")
+    # The chronicle's daily totals, for quick long-range stats. The boot run only does anything until they've first been
+    # filled in (a few minutes, in a thread); after that it's the nightly one, clear of the 04:20 snapshot.
+    _add_process_job(scheduler, refresh_daily_totals, CronTrigger(hour=2, minute=30, timezone="Europe/London"), id="chronicle_daily_totals", name="Add up yesterday's messages", coalesce=True, max_instances=1)
+    _add_process_job(scheduler, refresh_daily_totals, kwargs={"only_if_never": True}, id="chronicle_daily_totals_boot", name="Add up the message history (first time)", next_run_time=discord.utils.utcnow() + timedelta(minutes=3))
     # Once a day, locally: chronicle.db is ~2GB and growing, too big for the Discord
     # backup path. scripts/drive_backup.sh (VM cron) ships this snapshot to Google Drive weekly.
     _add_process_job(scheduler, backup_chronicle, CronTrigger(hour=4, minute=20, timezone="Europe/London"), args=[client], id="backup_chronicle_job", name="Snapshot Chronicle History")

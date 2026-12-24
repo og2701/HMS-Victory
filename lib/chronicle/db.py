@@ -270,6 +270,57 @@ CREATE TABLE IF NOT EXISTS backfill_progress (
     complete      INTEGER NOT NULL DEFAULT 0,
     updated_ts    INTEGER
 );
+
+-- Each finished UK day of messages added up, by lib/chronicle/daily.py. Read the two views
+-- below, which add the days not saved yet straight from messages.
+CREATE TABLE IF NOT EXISTS daily_messages (
+    local_day   TEXT NOT NULL,
+    user_id     INTEGER NOT NULL,
+    channel_id  INTEGER NOT NULL,
+    is_bot      INTEGER NOT NULL,
+    messages    INTEGER NOT NULL,
+    characters  INTEGER NOT NULL,
+    words       INTEGER NOT NULL,
+    attachments INTEGER NOT NULL,
+    deleted     INTEGER NOT NULL,
+    edited      INTEGER NOT NULL,
+    PRIMARY KEY (local_day, user_id, channel_id, is_bot)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS daily_hours (
+    local_day  TEXT NOT NULL,
+    local_hour INTEGER NOT NULL,
+    is_bot     INTEGER NOT NULL,
+    messages   INTEGER NOT NULL,
+    PRIMARY KEY (local_day, local_hour, is_bot)
+) WITHOUT ROWID;
+
+-- Days with a message edited or deleted since they were added up, to be done again tonight.
+CREATE TABLE IF NOT EXISTS daily_stale (local_day TEXT PRIMARY KEY) WITHOUT ROWID;
+
+CREATE TRIGGER IF NOT EXISTS messages_changed AFTER UPDATE OF edited_ts, deleted_ts ON messages
+WHEN NEW.local_day IS NOT NULL
+BEGIN
+    INSERT OR IGNORE INTO daily_stale (local_day) VALUES (NEW.local_day);
+END;
+
+CREATE VIEW IF NOT EXISTS message_days AS
+SELECT local_day, user_id, channel_id, is_bot, messages, characters, words, attachments, deleted, edited
+  FROM daily_messages
+ WHERE local_day <= (SELECT value FROM meta WHERE key = 'daily_through')
+UNION ALL
+SELECT local_day, user_id, channel_id, is_bot, COUNT(*), SUM(char_count), SUM(word_count), SUM(n_attachments),
+       SUM(deleted_ts IS NOT NULL), SUM(edited_ts IS NOT NULL)
+  FROM messages WHERE local_day > COALESCE((SELECT value FROM meta WHERE key = 'daily_through'), '')
+ GROUP BY local_day, user_id, channel_id, is_bot;
+
+CREATE VIEW IF NOT EXISTS message_hours AS
+SELECT local_day, local_hour, is_bot, messages FROM daily_hours
+ WHERE local_day <= (SELECT value FROM meta WHERE key = 'daily_through')
+UNION ALL
+SELECT local_day, local_hour, is_bot, COUNT(*)
+  FROM messages WHERE local_day > COALESCE((SELECT value FROM meta WHERE key = 'daily_through'), '')
+ GROUP BY local_day, local_hour, is_bot;
 """
 
 

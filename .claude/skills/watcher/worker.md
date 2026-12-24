@@ -36,7 +36,8 @@ holding this file. Several workers run at once, each on its own request, so stay
 - You can't ask Oggers anything. If the permission classifier blocks an action, stop, leave the command or script
   ready at a path, and report it as blocked. Don't look for another way round.
 - Don't scan the whole chronicle `messages` table: other workers share the VM's disk. Filter through its indexes
-  (`user_id, ts`, `channel_id, ts`, `ts`) and run one heavy query at a time.
+  (`user_id, ts`, `channel_id, ts`, `ts`) and run one heavy query at a time. For message counts over weeks or years, by member, channel, day or hour,
+  read the `message_days` and `message_hours` views instead (docs/chronicle.md).
 
 ## Changes
 
