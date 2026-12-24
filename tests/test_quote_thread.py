@@ -52,3 +52,24 @@ def test_deleted_thread_says_so(monkeypatch):
     gone = discord.NotFound(MagicMock(status=404, reason="Not Found"), "gone")
     i = run(monkeypatch, cached=None, fetched=gone)
     assert "Could not open" in i.followup.send.await_args.args[0]
+
+
+def typed(channel_id=quote.QUOTES_THREAD_ID, role_ids=(), manage_threads=False):
+    channel = SimpleNamespace(id=channel_id, send=AsyncMock(),
+                              permissions_for=lambda _m: SimpleNamespace(manage_threads=manage_threads))
+    member = SimpleNamespace(id=1, mention="<@1>", roles=[SimpleNamespace(id=r) for r in role_ids])
+    m = SimpleNamespace(channel=channel, author=member, delete=AsyncMock())
+    return m, asyncio.run(quote.guard_quotes_thread(m))
+
+
+def test_boosters_and_thread_mods_can_type_in_quotes():
+    for m, removed in (typed(role_ids=[quote.ROLES.SERVER_BOOSTER]), typed(manage_threads=True), typed(channel_id=5)):
+        assert removed is False
+        m.delete.assert_not_awaited()
+
+
+def test_everyone_else_is_removed_and_told_why():
+    m, removed = typed(role_ids=[123])
+    assert removed is True
+    m.delete.assert_awaited_once()
+    assert "only boosters" in m.channel.send.await_args.args[0]

@@ -1,5 +1,6 @@
 import discord
 from discord import app_commands
+from config import ROLES
 from lib.core.log_functions import create_quote_image
 
 QUOTES_THREAD_ID = 1193950705355071539
@@ -22,6 +23,29 @@ async def _open_quotes_thread(client: discord.Client, guild: discord.Guild):
             print(f"Error reopening the Quotes thread: {e}")
             return None
     return thread
+
+
+async def guard_quotes_thread(message: discord.Message) -> bool:
+    """Keep typed messages in the Quotes thread to boosters and thread moderators; True if one was removed.
+
+    Discord only lets thread moderators post in a locked thread and has no per-role setting for a
+    single thread, so it stays unlocked and this does the gatekeeping. Quote Message is open to all."""
+    if message.channel.id != QUOTES_THREAD_ID:
+        return False
+    member = message.author
+    if any(r.id == ROLES.SERVER_BOOSTER for r in getattr(member, "roles", [])):
+        return False
+    if message.channel.permissions_for(member).manage_threads:
+        return False
+    try:
+        await message.delete()
+        await message.channel.send(
+            f"{member.mention} only boosters can post in here. To add a quote, right click or hold a message, "
+            "then Apps, then Quote Message.",
+            delete_after=10, allowed_mentions=discord.AllowedMentions(users=[member]))
+    except discord.HTTPException as e:
+        print(f"Error guarding the Quotes thread: {e}")
+    return True
 
 
 async def handle_quote_context_menu(interaction: discord.Interaction, message: discord.Message):
