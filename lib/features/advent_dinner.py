@@ -696,8 +696,9 @@ def _table(d, t: int, y: int):
                 _dots(d, [(sx, sy), (sx - 1, sy), (sx + 1, sy), (sx, sy - 1), (sx, sy + 1)], _hex("f6ecd4"))
 
 
-def _centrepieces(d, t: int, y: int):
-    """Candles, holly and crackers down the middle of a table, between the two rows of dishes."""
+def _centrepieces(d, t: int, y: int, lit: bool = True):
+    """Candles, holly and crackers down the middle of a table, between the two rows of dishes. The page lights its own
+    candles, so it asks for them unlit."""
     my = y + 31
     for i, x in enumerate(range(26, W - 20, 22)):
         if abs(x - W // 2) < 30 and t == 0:
@@ -706,7 +707,8 @@ def _centrepieces(d, t: int, y: int):
             d.rectangle([x - 3, my + 1, x + 3, my + 3], fill=GOLD, outline=OUT)
             d.rectangle([x - 1, my - 8, x + 1, my + 1], fill=_hex("fbf3df"))
             d.line([x + 1, my - 8, x + 1, my], fill=_hex("d8c9a4"))
-            _sprite(d, x - 1, my - 13, (".y.", "yyy", "ywy", ".y."), {"y": _hex("ffb52e"), "w": _hex("ffffff")})
+            if lit:
+                _sprite(d, x - 1, my - 13, (".y.", "yyy", "ywy", ".y."), {"y": _hex("ffb52e"), "w": _hex("ffffff")})
         elif i % 4 == 2:
             _sprite(d, x - 7, my - 3, ("..gg...gg..g...", ".gggg.ggggggg..", "ggGgggrrggGggg.", ".gggggrrgggg...", "..gg...gg..g..."),
                     {"g": _hex("2f9a48"), "G": _hex("1a6330"), "r": _hex("ff3b4e")})

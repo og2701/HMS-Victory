@@ -13,7 +13,7 @@ import base64
 import io
 import math
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 from lib.features import advent_dinner as dn
 from lib.features.advent_cracker import JOKES
@@ -22,9 +22,8 @@ STRIP_UP, STRIP_H = 20, 114              # a table's picture starts this far abo
 TREE, FIRE, WINDOW, CLOCK = (52, 112), (428, 106), (128, 22), (428, 26)       # where dn._room puts them
 LIGHTS = ((-6, -76), (5, -73), (-13, -58), (0, -62), (12, -56), (-20, -38), (-7, -42), (8, -39), (21, -36), (-27, -17),
           (-13, -20), (2, -23), (15, -19), (28, -16))
-FIRE_FRAMES = 4
 
-_CAT = {"g": dn._hex("8d8f96"), "d": dn._hex("5a5c66"), "w": dn._hex("f4f1ea"), "o": dn.OUT, "e": dn._hex("7fbf4a"),
+_CAT = {"g": dn._hex("b9bcc4"), "d": dn._hex("747783"), "w": dn._hex("f4f1ea"), "o": dn.OUT, "e": dn._hex("7fbf4a"),
         "p": dn._hex("ee9aa6")}
 CAT = {
     "cat0": ("...............o.o..", "o.............ogogo.", "oo............ogggo.", ".oo..........oggegeo", ".ogooooooooooogggwpo",
@@ -37,6 +36,22 @@ CAT = {
                "...ogdgwwgo.", "...oggdwwgo.", "o..ogdgwwgo.", "ogoogggwwgo.", ".oooowwowwo.", "....oo.oo..."),
 }
 _GLASS = {"o": dn.OUT, "r": dn._hex("a3182f"), "h": dn._hex("d9485a"), "g": dn._hex("dbe8ef")}
+_BITS = {"o": dn.OUT, "r": dn._hex("d92b3a"), "R": dn._hex("9a1628"), "y": dn._hex("ffd23f"), "w": dn._hex("fffdf6"),
+         "g": dn._hex("7fbf4a"), "G": dn._hex("35691f"), "l": dn._hex("d0f08e"), "b": dn._hex("a4502c"), "p": dn._hex("f0a08e"),
+         "k": dn._hex("3a3f4b"), "s": dn._hex("8fb7d9"), "n": dn._hex("5b3319"), "u": dn._hex("3f7fd6"), "U": dn._hex("26559c"),
+         "m": dn._hex("1c6b33"), "M": dn._hex("35a04c")}
+BITS = {
+    "sprout": (".ooo.", "ogGgo", "olggo", "ogGgo", ".ooo."),
+    "sausage": (".oooooo.", "obpbbpbo", "obpbbpbo", ".oooooo."),
+    "note": ("...oooo", "...oyyo", "...oooo", "...oo..", ".oooo..", "oyyyo..", "oyyyo..", ".ooo..."),
+    "heart": (".oo.oo.", "orrorro", "orwrrro", "orrrrro", ".orrro.", "..oro..", "...o..."),
+    "sleigh": ("n.n.n.n.....rr", "nnnnnnn....rwr", ".nnnnnnuuurrrr", "n.n.n.n...rrrr", "..........yyyy"),
+    "camera": ("...oooo....", "ooookkooooo", "okkkkkkkyko", "okkkooookko", "okkossosoko", "okkossssoko", "okkkooookko", "ooooooooooo"),
+    "gift0": ("...oo.oo...", "..oyyoyyo..", "ooooyyyoooo", "orrrryrrrro", "oRRRRyRRRRo", "ooooooooooo", "orrrryrrrro", "orrrryrrrro", "oRRRRyRRRRo", "ooooooooooo"),
+    "gift1": ("...oo.oo...", "..owwowwo..", "oooowwwoooo", "ouuuuwuuuuo", "oUUUUwUUUUo", "ooooooooooo", "ouuuuwuuuuo", "ouuuuwuuuuo", "oUUUUwUUUUo", "ooooooooooo"),
+    "gift2": ("...oo.oo...", "..orrorro..", "oooorrroooo", "oMMMMrMMMMo", "ommmmrmmmmo", "ooooooooooo", "oMMMMrMMMMo", "oMMMMrMMMMo", "ommmmrmmmmo", "ooooooooooo"),
+    "socks": (".oooo.oooo.", ".orro.orro.", ".owwo.owwo.", ".orro.orro.", ".owwo.owwo.", "oorrooorro.", "orrrorrrro.", ".ooo.ooooo."),
+}
 GLASS = ("ogggggo", "ogggggo", "ohrrrro", "ohrrrro", ".orrro.", "..ogo..", "..ogo..", ".oggggo")
 
 
@@ -58,21 +73,6 @@ def _part(w: int, h: int, paint) -> Image.Image:
     im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     paint(im, ImageDraw.Draw(im))
     return im
-
-
-def _fire(d, k: int):
-    """The hearth, 45 by 39, in frame k of FIRE_FRAMES."""
-    d.rectangle([0, 0, 45, 39], fill=dn._hex("1a0c0c"))
-    base, lean = 33, (0, 1, 0, -1)[k]
-    for i, (x, h, w) in enumerate(((12, 17, 7), (22, 26, 9), (32, 19, 7))):
-        h += (0, 3, -2, 1, -3, 2)[(k + i * 2) % 6]
-        s = lean if i % 2 else -lean
-        d.polygon([(x - w, base), (x - w + 2, base - h // 2), (x + 1 + s * 2, base - h), (x + w - 1, base - h // 3), (x + w, base)],
-                  fill=dn._hex("e8571c"))
-        d.polygon([(x - w + 3, base), (x + s, base - h * 2 // 3), (x + w - 3, base)], fill=dn._hex("ffb52e"))
-        d.polygon([(x - 2, base), (x, base - h // 3), (x + 2, base)], fill=dn._hex("fff0a8"))
-    dn._dots(d, [(9 + k * 7, 8 + k * 3 % 7), (33 - k * 4, 5 + k)], dn._hex("ffb52e"))      # sparks
-    d.rounded_rectangle([5, 31, 39, 36], 2, fill=dn._hex("5b3319"), outline=dn.OUT)
 
 
 def _bang(im, d):
@@ -123,7 +123,7 @@ def scene(people: list, vic_face, year=None) -> dict:
 
         def laid(im, d, t=t):
             dn._table(d, t, STRIP_UP)
-            dn._centrepieces(d, t, STRIP_UP)
+            dn._centrepieces(d, t, STRIP_UP, lit=False)
             if t == 0:
                 dn._turkey(d, dn.W // 2, STRIP_UP + 19)
         parts[f"table{t}"] = _part(dn.W, STRIP_H, laid)
@@ -135,6 +135,8 @@ def scene(people: list, vic_face, year=None) -> dict:
                                    if i % 4 == 0 and not (t == 0 and abs(x - dn.W // 2) < 30)]})
 
     def head(face):
+        if face is not None:             # small faces go soft, and these get looked at close up
+            face = ImageEnhance.Color(face.filter(ImageFilter.UnsharpMask(.8, 80, 0))).enhance(1.12)
         return _part(30, 30, lambda im, d: dn._face(im, d, face, 15, 1))
 
     def body(col, trim, pattern):
@@ -149,8 +151,10 @@ def scene(people: list, vic_face, year=None) -> dict:
     parts["setting"] = _part(32, 14, lambda im, d: dn._setting(d, 16, 6))
     parts["glass"] = _part(7, 8, lambda im, d: dn._sprite(d, 0, 0, GLASS, _GLASS))
     parts["bang"] = _part(55, 35, _bang)
-    for k in range(FIRE_FRAMES):
-        parts[f"fire{k}"] = _part(45, 39, lambda im, d, k=k: _fire(d, k))
+    parts["log"] = _part(35, 7, lambda im, d: d.rounded_rectangle([0, 0, 34, 5], 2, fill=dn._hex("5b3319"), outline=dn.OUT))
+    parts["pudding"] = _part(36, 30, lambda im, d: dn._pudding(d, 18, 17))
+    for name, rows in BITS.items():
+        parts[name] = _part(len(rows[0]), len(rows), lambda im, d, rows=rows: dn._sprite(d, 0, 0, rows, _BITS))
     for name, rows in CAT.items():
         parts[name] = _part(len(rows[0]), len(rows), lambda im, d, rows=rows: dn._sprite(d, 0, 0, rows, _CAT))
 
