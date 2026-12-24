@@ -16,6 +16,7 @@ rolls a prize or keeps the truth itself.
   GET  /advent/museum/<day> a museum door's picture (PNG): your own framed message, drawn once and cached
   GET  /advent/naughty-nice/<day> a naughty_nice door's picture (PNG): Santa's list with your name highlighted
   GET  /advent/dinner/<day>       a dinner door's picture (PNG): the Christmas dinner with your place card marked
+  GET  /advent/dinner/<day>/live  the same dinner in parts (JSON), for the page to bring to life
   POST /advent/test         {act: day|real|reset, day}: operators in test mode only
 
 Only ADVENT_ALLOWED_USERS get in while it's being tried out; anyone else gets a 403.
@@ -306,28 +307,50 @@ async def naughty_nice(request):
     return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "private, no-cache"})
 
 
+def _diner(request):
+    """(user id, day, None) for someone who has opened this dinner door, else (.., .., the error to send)."""
+    uid, err = _who(request)
+    if err is not None:
+        return uid, 0, err
+    try:
+        day = int(request.match_info.get("day", ""))
+    except ValueError:
+        return uid, 0, _error("That window doesn't exist.", 400)
+    state = advent.load_state()
+    r = advent.reward_of(state, uid, day)
+    if day not in advent.opened(state, uid) or r.get("kind") != "dinner" or r.get("fallback"):
+        return uid, day, _error("There's no dinner behind that window.", 404)
+    return uid, day, None
+
+
 async def dinner(request):
     """The Christmas dinner behind your dinner door, as a PNG: everyone who's opened a window this month, with your own place
     card marked (lib/features/advent_dinner.py)."""
     from lib.activities import server
     from lib.features import advent_dinner
-    uid, err = _who(request)
+    uid, day, err = _diner(request)
     if err is not None:
         return err
-    try:
-        day = int(request.match_info.get("day", ""))
-    except ValueError:
-        return _error("That window doesn't exist.", 400)
-    state = advent.load_state()
-    r = advent.reward_of(state, uid, day)
-    if day not in advent.opened(state, uid) or r.get("kind") != "dinner" or r.get("fallback"):
-        return _error("There's no dinner behind that window.", 404)
     try:
         png = await advent_dinner.render_png(request.app[server.CLIENT], uid, day)
     except Exception:
         log.error("advent dinner picture failed", exc_info=True)
         return _error("The table's still being laid. Try again in a moment.", 503)
     return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "private, no-cache"})
+
+
+async def dinner_live(request):
+    """The same dinner in parts, for the page to animate (lib/features/advent_dinner_live.py)."""
+    from lib.activities import server
+    from lib.features import advent_dinner_live
+    uid, day, err = _diner(request)
+    if err is not None:
+        return err
+    try:
+        return _json(await advent_dinner_live.render(request.app[server.CLIENT], uid, day))
+    except Exception:
+        log.error("advent dinner scene failed", exc_info=True)
+        return _error("The table's still being laid. Try again in a moment.", 503)
 
 
 async def people(request):
@@ -359,6 +382,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     app.router.add_get(f"{prefix}/advent/museum/{{day}}", museum)
     app.router.add_get(f"{prefix}/advent/naughty-nice/{{day}}", naughty_nice)
     app.router.add_get(f"{prefix}/advent/dinner/{{day}}", dinner)
+    app.router.add_get(f"{prefix}/advent/dinner/{{day}}/live", dinner_live)
     app.router.add_post(f"{prefix}/advent/open", open_window)
     app.router.add_post(f"{prefix}/advent/gift", gift)
     app.router.add_post(f"{prefix}/advent/choose", choose)

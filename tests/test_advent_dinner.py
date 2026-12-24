@@ -1,6 +1,7 @@
 """Advent door 25, Christmas dinner (lib/features/advent_dinner.py): who's sat where, what they brought, the picture
 and its caching, test mode, and the activity's API."""
 
+import base64
 import io
 from types import SimpleNamespace
 
@@ -36,7 +37,8 @@ def dinner(adv, monkeypatch):  # noqa: F811
     monkeypatch.setattr(adv, "today_for", lambda state, now=None: 25)
     paid = []
     monkeypatch.setattr(adv, "_pay", lambda *a: paid.append(a) or True)
-    for cache in (dn._faces, dn._shared, dn._viewers):
+    from lib.features import advent_dinner_live as live
+    for cache in (dn._faces, dn._shared, dn._viewers, live._latest):
         cache.clear()
     guild = _Guild(1)
     for uid in (42, 7, 8, 9, 10):
@@ -210,6 +212,52 @@ def test_api_picture(dinner, monkeypatch):
 
     monkeypatch.setattr(dinner.dn, "render_png", broken)
     assert _call(advent_web.dinner, _PicReq(42, 25))[0] == 503
+
+
+def test_live_dinner_has_a_part_for_everything(dinner):
+    from lib.features import advent_dinner_live as live
+    dn, face = dinner.dn, Image.new("RGB", (28, 28), (90, 120, 200))
+    for n in (1, 19, dn.CAPACITY + 3):
+        s = live.scene([{"id": i, "name": f"Zoë {i}", "face": face} for i in range(n)], face, 2026)
+        assert (s["w"], s["h"]) == (dn.W, dn._height(dn.tables_for(n))) and len(s["tables"]) == dn.tables_for(n)
+        assert len(s["guests"]) == min(n, dn.CAPACITY) and s["more"] == max(0, n - dn.CAPACITY)
+        sheet = Image.open(io.BytesIO(base64.b64decode(s["sheet"].split(",")[1])))
+        assert all(x >= 0 and x + w <= sheet.width and y + h <= sheet.height for x, y, w, h in s["at"].values())
+        for g in s["guests"]:
+            assert {g["head"], g["body"], f"crown{g['crown']}", f"dish{g['dish']}"} <= set(s["at"])
+            assert all(f"ch{ord(ch)}" in s["at"] and ch in s["adv"] for ch in "".join(g["tag"]))
+
+
+def test_live_dinner_marks_the_viewer_and_keeps_empty_chairs(dinner, monkeypatch):
+    from lib.features import advent_dinner_live as live
+    made, real = [], live.scene
+    monkeypatch.setattr(live, "scene", lambda *a, **k: made.append(1) or real(*a, **k))
+    for uid in (42, 7, 8):
+        _run(dinner.adv.open_door(dinner.client, uid, 25))
+    a, b = _run(live.render(dinner.client, 42, 25)), _run(live.render(dinner.client, 7, 25))
+    assert (a["me"], b["me"], len(made)) == (0, 1, 1) and dinner.guild.members[7].display_avatar.reads == 1
+    assert "id" not in a["guests"][0]
+    del dinner.guild.members[7]
+    c = _run(live.render(dinner.client, 8, 25))
+    assert c["me"] == 2 and "head" not in c["guests"][1] and len(made) == 2
+
+
+def test_api_live_dinner(dinner, monkeypatch):
+    from lib.activities import advent_web
+    from lib.features import advent_dinner_live as live
+    app = _api(dinner.adv, monkeypatch, dinner.guild)
+    req = _Req(app, 42)
+    req.match_info = {"day": "25"}
+    assert _call(advent_web.dinner_live, req)[0] == 404
+    _call(advent_web.open_window, _Req(app, 42, {"day": 25}))
+    monkeypatch.setattr(live, "render", lambda client, uid, day: _result({"me": uid}))
+    assert _call(advent_web.dinner_live, req) == (200, {"me": 42})
+    monkeypatch.setattr(live, "render", lambda *a: 1 / 0)
+    assert _call(advent_web.dinner_live, req)[0] == 503
+
+
+async def _result(x):
+    return x
 
 
 def test_stats(dinner):
