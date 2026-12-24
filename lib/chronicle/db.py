@@ -272,7 +272,8 @@ CREATE TABLE IF NOT EXISTS backfill_progress (
 );
 
 -- Each finished UK day of messages added up, by lib/chronicle/daily.py. Read the two views
--- below, which add the days not saved yet straight from messages.
+-- below, which add the days not saved yet straight from messages. The + there keeps a query's own
+-- date range off the index, or SQLite can look that range up in messages instead of just the new days.
 CREATE TABLE IF NOT EXISTS daily_messages (
     local_day   TEXT NOT NULL,
     user_id     INTEGER NOT NULL,
@@ -309,7 +310,7 @@ SELECT local_day, user_id, channel_id, is_bot, messages, characters, words, atta
   FROM daily_messages
  WHERE local_day <= (SELECT value FROM meta WHERE key = 'daily_through')
 UNION ALL
-SELECT local_day, user_id, channel_id, is_bot, COUNT(*), SUM(char_count), SUM(word_count), SUM(n_attachments),
+SELECT +local_day, user_id, channel_id, is_bot, COUNT(*), SUM(char_count), SUM(word_count), SUM(n_attachments),
        SUM(deleted_ts IS NOT NULL), SUM(edited_ts IS NOT NULL)
   FROM messages WHERE local_day > COALESCE((SELECT value FROM meta WHERE key = 'daily_through'), '')
  GROUP BY local_day, user_id, channel_id, is_bot;
@@ -318,7 +319,7 @@ CREATE VIEW IF NOT EXISTS message_hours AS
 SELECT local_day, local_hour, is_bot, messages FROM daily_hours
  WHERE local_day <= (SELECT value FROM meta WHERE key = 'daily_through')
 UNION ALL
-SELECT local_day, local_hour, is_bot, COUNT(*)
+SELECT +local_day, local_hour, is_bot, COUNT(*)
   FROM messages WHERE local_day > COALESCE((SELECT value FROM meta WHERE key = 'daily_through'), '')
  GROUP BY local_day, local_hour, is_bot;
 """

@@ -366,6 +366,13 @@ class TestWrapped(ChronicleTestCase):
         self.assertEqual(queries.server_wrapped(2026), raw)
         self.assertEqual(queries.server_wrapped(2026, include_bots=True)["messages"], 14)
 
+    def test_saved_days_are_not_read_from_messages_again(self):
+        """Whatever range is asked for, messages is only searched past the last saved day."""
+        for view in ("message_days", "message_hours"):
+            plan = [r[3] for r in ChronicleDB.fetch_all(
+                f"EXPLAIN QUERY PLAN SELECT SUM(messages) FROM {view} WHERE local_day BETWEEN '2026-01-01' AND '2026-12-31'")]
+            self.assertIn("SEARCH messages USING INDEX idx_messages_local_day (local_day>?)", plan)
+
     def test_only_days_that_changed_are_added_up_again(self):
         today = date(2026, 4, 1)
         self.assertEqual(daily.refresh(today=today, pause=0), 11)
