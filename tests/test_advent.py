@@ -2528,6 +2528,11 @@ def test_naughty_nice_names_are_escaped_and_cleaned(adv, monkeypatch):
     from lib.features import advent_naughty_nice as nn
     assert nn.clean_name("  a\nb\x00c  ") == "a bc"
     assert len(nn.clean_name("x" * 100)) == nn.NAME_LEN
+    # fancy lettering drew as boxes (Oggers, 24 Dec 2026): plain letters instead, and emoji stay
+    assert nn.clean_name("\U0001d598\U0001d599\U0001d597\U0001d586\U0001d59c\U0001d578\U0001d58a\U0001d597\U0001d597\U0001d59e\U0001f353") == "strawMerry\U0001f353"
+    assert nn.clean_name("Ace \u1a33\u0b13") == "Ace"                          # letters neither face has
+    assert nn.clean_name("\u041a\u0438\u0440\u0430") == "\u041a\u0438\u0440\u0430"        # Tiny5 has Cyrillic
+    assert nn.clean_name("\u0645\u0631\u062d\u0628\u0627") == "\u0645\u0631\u062d\u0628\u0627"  # nothing would be left: kept
     es = [{"id": 1, "name": "<script>alert(1)</script>", "side": "nice"}]
     page = nn.build_html(es, cal_year=2026)
     assert "<script>alert(1)" not in page and "&lt;script&gt;" in page
