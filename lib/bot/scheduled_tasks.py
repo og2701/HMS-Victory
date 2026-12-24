@@ -765,6 +765,14 @@ def _register_client_jobs(client, scheduler):
                      args=[client], id="advent_stats", name="Advent calendar: post the day's stats",
                      coalesce=True, max_instances=1, misfire_grace_time=1800)
 
+    # New Year's Day: the finished iceberg goes to community management, then it's cleared for the new year. Every
+    # 5 minutes all day, so a restart at midnight doesn't miss it; the year's file on disk stops a second go.
+    from lib.features.iceberg_reset import new_year_tick as iceberg_new_year
+    _add_process_job(scheduler, iceberg_new_year,
+                     CronTrigger(month=1, day=1, minute="*/5", timezone="Europe/London"), args=[client],
+                     id="iceberg_new_year", name="Iceberg: post the year's and start a new one",
+                     coalesce=True, max_instances=1)
+
     # Christmas countdown in #general at 00:00 and 12:00 UK until Christmas Day. A tick every minute rather than a cron
     # at the slot, so a bot that was down at the slot still posts within half an hour of it; the last slot posted is
     # kept on disk, so a restart never posts one twice. XMAS_COUNTDOWN_ENABLED is read at run time.
