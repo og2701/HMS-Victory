@@ -2488,6 +2488,25 @@ def test_naughty_nice_placement_is_stable_and_about_half_and_half(adv, monkeypat
     assert first != [nn.list_for(u, 2026) for u in ids]                  # the salt decides, not anything they did
 
 
+def test_naughty_nice_vic_can_move_someone(adv, monkeypatch):
+    guild, nn = _nn_setup(adv, monkeypatch, live=True)
+    live = adv.load_state("live")
+    live["opens"] = {"7": {"3": 80}, "8": {"1": 60}}
+    adv.save_state(live, "live")
+    before = {u: nn.list_for(u) for u in (7, 8)}
+    other = {"naughty": "nice", "nice": "naughty"}
+    key = nn.list_key(nn.entries(_client(guild)))
+    assert not nn.moved_since(0)
+    nn.move(7, other[before[7]], "a very good drawing")
+    assert nn.list_for(7) == other[before[7]] and nn.list_for(8) == before[8]
+    assert nn.list_for(7, adv.year() + 1) == nn.list_for(7, adv.year() + 1)    # only this year's list
+    assert nn.moved_since(0) and nn.list_key(nn.entries(_client(guild))) != key
+    nn.move(7, before[7])
+    assert nn.list_for(7) == before[7]
+    with pytest.raises(ValueError):
+        nn.move(7, "lovely")
+
+
 def test_naughty_nice_lists_every_live_opener_and_no_one_else(adv, monkeypatch):
     guild, nn = _nn_setup(adv, monkeypatch, live=True)
     live = adv.load_state("live")
