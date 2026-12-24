@@ -102,9 +102,28 @@ def opener_ids(state: dict) -> list[int]:
     return sorted(int(uid) for uid, mine in (state.get("opens") or {}).items() if mine)
 
 
+def _face_has(ch: str, face: str, size: float) -> bool:
+    """Whether a pixel face has its own shape for this character, rather than its "missing" box."""
+    f = _font(face, size)
+    if f is None:
+        return True
+    shape = lambda c: (f.getmask(c).size, bytes(f.getmask(c)))
+    return shape(ch) != shape("\u0378")            # U+0378 is unassigned, so it always draws the box
+
+
+def drawable(s: str) -> str:
+    """A name in characters the scroll can draw. Fancy lettering (the bold gothic, script and full-width alphabets)
+    becomes the plain letters it stands for, and stray letters from scripts the pixel faces don't cover are left out;
+    both came out as rows of boxes. A name that's all in such a script is kept, for the system fonts to try."""
+    s = unicodedata.normalize("NFKC", s)
+    kept = "".join(ch for ch in s if ord(ch) < 0x250 or unicodedata.category(ch)[0] not in "LM" or 0xFE00 <= ord(ch) <= 0xFE0F
+                   or _face_has(ch, "tiny", 8) or _face_has(ch, "jersey", 18.6667))
+    return kept if any(ch.isalnum() for ch in kept) else s
+
+
 def clean_name(name) -> str:
-    """One line, no control characters, at most NAME_LEN characters."""
-    s = "".join(" " if ch.isspace() else ch for ch in str(name or "") if ch.isspace() or unicodedata.category(ch)[0] != "C")
+    """One line, no control characters, only what the scroll can draw, at most NAME_LEN characters."""
+    s = "".join(" " if ch.isspace() else ch for ch in drawable(str(name or "")) if ch.isspace() or unicodedata.category(ch)[0] != "C")
     s = " ".join(s.split())
     return s[:NAME_LEN] or "?"
 

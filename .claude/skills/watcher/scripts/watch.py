@@ -192,10 +192,37 @@ def addresses_vic(m):
     return direct
 
 
+PERSONAS = os.path.join("data", "watcher", "personas.json")
+
+
+def personas():
+    """Webhook personas Vic voices in watched channels (Susie, Terra, Ogita...): {"name": {"webhook_id": ..}}. Owen,
+    18 Dec 2026: keep watching for them too and reply as them when it fits."""
+    try:
+        return json.load(open(PERSONAS))
+    except (OSError, ValueError):
+        return {}
+
+
+def persona_of(m):
+    """The persona a message is aimed at: a reply to its webhook post, or its name in the text."""
+    ps = personas()
+    ref = m.get("referenced_message") or {}
+    for name, p in ps.items():
+        if ref.get("webhook_id") and ref.get("webhook_id") == str(p.get("webhook_id")):
+            return name
+    for name in ps:
+        if re.search(r"\b" + re.escape(name) + r"\b", text_of(m), re.I):
+            return name
+    return None
+
+
 def wanted(m, cid):
-    if cid in extra:  # a channel Oggers asked Vic to watch: only the watch's users, and only when aimed at Vic
+    if cid in extra and extra[cid].get("all"):  # Oggers 20 Dec 2026: an "all" watch assesses every message, no ACK there
+        return not m["author"].get("bot")
+    if cid in extra:  # a channel Oggers asked Vic to watch: only the watch's users, and only when aimed at Vic or a persona
         return not m["author"].get("bot") and (lambda us: "*" in us or m["author"]["id"] in us)({str(u) for u in extra[cid].get("users", [])}) \
-            and addresses_vic(m)
+            and (addresses_vic(m) or bool(persona_of(m)))
     if cid == DM:  # Vic's own responder answers Oggers' @mentions in DMs, so only plain messages come here
         return not m["author"].get("bot") and not mentions_vic(m)
     return not m["author"].get("bot") and (cid in pending or addresses_vic(m))
@@ -204,6 +231,8 @@ def wanted(m, cid):
 def ack(h):
     """React with ACK so the asker knows it's been seen, long before the answer is ready."""
     cid = channel_id(h["channel"])
+    if cid in extra and extra[cid].get("all"):  # no ACK reactions in an "all" watch (Oggers 20 Dec 2026)
+        return
     req = urllib.request.Request(
         f"https://discord.com/api/v10/channels/{cid}/messages/{h['id']}/reactions/{urllib.parse.quote(ACK)}/@me",
         data=b"", method="PUT", headers={"Authorization": "Bot " + os.environ["DISCORD_TOKEN"], "User-Agent": "DiscordBot (x, 1)"})
@@ -222,6 +251,8 @@ def start_typing(h):
     ends the loop. Discord shows one "Vic is typing" per channel anyway, and a hit left unanswered in a burst can't
     orphan a loop. Separate batches (parallel jobs) still keep separate loops."""
     cid = channel_id(h["channel"])
+    if cid in extra and extra[cid].get("all"):  # an "all" watch sees every line: no typing loop per hit
+        return
     os.makedirs("/tmp/vic_typing", exist_ok=True)
     # <id>.meta: channel and asker, so answering someone's later message also ends the loops of their earlier,
     # unanswered ones in that channel (card.py / react.py); a follow-up answered on its own can't orphan the first.
@@ -276,7 +307,7 @@ def poll(cid):
     for m in sorted(page, key=lambda m: int(m["id"])):
         after[cid] = m["id"]
         if wanted(m, cid):
-            hits.append(dict(brief(m), addresses_vic=addresses_vic(m), direct=direct_vic(m), channel=channel_name(cid)))
+            hits.append(dict(brief(m), addresses_vic=addresses_vic(m), direct=direct_vic(m), channel=channel_name(cid), persona=persona_of(m)))
     return hits
 
 
@@ -304,7 +335,7 @@ def check_edits(cid):
         prev = known.get(m["id"])
         known[m["id"]] = ts
         if not first and ts and ts != prev and int(m["id"]) <= int(after[cid]) and wanted(m, cid):
-            hits.append(dict(brief(m), addresses_vic=addresses_vic(m), direct=direct_vic(m), channel=channel_name(cid), edited=True))
+            hits.append(dict(brief(m), addresses_vic=addresses_vic(m), direct=direct_vic(m), channel=channel_name(cid), persona=persona_of(m), edited=True))
     for mid in sorted(known, key=int)[:-4 * EDIT_WINDOW]:  # keep a few windows' worth
         known.pop(mid, None)
     try:
