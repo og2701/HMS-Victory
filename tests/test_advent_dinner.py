@@ -228,6 +228,37 @@ def test_live_dinner_has_a_part_for_everything(dinner):
             assert all(f"ch{ord(ch)}" in s["at"] and ch in s["adv"] for ch in "".join(g["tag"]))
 
 
+def _people_file(text):
+    import os
+    from lib.features import advent_dinner_props as props
+    os.makedirs(os.path.dirname(props.path()), exist_ok=True)
+    with open(props.path(), "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def test_live_dinner_gives_people_their_own_lines(dinner):
+    import json
+    from lib.features import advent_dinner_live as live
+    lines = {"name": "x", "eat": ["Mmm ¬_¬"], "say": ["hi"], "re": ["£5"], "tap": ["yo"], "hit": "ow", "acts": [{"do": "cat", "w": "black"}]}
+    _people_file(json.dumps({"people": {"42": lines, "999": lines}, "pairs": [
+        [42, 7, ["a", "b"], None], [7, 0, ["to Vic", "é"], [1, {"do": "wave"}]], [42, 999, ["not here", "no"], None]]}))
+    people = [{"id": 7, "name": "Seven", "face": None}, None, {"id": 42, "name": "Fortytwo", "face": None}]
+    s = live.scene(people, None, 2026)
+    assert "who" not in s["guests"][0] and "who" not in s["guests"][1]
+    assert s["guests"][2]["who"] == {k: v for k, v in lines.items() if k != "name"}
+    assert s["pairs"] == [[2, 0, ["a", "b"], None], [0, -1, ["to Vic", "é"], [1, {"do": "wave"}]]]
+    assert all(f"ch{ord(c)}" in s["at"] for c in "¬_£é") and "catsit.black" in s["at"]
+
+
+@pytest.mark.parametrize("text", [None, "not json", "[]", '{"people": {"42": {}}}'])
+def test_live_dinner_without_peoples_lines_is_ordinary_dinner_talk(dinner, text):
+    from lib.features import advent_dinner_live as live
+    if text is not None:
+        _people_file(text)
+    s = live.scene([{"id": 42, "name": "x", "face": None}], None, 2026)
+    assert s["pairs"] == [] and "who" not in s["guests"][0] and "mug" in s["at"]
+
+
 def test_live_dinner_marks_the_viewer_and_keeps_empty_chairs(dinner, monkeypatch):
     from lib.features import advent_dinner_live as live
     made, real = [], live.scene
