@@ -720,7 +720,7 @@ CHATBOT_USAGE_FILE = os.path.join(JSON_DATA_DIR, "chatbot_usage.json")
 CHATBOT_CONFIG_FILE = os.path.join(JSON_DATA_DIR, "chatbot_config.json")
 CHATBOT_REPLIES_FILE = os.path.join(JSON_DATA_DIR, "chatbot_replies.json")
 IMAGE_GEN_USAGE_FILE = os.path.join(JSON_DATA_DIR, "image_gen_usage.json")
-IMAGE_GEN_DAILY_LIMIT = 10
+IMAGE_GEN_DAILY_LIMIT = 50
 IMAGE_GEN_MODEL = "gpt-image-2.5-flare"
 MESSAGE_ARCHIVE_RETENTION_DAYS = 30
 # The chronicle is the permanent, never-purged event log (messages, edits, deletes,
