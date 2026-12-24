@@ -48,10 +48,6 @@ def _snapshot(database):
             "SELECT id, user_id, principal, rate_pct, term_days, opened_ts, "
             "matures_ts, status FROM bonds ORDER BY id"
         ),
-        "notifications": db.fetch_all(
-            "SELECT user_id, category, title, body, created_at, read_at "
-            "FROM notifications ORDER BY id"
-        ),
         "pay_transfers": db.fetch_all(
             "SELECT timestamp, payer_id, recipient_id, amount "
             "FROM pay_transfers ORDER BY id"
@@ -423,7 +419,7 @@ def test_bond_maturity_rolls_back_state_when_credit_ledger_fails():
         assert _total_supply(database) == TOTAL_SUPPLY
 
 
-def test_successful_bond_maturity_commits_payout_state_and_notice():
+def test_successful_bond_maturity_commits_payout_and_state():
     with tempfile.TemporaryDirectory() as tmpdir:
         economy, _, database = _fresh_economy(tmpdir)
         import config
@@ -459,10 +455,6 @@ def test_successful_bond_maturity_commits_payout_state_and_notice():
         # 250 for 3 days at the 3-day first-tier rate (1% = 100 bp) pays 2 interest.
         assert bonds.bond_interest(bond) == 250 * config.BOND_TERMS_BP[3][0] // 10000
         assert economy.get_bb(user_id) == 1_000 + bonds.bond_interest(bond)
-        assert database.DatabaseManager.fetch_one(
-            "SELECT category, title FROM notifications WHERE user_id = ?",
-            (str(user_id),),
-        ) == ("economy", "Bond matured")
         assert _total_supply(database) == TOTAL_SUPPLY
 
 

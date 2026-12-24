@@ -337,11 +337,6 @@ def test_active_join_reports_quarantine_success_and_missing_role_failure(monkeyp
     anti_raid.set_anti_raid_status(True)
     monkeypatch.setattr(anti_raid, "record_recent_join", lambda _member: None)
     monkeypatch.setattr(anti_raid, "mark_join_quarantined", lambda _user_id: None)
-    monkeypatch.setattr(
-        anti_raid,
-        "_persist_moderation_notice",
-        lambda *_args, **_kwargs: None,
-    )
 
     async def no_log(_guild, _message):
         return None
@@ -390,7 +385,6 @@ def test_member_join_never_grants_normal_role_for_any_active_outcome(monkeypatch
 def test_member_join_quarantines_if_protection_activates_before_normal_role(monkeypatch, tmp_path):
     _isolated_state(monkeypatch, tmp_path)
     member = _JoinMember(42, object())
-    monkeypatch.setattr(anti_raid, "_persist_moderation_notice", lambda *_args: None)
     async def initially_inactive(_member):
         return anti_raid.AntiRaidJoinOutcome(False, False)
 
@@ -802,7 +796,6 @@ class _EnforcementMember(_Member):
 
 def _enforcement_env(monkeypatch, tmp_path, *, active=True):
     _isolated_state(monkeypatch, tmp_path)
-    monkeypatch.setattr(anti_raid, "_persist_moderation_notice", lambda *_args: None)
     monkeypatch.setattr(anti_raid, "_log_action", AsyncMock())
     monkeypatch.setattr(anti_raid, "get_join_watch_state", lambda: {"enabled": False, "context": "Test brief"})
     anti_raid.set_anti_raid_status(active, mode=anti_raid.MODE_QUARANTINE_ONLY)

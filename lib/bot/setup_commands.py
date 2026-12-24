@@ -47,7 +47,6 @@ from commands.economy.three_card_poker import handle_tcp_command
 from commands.economy.casino import handle_casino_command
 from commands.economy.casino_stats import handle_casino_stats_command
 from commands.moderation.anti_raid import open_anti_raid_control
-from commands.social.inbox import handle_inbox_command
 
 
 def _usage_channel_label(interaction) -> str:
@@ -334,10 +333,6 @@ def define_commands(tree, client):
         async def wrapped_command(interaction: Interaction):
             from commands.social.wrapped import handle_wrapped_command
             await handle_wrapped_command(interaction)
-
-    @command("inbox", "Open your private notification inbox")
-    async def inbox_command(interaction: Interaction):
-        await handle_inbox_command(interaction)
 
     @command("leaderboard", "Displays a paginated leaderboard of top XP holders (in increments of 30).")
     async def leaderboard_command(interaction: Interaction):

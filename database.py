@@ -1126,30 +1126,8 @@ def init_db():
         c.execute('CREATE INDEX IF NOT EXISTS idx_bonds_user ON bonds(user_id)')
         c.execute('CREATE INDEX IF NOT EXISTS idx_bonds_status ON bonds(status)')
 
-        # Durable user notifications: producers persist here before attempting a
-        # best-effort DM, so closed DMs and transient Discord failures do not lose
-        # important bond, shop, badge, or moderation outcomes.
-        c.execute('''
-            CREATE TABLE IF NOT EXISTS notifications (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id TEXT NOT NULL,
-                category TEXT NOT NULL,
-                title TEXT NOT NULL,
-                body TEXT NOT NULL,
-                jump_url TEXT,
-                created_at INTEGER NOT NULL,
-                read_at INTEGER
-            )
-        ''')
-        c.execute('''
-            CREATE INDEX IF NOT EXISTS idx_notifications_user_created
-            ON notifications(user_id, created_at)
-        ''')
-        c.execute('''
-            CREATE INDEX IF NOT EXISTS idx_notifications_user_read
-            ON notifications(user_id, read_at)
-        ''')
-        
+        # The notifications table is no longer created or used: /inbox was removed. An existing
+        # table and its rows are left in place.
         c.execute('''
             CREATE TABLE IF NOT EXISTS iceberg (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -524,26 +524,6 @@ async def award_badge_with_notify(client, user_id: int, badge_id: str, reward=No
 
         badge_name, badge_desc, badge_icon, badge_rarity = badge_info
 
-        # Keep the durable inbox independent of Discord delivery. A failed inbox
-        # write is logged, but must never suppress the existing channel log or DM.
-        try:
-            from lib.features.inbox import create_notification
-
-            reward_text = (
-                f"+{reward_paid:,} UKPence" if reward_paid else "No UKPence reward"
-            )
-            create_notification(
-                user_id=user_id,
-                category="badge",
-                title=f"Badge earned: {badge_name}",
-                body=f"{badge_desc}\nReward: {reward_text}",
-            )
-        except Exception:
-            logger.error(
-                f"Badge inbox notification failed for {user_id}/{badge_id}",
-                exc_info=True,
-            )
-
         # Log to bot-usage-log
         log_channel = client.get_channel(CHANNELS.BOT_USAGE_LOG)
         user_mention = f"<@{user_id}>"

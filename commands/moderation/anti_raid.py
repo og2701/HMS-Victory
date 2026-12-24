@@ -764,23 +764,6 @@ async def _log_action(guild: discord.Guild, message: str) -> None:
             logger.warning("Could not write anti-raid audit event: %s", exc)
 
 
-def _persist_moderation_notice(user_id: int, title: str, body: str) -> None:
-    """Best-effort durable notice; never store raid evidence or matched content."""
-    try:
-        from lib.features.inbox import create_notification
-
-        create_notification(
-            user_id,
-            category="moderation",
-            title=title,
-            body=body,
-        )
-    except Exception:
-        # Enforcement already succeeded. Keep the Discord path available while
-        # surfacing the notification failure to operators.
-        logger.exception("Could not persist moderation inbox notice for %s", user_id)
-
-
 def _failure_summary(failures: Iterable[str]) -> str:
     failures = list(failures)
     if not failures:
@@ -1338,11 +1321,6 @@ class ReleaseButton(discord.ui.Button):
                 if not await release_quarantined_member(member, interaction.user):
                     continue
                 released.append(member_id)
-                _persist_moderation_notice(
-                    member_id,
-                    "Quarantine released",
-                    "A staff member released your anti-raid quarantine and granted normal membership.",
-                )
             except (discord.Forbidden, discord.HTTPException, ValueError, OSError) as exc:
                 failed.append(f"{member.display_name}: {exc}")
         if released:
@@ -1592,10 +1570,6 @@ async def _quarantine_member_locked(member: discord.Member) -> AntiRaidJoinOutco
         mark_join_quarantined(member.id)
     except Exception:
         logger.exception("Could not update anti-raid quarantine state for %s", member.id)
-    _persist_moderation_notice(
-        member.id, "Anti-raid quarantine applied",
-        "You were placed in the temporary quarantine role because anti-raid protection was active when you joined.",
-    )
     await _log_action(
         member.guild, f"🛡️ Anti-raid quarantined {member} ({member.id}) on join or enforcement retry.",
     )
