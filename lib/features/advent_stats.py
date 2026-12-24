@@ -33,6 +33,7 @@ KIND_LABELS = {"ukp": "🪙 UKPence", "holly_ivy": "🌿 a festive role colour",
                "krampus": "😈 Krampus, to pass on by replying",
                "secret_message": "🤫 a secret message to send someone",
                "naughty_nice": "📜 Santa's naughty or nice list",
+               "dinner": "🍽️ Christmas dinner",
                "cracker": "🎄 a Christmas cracker to pull with someone"}
 
 
@@ -231,6 +232,10 @@ def stats_text(s: dict, names: dict, late: bool = False) -> str:
     elif s["kind"] == "naughty_nice":
         lines.append(f"Of them, Santa put **{s.get('nice', 0):,}** on the nice list and **{s.get('naughty', 0):,}** "
                      "on the naughty list.")
+        if s["paid"]:
+            lines.append(paid + ".")
+    elif s["kind"] == "dinner":
+        lines.append(f"**{s['count'] - s['fallbacks']:,}** came to Christmas dinner.")
         if s["paid"]:
             lines.append(paid + ".")
     elif s["kind"] == "krampus":

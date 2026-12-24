@@ -53,6 +53,9 @@
              fixed hash (nothing they did), drawn as a pixel-art scroll with the opener's name highlighted
              (lib/features/advent_naughty_nice.py; /advent/naughty-nice/<day> in the activity). Nothing posted,
              no UKPence.
+  dinner     a seat at Christmas dinner: one pixel-art picture of everyone who's opened a window this month, each with
+             a place card and a dish they brought (lib/features/advent_dinner.py; /advent/dinner/<day> in the
+             activity). Nothing posted, no role, no UKPence.
   cracker    a Christmas cracker the opener pulls with a member they pick (not themself, not a bot, never the same two
              twice on the door's day). A coin flip: the winner gets the usual UKP roll, the loser a groaner of a joke
              (lib/features/advent_cracker.py: the jokes, no repeats, the pull). The partner is DMed their half.
@@ -146,6 +149,9 @@ async def grant(client, user_id: int, day: int, kind: str, amount: int, already:
     if kind == "naughty_nice":
         from lib.features import advent_naughty_nice
         return await advent_naughty_nice.grant(client, user_id, day)
+    if kind == "dinner":
+        from lib.features import advent_dinner
+        return await advent_dinner.grant(client, user_id, day)
     if kind == "cracker":
         from lib.features import advent_cracker
         return await advent_cracker.grant(client, user_id, day)

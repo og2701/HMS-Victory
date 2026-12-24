@@ -5,7 +5,7 @@ advent_web.py, a 3D calendar), and gets what's behind it: a random 50 to 100 UKP
 amounts far likelier than big ones, or the day's reward from config.ADVENT_DOOR_REWARDS (the Holly
 and Ivy role colour for a couple of days, a gift of UKPence or Shutcoins to give another member, a Vic pass, a face on the server
 banner for the day, a choice of Shutcoins or UKPence, their most-reacted message of the year framed in a
-gallery, or Santa's naughty or nice list; lib/features/advent_rewards.py). Everything is decided here, on the server; the page only draws it. A window can
+gallery, Santa's naughty or nice list, or a seat at Christmas dinner; lib/features/advent_rewards.py). Everything is decided here, on the server; the page only draws it. A window can
 only be opened on its own day: earlier days stay shut and later ones stay locked. Opening every
 window from config.ADVENT_FIRST_DAY to the 25th earns the Christmas badge (or, with
 ADVENT_BADGE_RULE = "christmas", just opening the 25th does). Only ADVENT_ALLOWED_USERS get in
@@ -181,7 +181,7 @@ def expected_prize() -> float:
 
 # What can be behind a door (config.ADVENT_DOOR_REWARDS maps day -> kind; lib/features/advent_rewards.py).
 DOOR_KINDS = ("ukp", "holly_ivy", "gift", "vic_pass", "banner", "choice", "gift_shutcoins", "museum", "snowball",
-              "coal", "krampus", "secret_message", "naughty_nice", "cracker")
+              "coal", "krampus", "secret_message", "naughty_nice", "cracker", "dinner")
 PAYS_OPENER = {"ukp"}                    # the rolled prize goes to whoever opened it
 ROLLS_UKP = PAYS_OPENER | {"gift"}       # a gift rolls a prize too, but it goes to someone else
 GIFT_KINDS = {"gift", "gift_shutcoins"}  # the opener gives it to someone else; gift_shutcoins rolls Shutcoins on giving
@@ -711,6 +711,8 @@ async def open_window(interaction: discord.Interaction, day: int) -> None:
         image = await _museum_png(interaction.client, interaction.user.id, day)
     if r["kind"] == "naughty_nice" and "list" in r["data"]:
         image = await _naughty_nice_png(interaction.client, interaction.user.id)
+    if r["kind"] == "dinner" and "guests" in r["data"]:
+        image = await _dinner_png(interaction.client, interaction.user.id, day)
     await _send_reveal(interaction, day, r["amount"], r["outcome"], extra, r["kind"], r["text"], image)
     if r["kind"] in GIFT_KINDS and not r["data"].get("to"):
         await interaction.followup.send("🎁 Who's getting it?", view=GiftView(interaction.user.id, day),
@@ -751,6 +753,16 @@ async def _naughty_nice_png(client, user_id: int) -> Optional[bytes]:
         return await advent_naughty_nice.render_png(client, user_id)
     except Exception:
         log.exception("advent: naughty or nice list failed for %s", user_id)
+        return None
+
+
+async def _dinner_png(client, user_id: int, day: int) -> Optional[bytes]:
+    """The Christmas dinner with this member's place card marked, or None if it can't be drawn just now."""
+    try:
+        from lib.features import advent_dinner
+        return await advent_dinner.render_png(client, user_id, day)
+    except Exception:
+        log.exception("advent: dinner picture failed for %s", user_id)
         return None
 
 
@@ -1129,6 +1141,9 @@ def view_for(user_id: int, now: Optional[dt.datetime] = None) -> dict:
             if r.get("kind") == "naughty_nice" and not r.get("fallback"):
                 from lib.features.advent_naughty_nice import view as nn_view
                 w.update(nn_view(user_id))                                          # the picture: /advent/naughty-nice/<day>
+            if r.get("kind") == "dinner" and not r.get("fallback"):
+                from lib.features.advent_dinner import view as dinner_view
+                w.update(dinner_view(user_id, day))                                 # the picture: /advent/dinner/<day>
             if r.get("kind") == "secret_message" and not r.get("fallback"):
                 from lib.features.advent_secret import secret_view
                 w.update(secret_view(r))
