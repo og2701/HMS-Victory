@@ -1057,6 +1057,7 @@ def test_banner_open_pays_nothing_and_queues_the_face(adv, monkeypatch):
     paid = []
     monkeypatch.setattr(adv, "_pay", lambda *a: paid.append(a) or True)
     ab, guild, client = _banner_setup(adv, monkeypatch)
+    monkeypatch.setattr(ab.time, "time", lambda: _at(ab, 5, 12))
     r = _run(adv.open_door(client, 42, 5))
     assert r["outcome"] == "opened" and r["kind"] == "banner" and paid == []
     assert r["data"]["banner"] == "soon" and "server banner" in r["text"]
@@ -1905,6 +1906,7 @@ DAY13 = UK.localize(dt.datetime(2026, 12, 13, 15, 0)).timestamp()
 def _krampus_setup(adv, monkeypatch, live=True):
     import config
     from lib.features import advent_rewards
+    monkeypatch.setattr(advent_rewards.time, "time", lambda: DAY13)
     monkeypatch.setattr(config, "ADVENT_DOOR_REWARDS", {13: "krampus"})
     monkeypatch.setattr(config, "ADVENT_KRAMPUS_ROLE", 777)
     monkeypatch.setattr(config, "ADVENT_KRAMPUS_REPLY_MINS", 5)

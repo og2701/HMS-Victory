@@ -280,18 +280,14 @@ HARD = datetime.date(2026, 8, 1)             # first day of the tightened 6x6 er
 def test_a_rules_change_never_alters_a_live_puzzle():
     """The whole point of date-gating. Someone mid-solve on the old rules must keep the
     old grid AND the old payout, however much the new set tightens things."""
-    import subprocess
-    v1 = json.loads(subprocess.check_output(
-        ["git", "show", "c3fde93:data/words/crosswords.json"], cwd=ROOT))
-    epoch = datetime.date(2024, 1, 1)
-    d = epoch
-    while d < HARD:
-        want = v1[(d - epoch).days % len(v1)]
-        got = X._todays_puzzle(d)
-        assert [e["answer"] for e in want["entries"]] == [e["answer"] for e in got["entries"]], d
+    # answers sampled every 29 days from the set that shipped before the change
+    legacy = json.load(open(os.path.join(ROOT, "tests", "data", "crossword_legacy_answers.json"), encoding="utf-8"))
+    for day, want in legacy.items():
+        d = datetime.date.fromisoformat(day)
+        assert d < HARD
+        assert want == [e["answer"] for e in X._todays_puzzle(d)["entries"]], d
         assert X.rules(d)["rewards"][0] == 250, d
         assert X.rules(d)["size"] == 5, d
-        d += datetime.timedelta(days=29)      # sample the era rather than all 900 days
 
 
 def test_the_new_set_is_bigger_harder_and_cheaper():

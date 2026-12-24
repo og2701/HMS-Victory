@@ -16,26 +16,10 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
 
-      - name: Install test dependencies
-        # Only the deps the logic tests actually import (discord.py pulls aiohttp).
-        # The full requirements.txt (selenium/Chrome) isn't needed for these.
-        run: pip install pytest discord.py Pillow pytz
+      - name: Install dependencies
+        run: pip install -r requirements.txt pytest pytest-asyncio
 
-      - name: Run economy + safety + logic tests
-        run: >-
-          pytest
-          tests/test_economy_invariant.py
-          tests/test_economy_atomicity.py
-          tests/test_lifecycle_safety.py
-          tests/test_wrapped.py
-          tests/test_wrapped_sharing.py
-          tests/test_anti_raid.py
-          tests/test_moderation_text.py
-          tests/test_americanisms.py
-          tests/test_roast_prompt.py
-          tests/test_roasts.py
-          tests/test_glazes.py
-          tests/test_persona_control.py
-          tests/test_watcher_typing.py
-          -v
+      - name: Run every test
+        run: pytest
