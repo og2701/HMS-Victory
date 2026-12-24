@@ -260,8 +260,7 @@ class TestIcebergApproval(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(DatabaseManager, "fetch_one", side_effect=mock_fetch_one), \
              patch.object(DatabaseManager, "execute", side_effect=mock_execute), \
-             patch("commands.creative.iceberg.add_to_iceberg.add_iceberg_text", mock_add_iceberg), \
-             patch("lib.economy.shop_items._store_shop_notice"):
+             patch("commands.creative.iceberg.add_to_iceberg.add_iceberg_text", mock_add_iceberg):
 
             await view.approve_button.callback(interaction)
 
