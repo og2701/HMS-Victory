@@ -58,7 +58,10 @@ class AClient(discord.Client):
         self._prediction_backfill_done = False  # on_ready button-backfill runs once per process
         self._ready_initialisation_state = "pending"
         self._scheduler_jobs_registered = False
-        self.scheduler = AsyncIOScheduler()
+        # APScheduler's default grace is 1 second, so any job due while the event loop was busy for longer was silently
+        # skipped (the booster bonus and the winter rank colours at midnight on 25 Dec 2026). Late runs still happen now,
+        # and several missed runs of one job become a single run.
+        self.scheduler = AsyncIOScheduler(job_defaults={"misfire_grace_time": 300, "coalesce": True})
         self.image_cache = {}
         self.stage_events=set()
         self.stage_join_times={}
