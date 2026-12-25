@@ -6,8 +6,8 @@
   recolour every role in ROLES, staff and booster/VIP alike.
 - Booster and VIP days: New Year (31 Dec to 2 Jan), Valentine's (12 to 15 Feb), St David's (1 Mar), St George's
   (23 Apr), Bonfire Night (5 Nov) and St Andrew's (30 Nov) recolour Server Booster and VIP only (and Honourary Brit, below).
-- Honourary Brit wears Server Booster's colours on every holiday, and its own the rest of the year (Hadidas, 25 Dec
-  2026). In autumn (Sep to Nov) its own colours are the pigs in blankets ones (Oggers, 14 Dec 2026).
+- Honourary Brit wears the pigs in blankets colours all autumn, Sep to Nov (Oggers, 14 Dec 2026), holidays included.
+  The rest of the year it matches Server Booster on holidays and has its own otherwise (Hadidas, 25 Dec 2026).
 - Outside those, every role has its usual colours (NORMAL).
 
 A role can have a gradient (primary to secondary colour, Discord's enhanced role colours) or one solid colour. If two
@@ -82,7 +82,8 @@ NORMAL: Dict[str, Colours] = {
     "dep_engineering": ("#8C9EFF", "#DDE3FF"), "dep_diplomacy": ("#05DBE9", "#CDF7FA"),
     "dep_art": ("#618E3E", "#A0BB8B"),
 }
-# roles whose usual colours change with the season (see seasonal_rank_colours.season_for); a holiday still wins
+# roles whose usual colours change with the season (see seasonal_rank_colours.season_for); a holiday that
+# covers the role still wins
 SEASONAL: Dict[str, Dict[str, Colours]] = {
     "honourary": {"autumn": ("#C8553D", "#F2C46B")},  # pigs in blankets, the pastry one (Oggers, 14 Dec 2026)
 }
@@ -181,10 +182,14 @@ def _add_deputies() -> None:
                 h["colours"][dep] = (s or p, dull(cabinet[0]))
 
 
+AUTUMN_HOLIDAYS = ("halloween", "bonfire", "st_andrews")
+
+
 def _add_honourary() -> None:
-    """Honourary Brit matches Server Booster on every holiday."""
+    """Honourary Brit matches Server Booster on holidays, except the autumn ones: it keeps its autumn colours then."""
     for h in HOLIDAYS:
-        h["colours"]["honourary"] = h["colours"]["booster"]
+        if h["key"] not in AUTUMN_HOLIDAYS:
+            h["colours"]["honourary"] = h["colours"]["booster"]
 
 
 _add_deputies()
