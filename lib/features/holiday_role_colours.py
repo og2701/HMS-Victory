@@ -7,7 +7,7 @@
 - Booster and VIP days: New Year (31 Dec to 2 Jan), Valentine's (12 to 15 Feb), St David's (1 Mar), St George's
   (23 Apr), Bonfire Night (5 Nov) and St Andrew's (30 Nov) recolour Server Booster and VIP only (and Honourary Brit, below).
 - Honourary Brit wears Server Booster's colours on every holiday, and its own the rest of the year (Hadidas, 25 Dec
-  2026).
+  2026). In autumn (Sep to Nov) its own colours are the pigs in blankets ones (Oggers, 14 Dec 2026).
 - Outside those, every role has its usual colours (NORMAL).
 
 A role can have a gradient (primary to secondary colour, Discord's enhanced role colours) or one solid colour. If two
@@ -34,6 +34,7 @@ import pytz
 import config
 from config import CHANNELS, GUILD_ID
 from lib.core.file_operations import atomic_write_json
+from lib.features.seasonal_rank_colours import season_for
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +81,10 @@ NORMAL: Dict[str, Colours] = {
     "dep_moderation": ("#2A73E5", "#72B0EA"), "dep_community": ("#9D52D9", "#D7C3EE"),
     "dep_engineering": ("#8C9EFF", "#DDE3FF"), "dep_diplomacy": ("#05DBE9", "#CDF7FA"),
     "dep_art": ("#618E3E", "#A0BB8B"),
+}
+# roles whose usual colours change with the season (see seasonal_rank_colours.season_for); a holiday still wins
+SEASONAL: Dict[str, Dict[str, Colours]] = {
+    "honourary": {"autumn": ("#C8553D", "#F2C46B")},  # pigs in blankets, the pastry one (Oggers, 14 Dec 2026)
 }
 # each Deputy follows its Minister on holidays: see _add_deputies below
 DEPUTY_OF = {"dep_moderation": "moderation", "dep_community": "community", "dep_engineering": "engineering",
@@ -216,6 +221,7 @@ def active_holidays(day: dt.date) -> List[str]:
 def plan_for(day: dt.date) -> Dict[str, Tuple[Colours, Optional[str]]]:
     """Every role's colours for `day` and the holiday giving them (None for the usual colours)."""
     plan = {}
+    season = season_for(day)
     active = [HOLIDAY_BY_KEY[k] for k in active_holidays(day)]
     for key in ROLES:
         source = next((h for h in active if key in h["colours"]), None)
@@ -223,7 +229,7 @@ def plan_for(day: dt.date) -> Dict[str, Tuple[Colours, Optional[str]]]:
             primary, secondary = source["colours"][key]
             plan[key] = ((primary, secondary or shine(primary)), source["key"])  # no solid colours on holidays
         else:
-            plan[key] = (NORMAL[key], None)
+            plan[key] = (SEASONAL.get(key, {}).get(season, NORMAL[key]), None)
     return plan
 
 

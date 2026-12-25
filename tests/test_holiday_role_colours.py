@@ -187,6 +187,17 @@ def test_honourary_brit_matches_booster_on_holidays_only():
     assert H.plan_for(dt.date(2027, 1, 20))["honourary"] == (("#AB00BE", "#FFDBDC"), None)
 
 
+def test_honourary_brit_wears_pigs_in_blankets_in_autumn_except_on_holidays():
+    pigs = (("#C8553D", "#F2C46B"), None)
+    for day in ((2027, 9, 1), (2027, 10, 1), (2027, 11, 3), (2027, 11, 29)):
+        assert H.plan_for(dt.date(*day))["honourary"] == pigs
+    for day in ((2027, 8, 31), (2027, 12, 1)):
+        assert H.plan_for(dt.date(*day))["honourary"] == (H.NORMAL["honourary"], None)
+    for day in ((2027, 10, 31), (2027, 11, 5), (2027, 11, 30)):
+        plan = H.plan_for(dt.date(*day))
+        assert plan["honourary"] == plan["booster"] and plan["honourary"][1]
+
+
 def test_christmas_moderation_colours():
     plan = H.plan_for(dt.date(2027, 12, 25))
     assert plan["moderation"][0] == ("#C47D3B", "#5646FF")
