@@ -8,10 +8,12 @@ import asyncio
 import io
 import os
 import sys
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from lib.bot import backup_manager as bm
+from lib.core.file_operations import ATOMIC_TMP_PREFIX
 
 
 class _FakeChannel:
@@ -73,3 +75,18 @@ def test_restore_scan_reaches_past_a_day_of_five_minute_json_backups():
     never once inside the window it was searched in."""
     json_backups_per_day = 24 * 60 / 5
     assert bm.DB_RESTORE_SCAN_LIMIT > json_backups_per_day * 7
+
+
+def test_json_backup_skips_in_flight_temp_files(tmp_path, monkeypatch):
+    """25 Dec 2026: the hourly backup died when a balance snapshot's temp file was renamed mid-zip."""
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "balance_snapshots"
+    folder.mkdir()
+    (folder / "ukpence_balances_2026-12-24.json").write_text("{}")
+    # Listed by the walk but gone by the time it's read, like a temp file mid-rename.
+    (folder / f"{ATOMIC_TMP_PREFIX}azdti_qb.json").symlink_to(folder / "gone.json")
+
+    buf = bm._zip_json_dirs_to_buffer(["balance_snapshots"])
+
+    with zipfile.ZipFile(buf) as archive:
+        assert archive.namelist() == ["balance_snapshots/ukpence_balances_2026-12-24.json"]

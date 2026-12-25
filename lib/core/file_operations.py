@@ -5,6 +5,10 @@ from typing import Any
 from functools import lru_cache
 from config import PERSISTENT_VIEWS_FILE, WEBHOOK_DELETIONS_FILE, WHITELIST_FILE
 
+# In-flight atomic_write_json files. They vanish at any moment, so anything walking the JSON
+# folders (the backups) must skip names that start with this.
+ATOMIC_TMP_PREFIX = ".tmp-"
+
 def atomic_write_json(filename: str, data: Any, indent: int = None) -> None:
     """Write JSON durably: serialise to a temp file in the same directory, fsync,
     then os.replace() over the target. A crash mid-write can never leave a
@@ -14,7 +18,7 @@ def atomic_write_json(filename: str, data: Any, indent: int = None) -> None:
     """
     target_dir = os.path.dirname(os.path.abspath(filename))
     os.makedirs(target_dir, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(dir=target_dir, prefix=".tmp-", suffix=".json")
+    fd, tmp_path = tempfile.mkstemp(dir=target_dir, prefix=ATOMIC_TMP_PREFIX, suffix=".json")
     try:
         with os.fdopen(fd, "w") as f:
             json.dump(data, f, indent=indent)

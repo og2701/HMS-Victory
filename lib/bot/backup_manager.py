@@ -13,6 +13,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from config import *
+from lib.core.file_operations import ATOMIC_TMP_PREFIX
 
 logger = logging.getLogger(__name__)
 MAX_PART_SIZE = 8 * 1024 * 1024
@@ -71,13 +72,16 @@ def _zip_folder_to_buffer(folder_path) -> io.BytesIO:
 
 
 def _zip_json_dirs_to_buffer(present_dirs) -> io.BytesIO:
-    """Zip the .json files under each present dir into an in-memory buffer (worker thread)."""
+    """Zip the .json files under each present dir into an in-memory buffer (worker thread).
+
+    Skips atomic_write_json's temp files: one renamed away between the walk and the read used to
+    fail the whole backup, and one caught half-written would make the restore reject the archive."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zipf:
         for folder in present_dirs:
             for root, _, files in os.walk(folder):
                 for f in files:
-                    if not f.endswith(".json"):
+                    if not f.endswith(".json") or f.startswith(ATOMIC_TMP_PREFIX):
                         continue
                     full = os.path.join(root, f)
                     zipf.write(full, os.path.relpath(full, start="."))
