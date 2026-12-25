@@ -110,10 +110,10 @@ def test_windows():
 def test_every_holiday_covers_known_roles():
     for h in H.HOLIDAYS:
         assert set(h["colours"]) <= set(H.ROLES), h["key"]
-        if h["key"] in ("halloween", "christmas", "easter"):
-            assert set(h["colours"]) == set(H.ROLES), h["key"]
-        else:
-            assert set(h["colours"]) == set(H.BOOSTER_VIP), h["key"]
+        covers = set(H.ROLES if h["key"] in ("halloween", "christmas", "easter") else H.BOOSTER_VIP)
+        if h["key"] in H.AUTUMN_HOLIDAYS:
+            covers -= {"honourary"}  # keeps its autumn colours
+        assert set(h["colours"]) == covers, h["key"]
     assert set(H.NORMAL) == set(H.ROLES)
 
 
@@ -183,19 +183,19 @@ def test_deputies_follow_their_ministry_on_holidays():
 
 def test_honourary_brit_matches_booster_on_holidays_only():
     for h in H.HOLIDAYS:
-        assert h["colours"]["honourary"] == h["colours"]["booster"], h["key"]
+        if h["key"] in H.AUTUMN_HOLIDAYS:
+            assert "honourary" not in h["colours"], h["key"]
+        else:
+            assert h["colours"]["honourary"] == h["colours"]["booster"], h["key"]
     assert H.plan_for(dt.date(2027, 1, 20))["honourary"] == (("#AB00BE", "#FFDBDC"), None)
 
 
-def test_honourary_brit_wears_pigs_in_blankets_in_autumn_except_on_holidays():
+def test_honourary_brit_wears_pigs_in_blankets_all_autumn():
     pigs = (("#C8553D", "#F2C46B"), None)
-    for day in ((2027, 9, 1), (2027, 10, 1), (2027, 11, 3), (2027, 11, 29)):
+    for day in ((2027, 9, 1), (2027, 10, 1), (2027, 10, 31), (2027, 11, 5), (2027, 11, 30)):
         assert H.plan_for(dt.date(*day))["honourary"] == pigs
     for day in ((2027, 8, 31), (2027, 12, 1)):
         assert H.plan_for(dt.date(*day))["honourary"] == (H.NORMAL["honourary"], None)
-    for day in ((2027, 10, 31), (2027, 11, 5), (2027, 11, 30)):
-        plan = H.plan_for(dt.date(*day))
-        assert plan["honourary"] == plan["booster"] and plan["honourary"][1]
 
 
 def test_christmas_moderation_colours():
