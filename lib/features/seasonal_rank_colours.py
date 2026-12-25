@@ -1,6 +1,7 @@
 """The 20 chat level roles (Serf to Royal Duke) change colour with the seasons, by UK month: winter Dec to Feb,
 spring Mar to May, summer Jun to Aug, autumn Sep to Nov. The palettes are Hadidas's, agreed in #cabinet on
-3-4 November 2026 (his message 1567151094646181991, approved by Dmze and Oggers), each listed Serf first.
+3-4 November 2026 (his message 1567151094646181991, approved by Dmze and Oggers), each listed Serf first. The Member
+role wears Serf's colour in every season, as it did before the seasons (Hadidas, 25 Dec 2026).
 
 Behind config.SEASONAL_RANK_COLOURS_ENABLED. It runs at 00:00 UK on the first day of each season and once soon
 after boot, since a cron that comes round while the bot is down is skipped and would leave the wrong season up for
@@ -20,7 +21,7 @@ import discord
 import pytz
 
 import config
-from config import CHANNELS, GUILD_ID
+from config import CHANNELS, GUILD_ID, ROLES
 from lib.core.constants import CHAT_LEVEL_ROLE_THRESHOLDS
 from lib.core.file_operations import atomic_write_json
 
@@ -28,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 UK = pytz.timezone("Europe/London")
 STATE = os.path.join("data", "json", "seasonal_rank_colours.json")
-# between role edits, to stay well clear of the role-edit rate limit (a switch is 20 edits)
+# between role edits, to stay well clear of the role-edit rate limit (a switch is 21 edits)
 PAUSE = 1.0
 
 PALETTES = {
@@ -52,6 +53,12 @@ ANNOUNCE = {"spring": "🌸 Spring rank colours are on", "summer": "☀️ Summe
 
 SEASON_BY_MONTH = {12: "winter", 1: "winter", 2: "winter", 3: "spring", 4: "spring", 5: "spring",
                    6: "summer", 7: "summer", 8: "summer", 9: "autumn", 10: "autumn", 11: "autumn"}
+
+
+def role_colours(name: str) -> list[tuple[int, str]]:
+    """(role id, colour) for Member and every level role under a palette. Member matches Serf, the first level."""
+    palette = PALETTES[name]
+    return [(ROLES.MEMBER, palette[0])] + [(rid, code) for (_, rid), code in zip(CHAT_LEVEL_ROLE_THRESHOLDS, palette)]
 
 
 def season_for(day: dt.date) -> str:
@@ -89,7 +96,7 @@ async def apply_seasonal_rank_colours(client, today: dt.date | None = None, enab
         return None
 
     changed = failed = 0
-    for (_, role_id), code in zip(CHAT_LEVEL_ROLE_THRESHOLDS, PALETTES[name]):
+    for role_id, code in role_colours(name):
         role = guild.get_role(role_id)
         if role is None:
             logger.warning("seasonal colours: level role %s not found", role_id)

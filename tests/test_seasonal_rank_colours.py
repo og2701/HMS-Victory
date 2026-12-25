@@ -46,7 +46,7 @@ class Channel:
 class Guild:
     def __init__(self, palette):
         self.edits, self.log, self.cabinet = [], Channel(), Channel()
-        self.roles = {rid: Role(rid, hexint(c), self.edits) for (_, rid), c in zip(CHAT_LEVEL_ROLE_THRESHOLDS, S.PALETTES[palette])}
+        self.roles = {rid: Role(rid, hexint(c), self.edits) for rid, c in S.role_colours(palette)}
 
     def get_role(self, rid):
         return self.roles.get(rid)
@@ -102,16 +102,23 @@ def test_palettes_have_a_valid_colour_for_every_level_role():
     assert (S.PALETTES["original"][0], S.PALETTES["original"][-1]) == ("#6D001A", "#FF8400")
 
 
+def test_member_wears_serfs_colour_in_every_season():
+    for name, codes in S.PALETTES.items():
+        colours = dict(S.role_colours(name))
+        assert len(colours) == 21
+        assert colours[config.ROLES.MEMBER] == colours[config.ROLES.SERF] == codes[0]
+
+
 def test_a_season_change_edits_only_the_roles_that_differ_then_nothing():
     guild = Guild("original")
     rid = CHAT_LEVEL_ROLE_THRESHOLDS[5][1]
     guild.roles[rid].colour = Colour(hexint(S.PALETTES["winter"][5]))  # already right
-    assert run(guild, (2026, 12, 1), True) == ("winter", 19, 0)
+    assert run(guild, (2026, 12, 1), True) == ("winter", 20, 0)
     assert rid not in [e[0] for e in guild.edits]
-    assert all(r.colour.value == hexint(c) for r, c in zip(guild.roles.values(), S.PALETTES["winter"]))
-    assert guild.log.sent == ["🎨 Rank roles: winter colours applied (19 changed)"]
+    assert all(r.colour.value == hexint(c) for r, (_, c) in zip(guild.roles.values(), S.role_colours("winter")))
+    assert guild.log.sent == ["🎨 Rank roles: winter colours applied (20 changed)"]
     assert run(guild, (2026, 12, 15), True) == ("winter", 0, 0)
-    assert len(guild.edits) == 19 and len(guild.log.sent) == 1
+    assert len(guild.edits) == 20 and len(guild.log.sent) == 1
 
 
 def test_flag_off_and_never_on_does_nothing():
@@ -123,9 +130,9 @@ def test_flag_off_and_never_on_does_nothing():
 def test_flag_off_after_a_season_restores_the_originals_once():
     guild = Guild("original")
     run(guild, (2027, 3, 1), True)
-    assert run(guild, (2027, 4, 2), False) == ("original", 20, 0)
-    assert all(r.colour.value == hexint(c) for r, c in zip(guild.roles.values(), S.PALETTES["original"]))
-    assert guild.log.sent[-1] == "🎨 Rank roles: original colours restored (20 changed)"
+    assert run(guild, (2027, 4, 2), False) == ("original", 21, 0)
+    assert all(r.colour.value == hexint(c) for r, (_, c) in zip(guild.roles.values(), S.role_colours("original")))
+    assert guild.log.sent[-1] == "🎨 Rank roles: original colours restored (21 changed)"
     edits = len(guild.edits)
     assert run(guild, (2027, 4, 3), False) is None
     assert len(guild.edits) == edits
@@ -135,7 +142,7 @@ def test_a_failed_restore_is_tried_again():
     guild = Guild("summer")
     S.atomic_write_json(S.STATE, {"applied": "summer"})
     del guild.roles[CHAT_LEVEL_ROLE_THRESHOLDS[0][1]]
-    assert run(guild, (2027, 7, 1), False) == ("original", 19, 1)
+    assert run(guild, (2027, 7, 1), False) == ("original", 20, 1)
     assert S.wanted(dt.date(2027, 7, 2), False) == "original"
 
 
