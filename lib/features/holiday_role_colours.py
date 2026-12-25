@@ -1,12 +1,14 @@
-"""Holiday colours for the staff roles, Server Booster and VIP. Hadidas's draft 3 from #cabinet (5 Nov 2026, the
+"""Holiday colours for the staff roles, Server Booster, VIP and Honourary Brit. Hadidas's draft 3 from #cabinet (5 Nov 2026, the
 "staff holidays" and "booster and VIP only days" charts), built at Oggers's request:
 
 - Staff holidays: Halloween (24 Oct to 2 Nov) and Christmas (18 to 27 Dec), from a week before the day to two
   days after (Oggers, 11 Nov 2026), and Easter (Good Friday to Easter Monday)
   recolour every role in ROLES, staff and booster/VIP alike.
 - Booster and VIP days: New Year (31 Dec to 2 Jan), Valentine's (12 to 15 Feb), St David's (1 Mar), St George's
-  (23 Apr), Bonfire Night (5 Nov) and St Andrew's (30 Nov) recolour Server Booster and VIP only.
-- Outside those, every role has its usual colours (NORMAL, as they were on 11 Nov 2026).
+  (23 Apr), Bonfire Night (5 Nov) and St Andrew's (30 Nov) recolour Server Booster and VIP only (and Honourary Brit, below).
+- Honourary Brit wears Server Booster's colours on every holiday, and its own the rest of the year (Hadidas, 25 Dec
+  2026).
+- Outside those, every role has its usual colours (NORMAL).
 
 A role can have a gradient (primary to secondary colour, Discord's enhanced role colours) or one solid colour. If two
 holidays overlap (St George's in Easter week, say), the one listed first in HOLIDAYS wins for the roles it covers, so
@@ -43,6 +45,7 @@ PAUSE = 1.0  # between role edits, to stay clear of the role-edit rate limit (a 
 ROLES = {
     "booster": (959650957325635707, "Server Booster"),
     "vip": (1417558416637034658, "VIP"),
+    "honourary": (1209884879769174046, "Honourary Brit"),
     "cabinet": (1250190944502943755, "Cabinet"),
     "pm": (960537891128352768, "Prime Minister"),
     "moderation": (1142861027181088768, "Minister of Moderation"),
@@ -61,14 +64,15 @@ ROLES = {
     "dep_art": (1142860091473805334, "Deputy Minister of Art and Design"),
     "banksy": (959897952787267595, "Banksy"),
 }
-BOOSTER_VIP = ("booster", "vip")
+BOOSTER_VIP = ("booster", "vip", "honourary")  # the roles that change on the short days too
 
 Colours = Tuple[str, Optional[str]]  # (primary, secondary or None for a solid colour)
 
 # the usual colours: what the roles were on 24 Dec 2026, after the staff ones had been changed by hand since the
 # 11 Nov set (Oggers, 24 Dec 2026)
 NORMAL: Dict[str, Colours] = {
-    "booster": ("#FF5DD6", "#FFDBDC"), "vip": ("#FF74DD", "#5AFFF1"), "cabinet": ("#FFCD33", "#DCB84E"),
+    "booster": ("#FF5DD6", "#FFDBDC"), "vip": ("#FF74DD", "#5AFFF1"),
+    "honourary": ("#AB00BE", "#FFDBDC"), "cabinet": ("#FFCD33", "#DCB84E"),
     "pm": ("#FFCD33", "#FFF5D9"), "moderation": ("#FFCD33", "#2A73E5"), "border_force": ("#2A73E5", None),
     "community": ("#FFCD33", "#9D52D9"), "pcso": ("#8D6BEA", None), "engineering": ("#FFCD33", "#8C9EFF"),
     "turing": ("#8C9EFF", None), "diplomacy": ("#FFCD33", "#08EBFA"), "diplomat": ("#04B5C1", None),
@@ -138,7 +142,7 @@ HOLIDAYS: List[dict] = [
         "art": ("#9B30FF", "#FFC800"), "banksy": ("#FFC800", None)}},
     {"key": "christmas", "name": "Christmas", "emoji": "🎄", "when": _between((12, 18), (12, 27)), "colours": {
         "booster": ("#FF6584", "#65FFB8"), "vip": ("#1FB855", "#FFD447"), "cabinet": ("#C47D3B", "#9E5D20"),
-        "pm": ("#FFFFFF", "#FF2E4D"), "moderation": ("#C47D3B", "#2563EB"), "border_force": ("#3D7BFF", "#4DB0E3"),
+        "pm": ("#FFFFFF", "#FF2E4D"), "moderation": ("#C47D3B", "#5646FF"), "border_force": ("#5646FF", "#F6C4FF"),
         "community": ("#C47D3B", "#38E54D"), "pcso": ("#38E54D", "#21A835"), "engineering": ("#0F8A3C", "#FF2E4D"),
         "turing": ("#FF2E4D", None), "diplomacy": ("#C47D3B", "#FFD700"), "diplomat": ("#FFD700", None),
         "art": ("#C47D3B", "#4AD9FF"), "banksy": ("#4AD9FF", None)}},
@@ -151,7 +155,7 @@ HOLIDAYS: List[dict] = [
 ]
 # 11 Nov 2026 (Hadidas): Moderation keeps a blue on every holiday, as its base colour is blue again, and the staff
 # roles that had holiday blues (Community and PCSO at Halloween and Easter; Engineering, Turing and Art at Christmas)
-# take the reds Moderation used to have.
+# take the reds Moderation used to have. 25 Dec 2026 (Hadidas): Moderation's Christmas blue is now a violet blue.
 def dull(code: str) -> str:
     """A slightly dulled colour: less saturated and a touch darker."""
     import colorsys
@@ -172,7 +176,14 @@ def _add_deputies() -> None:
                 h["colours"][dep] = (s or p, dull(cabinet[0]))
 
 
+def _add_honourary() -> None:
+    """Honourary Brit matches Server Booster on every holiday."""
+    for h in HOLIDAYS:
+        h["colours"]["honourary"] = h["colours"]["booster"]
+
+
 _add_deputies()
+_add_honourary()
 HOLIDAY_BY_KEY = {h["key"]: h for h in HOLIDAYS}
 
 

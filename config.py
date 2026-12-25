@@ -48,7 +48,7 @@ SEASONAL_RANK_COLOURS_ENABLED = True
 
 # Holiday colours for the staff roles, Server Booster and VIP (lib/features/holiday_role_colours.py): Halloween,
 # Christmas and Easter recolour all of them; New Year, Valentine's, St David's, St George's, Bonfire Night and
-# St Andrew's recolour boosters and VIPs only. Checked at 00:00 UK daily and at boot. Turning it off while a holiday
+# St Andrew's recolour boosters and VIPs only. Honourary Brit follows boosters. Checked at 00:00 UK daily and at boot. Turning it off while a holiday
 # is up puts the usual colours back at the next run.
 HOLIDAY_ROLE_COLOURS_ENABLED = True
 

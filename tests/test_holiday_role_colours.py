@@ -136,16 +136,16 @@ def test_christmas_then_back_to_normal():
     pcso = g.roles[H.ROLES["pcso"][0]]
     assert pcso.colour.value == 0x38E54D and pcso.secondary_colour.value == 0x21A835
     bf = g.roles[H.ROLES["border_force"][0]]
-    assert bf.colour.value == 0x3D7BFF and bf.secondary_colour.value == 0x4DB0E3  # mint hint, Hadidas 11 Nov
+    assert bf.colour.value == 0x5646FF and bf.secondary_colour.value == 0xF6C4FF  # Hadidas, 25 Dec 2026
     assert g.cabinet.sent == ["🎄 Christmas role colours are on"]
     assert run(g, (2026, 12, 19), True)[1] == 0          # same day colours again: no edits
     _, changed, _ = run(g, (2026, 12, 28), True)        # Christmas over: everyone back to normal
     assert changed == len(H.ROLES)
     assert g.roles[H.ROLES["border_force"][0]].secondary_colour is None
-    _, changed, _ = run(g, (2026, 12, 31), True)        # New Year: boosters/VIP only
-    assert changed == 2 and g.cabinet.sent[-1] == "🎆 New Year role colours are on"
+    _, changed, _ = run(g, (2026, 12, 31), True)        # New Year: boosters, VIP, Honourary Brit
+    assert changed == 3 and g.cabinet.sent[-1] == "🎆 New Year role colours are on"
     _, changed, _ = run(g, (2027, 1, 3), True)
-    assert changed == 2 and g.cabinet.sent[-1].startswith("🎨")
+    assert changed == 3 and g.cabinet.sent[-1].startswith("🎨")
 
 
 def test_turning_off_mid_holiday_restores_once():
@@ -164,7 +164,7 @@ def test_solid_holiday_colours_get_a_subtle_second_colour():
     (p, s), src = plan["turing"]
     assert src == "halloween" and p == "#7CFF6B" and s == H.shine("#7CFF6B")
     assert plan["border_force"] == (("#3D7BFF", "#C5B2BC"), "halloween")  # Hadidas, 11 Nov 2026
-    assert H.plan_for(dt.date(2026, 12, 20))["border_force"] == (("#3D7BFF", "#4DB0E3"), "christmas")
+    assert H.plan_for(dt.date(2026, 12, 20))["border_force"] == (("#5646FF", "#F6C4FF"), "christmas")
     assert all(colours[1] for colours, src in plan.values() if src)
     assert H.plan_for(dt.date(2026, 11, 11))["border_force"] == (H.NORMAL["border_force"], None)  # normal days untouched
 
@@ -179,3 +179,15 @@ def test_deputies_follow_their_ministry_on_holidays():
     assert H.dull("#FFFFFF") == "#E6E6E6"
     for d in ("new_year", "bonfire"):  # booster/VIP days leave them alone
         assert not set(H.DEPUTY_OF) & set(H.HOLIDAY_BY_KEY[d]["colours"])
+
+
+def test_honourary_brit_matches_booster_on_holidays_only():
+    for h in H.HOLIDAYS:
+        assert h["colours"]["honourary"] == h["colours"]["booster"], h["key"]
+    assert H.plan_for(dt.date(2027, 1, 20))["honourary"] == (("#AB00BE", "#FFDBDC"), None)
+
+
+def test_christmas_moderation_colours():
+    plan = H.plan_for(dt.date(2027, 12, 25))
+    assert plan["moderation"][0] == ("#C47D3B", "#5646FF")
+    assert plan["dep_moderation"][0] == ("#5646FF", "#98714E")
