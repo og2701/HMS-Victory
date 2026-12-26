@@ -64,6 +64,7 @@ ROLES = {
     "dep_diplomacy": (1142877722079658015, "Deputy Minister of Diplomacy"),
     "dep_art": (1142860091473805334, "Deputy Minister of Art and Design"),
     "banksy": (959897952787267595, "Banksy"),
+    "boatswain": (1572213477584674937, "Boatswain"),
 }
 BOOSTER_VIP = ("booster", "vip", "honourary")  # the roles that change on the short days too
 
@@ -77,7 +78,7 @@ NORMAL: Dict[str, Colours] = {
     "pm": ("#FFCD33", "#FFF5D9"), "moderation": ("#FFCD33", "#2A73E5"), "border_force": ("#2A73E5", None),
     "community": ("#FFCD33", "#9D52D9"), "pcso": ("#8D6BEA", None), "engineering": ("#FFCD33", "#8C9EFF"),
     "turing": ("#8C9EFF", None), "diplomacy": ("#FFCD33", "#08EBFA"), "diplomat": ("#04B5C1", None),
-    "art": ("#FFCD33", "#7FE035"), "banksy": ("#496A2F", None),
+    "art": ("#FFCD33", "#7FE035"), "banksy": ("#496A2F", None), "boatswain": ("#8C9EFF", None),
     "dep_moderation": ("#2A73E5", "#72B0EA"), "dep_community": ("#9D52D9", "#D7C3EE"),
     "dep_engineering": ("#8C9EFF", "#DDE3FF"), "dep_diplomacy": ("#05DBE9", "#CDF7FA"),
     "dep_art": ("#618E3E", "#A0BB8B"),
@@ -192,8 +193,16 @@ def _add_honourary() -> None:
             h["colours"]["honourary"] = h["colours"]["booster"]
 
 
+def _add_boatswain() -> None:
+    """Boatswain has Alan Turing's usual colour, so it follows Alan Turing on holidays too (Oggers, 26 Dec 2026)."""
+    for h in HOLIDAYS:
+        if "turing" in h["colours"]:
+            h["colours"]["boatswain"] = h["colours"]["turing"]
+
+
 _add_deputies()
 _add_honourary()
+_add_boatswain()
 HOLIDAY_BY_KEY = {h["key"]: h for h in HOLIDAYS}
 
 
