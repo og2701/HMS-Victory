@@ -1,12 +1,15 @@
 """Runs on the VM (piped over ssh). Starts, ends and lists the watcher's watches on channels other than #bot-workshop.
 
-  watch_channel.py add <channel_id> [duration] [user_id ...] --request <request_id>
+  watch_channel.py add <channel_id> [duration] [user_id ...] --request <request_id> [--t2-app]
   watch_channel.py end <channel_id|all> [--by <user_id>]
   watch_channel.py list
 
 duration is minutes ("45"), or "90m", "2h", "1h30m"; 30 minutes by default, 24 hours at most. Oggers and Hadidas are
 always on a watch; name anyone else Oggers lets in. Adding a channel that's already watched updates it: the new
 duration counts from now and the users are merged.
+
+--t2-app lets T2 Vic answer there too when it's asked for by name ("T2"), as its own "Vic T2" app
+(lib/features/t2_app.py). It stays on when the watch is updated.
 
 While a watch is on, watch.py polls that channel too and wakes on the listed users' pings, replies to Vic and "vic"
 there (nobody else's), and Vic's own chat replies stand down for everyone in that channel
@@ -87,6 +90,8 @@ def add(args):
     i = args.index("--request")
     request_id = args[i + 1]
     args = args[:i] + args[i + 2:]
+    t2_app = "--t2-app" in args
+    args = [a for a in args if a != "--t2-app"]
     channel_id, rest = args[0], args[1:]
     minutes = DEFAULT_MINUTES
     if rest and not (rest[0].isdigit() and len(rest[0]) >= 15):  # a user id is a long number, a duration isn't
@@ -119,6 +124,8 @@ def add(args):
         w = {"channel_id": channel_id, "name": ch.get("name"), "users": merged, "expires_at": int(now + minutes * 60),
              "request_id": request_id, "started_at": old["started_at"] if old else int(now),
              "after": old["after"] if old else newest}
+        if t2_app or (old or {}).get("t2_app"):
+            w["t2_app"] = True
         watches = [x for x in watches if x["channel_id"] != channel_id] + [w]
         save(watches)
         log("update" if old else "add", **w)

@@ -1060,6 +1060,8 @@ VIC_TIER_AVATAR_ENABLED = True
 VIC_TIER_AVATAR_T2_HOLD_SECS = 180  # blue stays this long after T2's last answer, then back to normal
 VIC_TIER_AVATAR_MIN_GAP_SECS = 60  # Discord limits avatar changes, so never switch faster than this
 VIC_TIER_AVATAR_T3_CHANNELS = (CHANNELS.GENERAL,)  # watches here turn Vic red
+# T2 answering beside the watcher posts as its own app (lib/features/t2_app.py); the picture is an emoji the bot owns.
+T2_APP_AVATAR_URL = "https://cdn.discordapp.com/emojis/1586291943443533894.png?size=128"
 
 # ---------------------------------------------------------------------------
 # Anti-alt / anti-farm / anti-laundering detection (lib/core/detection.py)
