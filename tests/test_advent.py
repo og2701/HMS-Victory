@@ -2157,6 +2157,10 @@ def _secret_setup(adv, monkeypatch, live, per=1):
     monkeypatch.setattr(config, "ADVENT_SECRET_SERVER_FILTER", True)
     monkeypatch.setattr(config, "ADVENT_SECRET_BLOCK", sec_all_block())
     monkeypatch.setattr(adv, "today_for", lambda state, now=None: 18)
+    # a day before the advent's end, whenever the tests run: from 26 December the messages have lapsed
+    from lib.features import advent_secret
+    before_the_end = advent_secret.send_until() - 86400
+    monkeypatch.setattr(advent_secret, "time", SimpleNamespace(time=lambda: before_the_end))
     guild = _Guild(1)
     for uid in (42, 7, 8):
         guild.members[uid] = _Member(uid)
