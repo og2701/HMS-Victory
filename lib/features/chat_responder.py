@@ -7316,6 +7316,12 @@ async def handle_chat_message(client: discord.Client, message: discord.Message) 
     if watch and watch.get("open_tags") and not live_chat_manager.active \
             and not watch_for(channel_id, getattr(message.author, "id", None)):
         watch = None
+    # A watch marked t2_app lets T2 answer beside the watcher, as its own app, when it's asked for by name.
+    if watch and watch.get("t2_app") and not live_chat_manager.owner_mentions_paused \
+            and has_direct_access(message.author.id):
+        from lib.features import t2_app
+        if t2_app.asked_for(client, message):
+            return await handle_one_off_owner_mention(client, t2_app.T2Message(message))
     if watch:
         if is_bot_explicitly_mentioned(client, message) or live_chat_manager.active:
             logger.info("Message from %s (%s) in #%s left to the watcher (watch %s, until %s).", message.author,
