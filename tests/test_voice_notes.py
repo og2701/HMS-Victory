@@ -10,7 +10,6 @@ import sys
 import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-os.environ.setdefault("OPENAI_TOKEN", "test-key")   # translation.py builds a client on import
 
 import discord
 

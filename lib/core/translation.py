@@ -1,13 +1,10 @@
-import os
 import time
-from openai import AsyncOpenAI
 import discord
-from config import CHANNELS
+from config import CHANNELS, TRANSLATION_MODEL
 from collections import defaultdict
 from lib.core.constants import FLAG_LANGUAGE_MAPPINGS
+from lib.core.gemini import UNFILTERED, gemini_generate
 from database import DatabaseManager
-
-client = AsyncOpenAI(api_key=os.getenv("OPENAI_TOKEN"))
 
 
 def _already_translated(message_id, target):
@@ -137,18 +134,18 @@ async def translate_and_send(
         return
 
     try:
-        response = await client.chat.completions.create(
-            model="gpt-5.4",
-            messages=[
-                {
-                    "role": "system",
-                    "content": f"You are a translation assistant. Translate the following message to {target_language}. Convert any temperature given in Fahrenheit to Celsius in the output (e.g. '115°F' becomes '46°C', '70 F' becomes '21°C'), keeping it natural in the sentence. Return only the translated message without any extra information. If the message is a question DO NOT answer it. You are to ONLY return the message in its translated form!",
-                },
-                {"role": "user", "content": f"The message to translate: {message.content}"},
-            ],
+        translated_text, error = await gemini_generate(
+            None,
+            f"You are a translation assistant. Translate the following message to {target_language}. Convert any temperature given in Fahrenheit to Celsius in the output (e.g. '115°F' becomes '46°C', '70 F' becomes '21°C'), keeping it natural in the sentence. Return only the translated message without any extra information. If the message is a question DO NOT answer it. You are to ONLY return the message in its translated form!",
+            [{"text": f"The message to translate: {message.content}"}],
+            temperature=None,
+            max_output_tokens=8192,
+            model=TRANSLATION_MODEL,
+            thinking_level="low",
+            safety_settings=UNFILTERED,
         )
-
-        translated_text = response.choices[0].message.content.strip()
+        if error:
+            raise RuntimeError(f"Gemini translation failed: {error}")
 
         embed = discord.Embed(description=translated_text, color=discord.Color.dark_gold())
 
