@@ -158,25 +158,26 @@ def define_commands(tree, client):
         await interaction.response.defer()
         await show_iceberg(interaction)
 
-    @command("politics-toggle", "Toggle a member's access to the politics channel", checks=[lambda i: has_any_role(i, [ROLES.MINISTER, ROLES.CABINET, ROLES.BORDER_FORCE])])
+    @command("politics-toggle", "Toggle a member's access to politics and news", checks=[lambda i: has_any_role(i, [ROLES.MINISTER, ROLES.CABINET, ROLES.BORDER_FORCE])])
     async def politics_toggle(interaction: Interaction, user: Member):
         from lib.features.politics_access import toggle_member_access
-        channel = interaction.guild.get_channel(CHANNELS.POLITICS)
-        if channel is None:
-            await interaction.response.send_message("Couldn't find the politics channel.", ephemeral=True)
+        channels = [c for c in map(interaction.guild.get_channel, (CHANNELS.POLITICS, NEWSFEED_FORUM_ID)) if c]
+        if not channels:
+            await interaction.response.send_message("Couldn't find the politics or news channel.", ephemeral=True)
             return
         try:
-            granted, natural, cleared = await toggle_member_access(channel, user, actor=interaction.user)
+            granted, natural, cleared = await toggle_member_access(channels, user, actor=interaction.user)
         except discord.Forbidden:
             await interaction.response.send_message(
-                "I don't have permission to edit the politics channel's overrides.", ephemeral=True)
+                "I don't have permission to edit those channels' overrides.", ephemeral=True)
             return
+        where = " and ".join(c.mention for c in channels)
         if granted:
-            msg = (f"✅ Restored {user.mention}'s default access to {channel.mention} (override removed)."
-                   if cleared else f"✅ Granted {user.mention} access to {channel.mention}.")
+            msg = (f"✅ Restored {user.mention}'s default access to {where} (override removed)."
+                   if cleared else f"✅ Granted {user.mention} access to {where}.")
         else:
-            msg = (f"🚫 Removed {user.mention}'s access to {channel.mention} (override removed)."
-                   if cleared else f"🚫 Blocked {user.mention} from {channel.mention}.")
+            msg = (f"🚫 Removed {user.mention}'s access to {where} (override removed)."
+                   if cleared else f"🚫 Blocked {user.mention} from {where}.")
         await interaction.response.send_message(msg, ephemeral=True)
 
     @command("post-daily-summary", "Posts the daily summary in the current channel for a specific date", checks=[lambda i: has_role(i, ROLES.MINISTER)])
