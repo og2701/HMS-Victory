@@ -1,6 +1,6 @@
 """Voice note transcription: offering the button, and paying for a note exactly once.
 
-The transcription itself is a network call and is not under test. What is: that the
+The network calls are faked throughout. What is tested: that the
 button only appears on real voice notes from real people, that two presses cannot both
 pay, and that a failure hands the claim back rather than leaving the note marked done.
 """
@@ -8,6 +8,7 @@ import asyncio
 import os
 import sys
 import types
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -295,6 +296,59 @@ def test_the_toggle_survives_a_restart():
     b = V.ToggleButton(VN_ID, False)
     m = V.ToggleButton.__discord_ui_compiled_template__.match(b.item.custom_id)
     assert m and int(m["mid"]) == VN_ID and m["to"] == "tldr"
+
+
+# --- the Gemini calls --------------------------------------------------------------------
+def _with_gemini(heard, second=("", None)):
+    """Swap both Gemini calls for canned (text, error) answers and record what was sent."""
+    calls = []
+
+    async def fake_transcribe(data, mime_type, model, vocabulary=()):
+        calls.append(("transcribe", mime_type))
+        return heard
+
+    async def fake_generate(session, prompt, parts, **kw):
+        calls.append(("generate", parts))
+        return second
+    return calls, patch.multiple(V, gemini_transcribe=fake_transcribe, gemini_generate=fake_generate)
+
+
+def test_a_heard_note_is_not_listened_to_twice():
+    calls, gemini = _with_gemini(("hello Oggers", None))
+    with gemini:
+        assert _run(V.transcribe(b"x", "voice-message.ogg")) == "hello Oggers"
+        assert _run(V.transcribe(b"x", "clip.MP3")) == "hello Oggers"
+    assert calls == [("transcribe", "audio/ogg"), ("transcribe", "audio/mpeg")]
+
+
+def test_a_note_heard_as_empty_gets_a_second_listen():
+    calls, gemini = _with_gemini(("", None), ("Then he waddled away", None))
+    with gemini:
+        assert _run(V.transcribe(b"x", "voice-message.ogg")) == "Then he waddled away"
+    assert [c[0] for c in calls] == ["transcribe", "generate"]
+
+
+def test_silence_is_empty_not_the_word_none():
+    _, gemini = _with_gemini(("", None), ("NONE.", None))
+    with gemini:
+        assert _run(V.transcribe(b"x", "voice-message.ogg")) == ""
+
+
+def test_a_gemini_error_raises_so_the_claim_is_released():
+    for heard, second in (((None, "HTTP 500"), ("", None)), (("", None), (None, "HTTP 500"))):
+        _, gemini = _with_gemini(heard, second)
+        with gemini:
+            try:
+                _run(V.transcribe(b"x", "voice-message.ogg"))
+            except RuntimeError:
+                continue
+            raise AssertionError("the error was swallowed")
+
+
+def test_a_failed_summary_still_leaves_the_transcript():
+    _, gemini = _with_gemini(("", None), (None, "HTTP 500"))
+    with gemini:
+        assert _run(V.summarise("word " * 200)) is None
 
 
 def _run_all():

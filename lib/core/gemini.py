@@ -1,6 +1,7 @@
 """Thin async wrapper around the Gemini generateContent REST API."""
 
 import asyncio
+import base64
 import logging
 import os
 
@@ -11,6 +12,7 @@ log = logging.getLogger(__name__)
 GEMINI_API_KEY = os.getenv("GEMINI_TOKEN")
 GEMINI_MODEL = "gemini-2.5-flash-lite"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 
 # For features that repeat members' own words back, where swearing and dark jokes are normal.
 UNFILTERED = [
@@ -83,3 +85,45 @@ async def gemini_generate(
     if not text:
         return None, f"unexpected response: {body}"
     return text, None
+
+
+async def gemini_transcribe(audio, mime_type, model, vocabulary=(), timeout=90):
+    """
+    Turn speech into text with one of Google's transcription models and return (text, error).
+
+    These models use the interactions endpoint, not generateContent. Silence is ("", None).
+    vocabulary is names and words the model should know how to spell.
+    """
+    if not GEMINI_API_KEY:
+        return None, "GEMINI_TOKEN not configured"
+
+    transcription = {"mode": "verbatim"}
+    if vocabulary:
+        transcription["custom_vocabulary"] = list(vocabulary)
+    payload = {
+        "model": model,
+        "store": False,  # interactions are kept on Google's side by default
+        "input": [{"type": "audio", "mime_type": mime_type, "data": base64.b64encode(audio).decode()}],
+        "generation_config": {"transcription_config": transcription},
+    }
+    try:
+        async with aiohttp.ClientSession() as session, session.post(
+            GEMINI_INTERACTIONS_URL,
+            headers={"x-goog-api-key": GEMINI_API_KEY},
+            json=payload,
+            timeout=aiohttp.ClientTimeout(total=timeout),
+        ) as resp:
+            body = await resp.json()
+            if resp.status != 200:
+                return None, f"HTTP {resp.status}: {body}"
+    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        return None, f"request failed: {exc}"
+
+    if body.get("status") != "completed":
+        return None, f"unexpected response: {body}"
+    return "".join(
+        part.get("text", "")
+        for step in body.get("steps") or []
+        for part in step.get("content") or []
+        if part.get("type") == "text"
+    ).strip(), None
