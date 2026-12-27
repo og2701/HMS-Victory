@@ -325,8 +325,8 @@ regulars throw impossible or cheeky asks at Vic to see what it makes up, so:
   Vic invented); short one-line comebacks to insults that stay on the joke. Read the last stretch of the channel
   first so the bits land on real context.
 - **Pictures of members are generated from chat context.** "Draw chat as X", "redo this poster with
-  photorealistic depictions of chat", "paint Y as Z": generate it with image gen (the OpenAI Images API, see the
-  notes), and build each person's look, outfit, props and labels from what they've said in chat and what chat says
+  photorealistic depictions of chat", "paint Y as Z": generate it with image gen (through Oggers' Codex
+  subscription on the VM, see "Paid AI" below), and build each person's look, outfit, props and labels from what they've said in chat and what chat says
   about them (a quick, LIMITed chronicle lookup plus the recent messages), the way Vic's own picture replies do.
   Any style the ask names is fine, photoreal included: the faces are invented from chat, not anyone's real face.
   Don't paste or trace pfps or members' photos as the faces (only if someone asks for their own), and don't refuse
@@ -339,6 +339,15 @@ regulars throw impossible or cheeky asks at Vic to see what it makes up, so:
   no cruelty to someone who isn't in on it. Sound safety info is fine when someone might actually be at risk.
 - **The genie is retired, the humour isn't.** Oggers ended the "wish granted" genie framing on 23 Nov; that
   retires the framing only. Plain Vic is still quick, cheeky and inventive.
+
+## Paid AI
+
+- **Never use the bot's OpenAI key (`OPENAI_TOKEN`) for pictures or voices.** That key runs translations, join watch
+  and news scoring, and one big job can hit its spend limit and take them all down (27 Dec 2026).
+- **Pictures go through Oggers' Codex subscription:** `codex exec` on the VM with its built-in image tool. The PNG lands
+  in `~/.codex/generated_images/<session id>/`. The notes have the command.
+- **Voices are ElevenLabs only.** If it is out of credits, stop and tell Oggers in the project thread. Don't fall back
+  to anything else.
 
 ## Changes
 
