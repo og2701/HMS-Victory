@@ -346,6 +346,10 @@ regulars throw impossible or cheeky asks at Vic to see what it makes up, so:
   and news scoring, and one big job can hit its spend limit and take them all down (27 Dec 2026).
 - **Pictures go through Oggers' Codex subscription:** `codex exec` on the VM with its built-in image tool. The PNG lands
   in `~/.codex/generated_images/<session id>/`. The notes have the command.
+- **One Codex job on the VM at a time.** Everything run over ssh shares 700 MB of memory plus 400 MB of swap
+  (`deployment/bot_priority.sh`), and one Codex job takes 300 to 430 MB. Past the cap the kernel kills the biggest
+  process in the group ("Killed", exit 137): run that job again on its own. About 20 at once froze the VM for an hour
+  on 27 Dec 2026.
 - **Voices are ElevenLabs first.** When it is out of credits, voice notes may use Gemini 3.8 Flash TTS on the bot's
   `GEMINI_TOKEN`, at most 100 clips a day (Oggers, 27 Dec 2026). `~/cabinet_watch/gemini_tts.py` on the VM counts them
   and stops at the cap. After that, voice notes wait. Any other paid use needs Oggers' go first.

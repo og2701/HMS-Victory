@@ -115,6 +115,7 @@ if [ -f "$TEMPLATE" ]; then
 
     sudo systemctl daemon-reload
     echo "  hms-victory.service installed (not started yet)."
+    sudo bash "$HERE/deployment/bot_priority.sh"  # memory cap on ssh jobs, so the bots always come first
 else
     echo "Warning: $TEMPLATE not found. Skipping service setup."
 fi
