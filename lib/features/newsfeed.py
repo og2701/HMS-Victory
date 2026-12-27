@@ -1740,8 +1740,9 @@ async def _create_post(client, forum, state, view, verdict, signal, reasons, now
             picture = await _fetch_picture(view["image"])
             if picture:
                 extra["file"] = picture
+        from lib.features.news_subscriptions import subscribe_view
         created = await forum.create_thread(name=title, content=body, applied_tags=tags, reason="News auto-poster",
-                                            **extra)
+                                            view=subscribe_view(), **extra)
         thread = created.thread
         rec = {"id": str(thread.id)}
         importance = int(verdict.get("importance") or 0)
@@ -1788,7 +1789,9 @@ async def _post_update(client, state, view, verdict, target, now, dry: bool) -> 
             # thread reopens it by itself, and its title, tags and settings are never touched.
             await thread.edit(archived=False, reason="News auto-poster: update")
         import discord
-        await thread.send(body, allowed_mentions=discord.AllowedMentions.none())
+        from lib.features.news_subscriptions import notify, subscribe_view
+        await thread.send(body, view=subscribe_view(), allowed_mentions=discord.AllowedMentions.none())
+        await notify(thread)
         whose = "" if target.get("own") else " (a member's post)"
         await _log(client, f"update in <#{tid}>{whose} {detail}")
     urls = [e["url"] for e in view["entries"]]

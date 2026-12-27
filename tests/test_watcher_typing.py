@@ -143,6 +143,10 @@ class WatcherTypingTest(unittest.TestCase):
         self.start("100")
         with open(os.path.join(self.typing, "101.alias"), "w") as f:
             f.write("100")
+        # Let a check that listed the aliases before this one existed finish, or it sees only 100, with its ACK gone.
+        seen, deadline = len(self.server.typing), time.time() + 10
+        while len(self.server.typing) < seen + 2 and time.time() < deadline:
+            time.sleep(0.05)
         self.message("100")
         time.sleep(0.6)
         self.assertEqual(self.loops(), 1)

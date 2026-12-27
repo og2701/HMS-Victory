@@ -125,6 +125,8 @@ class AClient(discord.Client):
         try:
             from lib.features.news_tag_disputes import BUTTONS as TAG_DISPUTE_BUTTONS
             self.add_dynamic_items(*TAG_DISPUTE_BUTTONS)
+            from lib.features.news_subscriptions import BUTTONS as NEWS_SUBSCRIBE_BUTTONS
+            self.add_dynamic_items(*NEWS_SUBSCRIBE_BUTTONS)
         except Exception as e:
             logger.warning(f"Could not register tag dispute buttons: {e}")
         # Persistent 'Remove timeout' buttons on join-watch police station reports.

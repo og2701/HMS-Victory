@@ -605,7 +605,7 @@ class FakeForum:
         for t in self._archived:
             yield t
 
-    async def create_thread(self, name, content, applied_tags, reason=None):
+    async def create_thread(self, name, content, applied_tags, reason=None, view=None):
         thread = FakeThread(9000 + len(self.created), name, content, created=NOW)
         self.created.append((name, content, [t.name for t in applied_tags]))
         self.threads.append(thread)
@@ -629,6 +629,7 @@ class FakeClient:
 def poll(tmp_path, monkeypatch):
     monkeypatch.setattr(N.config, "NEWSFEED_STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setattr(N.config, "NEWSFEED_ENGAGEMENT_FILE", str(tmp_path / "eng.json"))
+    monkeypatch.setattr(N.config, "NEWSFEED_SUBSCRIPTIONS_FILE", str(tmp_path / "subs.json"))
     monkeypatch.setattr(N.config, "NEWSFEED_DRY_RUN", False)
     monkeypatch.setattr(N.config, "NEWSFEED_FEEDS", FEEDS)
     # These tests are about the flow, not the tuning: pin the signal bars they were written against.
