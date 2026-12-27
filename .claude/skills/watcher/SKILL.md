@@ -346,8 +346,9 @@ regulars throw impossible or cheeky asks at Vic to see what it makes up, so:
   and news scoring, and one big job can hit its spend limit and take them all down (27 Dec 2026).
 - **Pictures go through Oggers' Codex subscription:** `codex exec` on the VM with its built-in image tool. The PNG lands
   in `~/.codex/generated_images/<session id>/`. The notes have the command.
-- **Voices are ElevenLabs only.** If it is out of credits, stop and tell Oggers in the project thread. Don't fall back
-  to anything else.
+- **Voices are ElevenLabs first.** When it is out of credits, voice notes may use Gemini 3.8 Flash TTS on a free tier key
+  only (Oggers, 27 Dec 2026). The bot's own `GEMINI_TOKEN` is on a billed account, so never use that one. When the free
+  quota runs out, voice notes wait. Google can use what is sent on the free tier, so send nothing private.
 
 ## Changes
 
