@@ -347,7 +347,7 @@ regulars throw impossible or cheeky asks at Vic to see what it makes up, so:
 - **Pictures go through Oggers' Codex subscription:** `codex exec` on the VM with its built-in image tool. The PNG lands
   in `~/.codex/generated_images/<session id>/`. The notes have the command.
 - **Voices are ElevenLabs first.** When it is out of credits, voice notes may use Gemini 3.8 Flash TTS on the bot's
-  `GEMINI_TOKEN`, at most 20 clips a day (Oggers, 27 Dec 2026). `~/cabinet_watch/gemini_tts.py` on the VM counts them
+  `GEMINI_TOKEN`, at most 100 clips a day (Oggers, 27 Dec 2026). `~/cabinet_watch/gemini_tts.py` on the VM counts them
   and stops at the cap. After that, voice notes wait. Any other paid use needs Oggers' go first.
 
 ## Changes
