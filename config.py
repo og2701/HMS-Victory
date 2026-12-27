@@ -1260,6 +1260,7 @@ NEWSFEED_PIN_MEGATHREADS = True            # pin a live-page megathread when not
 NEWSFEED_UNPIN_AFTER_HOURS = 6             # unpin Vic's megathread once its live page has left the front page this long
 NEWSFEED_STATE_FILE = os.path.join(JSON_DATA_DIR, "newsfeed_state.json")
 NEWSFEED_ENGAGEMENT_FILE = os.path.join(JSON_DATA_DIR, "newsfeed_engagement.json")
+NEWSFEED_SUBSCRIPTIONS_FILE = os.path.join(JSON_DATA_DIR, "newsfeed_subscriptions.json")  # who follows which post
 # outlet: (name in the footer, short name for "Also covered by", paywall). paywall "free" can be the main link, "partial"
 # only when no free outlet has the story, "full" never (the Times and the FT are left out entirely for that reason).
 NEWSFEED_OUTLETS = {
