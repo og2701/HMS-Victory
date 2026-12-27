@@ -86,7 +86,9 @@ state)
     if [ ${#dirs[@]} -gt 0 ]; then
         # Only .json, like the bot's own backup: data/json also holds ~600MB of rebuildable
         # map tiles (guessr-map) that would make every copy ~370MB.
-        find "${dirs[@]}" -type f -name '*.json' -print0 |
+        # .tmp-* are files the bot is halfway through saving (atomic_write_json). They get renamed
+        # away at any moment, and tar fails the whole run on a listed file that has gone.
+        find "${dirs[@]}" -type f -name '*.json' ! -name '.tmp-*' -print0 |
             tar --null -T - -cf - | zstd -q -T1 -6 > "$TMP/json_$STAMP.tar.zst"
         upload "$TMP/json_$STAMP.tar.zst" state 30d
     fi
