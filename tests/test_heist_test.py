@@ -176,8 +176,8 @@ def test_the_grab_goes_straight_to_the_vault_and_is_ticked_when_its_over(clock):
     r = T.open_test(TESTER, "grab")
     assert r["state"] == "report" and not list(H._things(r))
     assert "grab" not in T.played(TESTER)
-    tick(now, H.REPORT_SECONDS + r["vault"]["safe"] + 0.5)
-    H.grab(TESTER, r["id"], [r["vault"]["safe"] + x / 4 for x in range(-6, 1)])
+    tick(now, H.REPORT_SECONDS + r["vault"]["safe"] - 0.01)      # (the police can turn up from "safe" on)
+    H.grab(TESTER, r["id"], [r["vault"]["safe"] + x / 4 for x in range(-7, 0)])
     H.leg_it(TESTER, r["id"])
     assert r["over"] and "grab" in T.played(TESTER) and posted == []
 
