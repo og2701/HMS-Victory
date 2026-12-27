@@ -1,4 +1,4 @@
-"""Native permission control for the #politics channel.
+"""Native permission control for the #politics channel and the news forum.
 
 Visibility is handled by Discord's own channel permissions now (no JSON whitelist, no
 listening for and deleting unauthorised messages):
@@ -6,7 +6,7 @@ listening for and deleting unauthorised messages):
 - /politics-toggle <user> smart-toggles a *member-specific* view_channel overwrite. If
   the toggle would put the member back to their natural/default state (whatever their
   roles already grant), the overwrite is deleted entirely so the channel settings stay
-  clean.
+  clean. The news forum follows: the member ends up with the same access in both.
 - The Deputy PM types `polcontrol` / `politics` / `pol` to flip the *@everyone* overwrite,
   opening/closing the channel for the whole server (behind a confirm prompt).
 """
@@ -60,8 +60,14 @@ def has_natural_access(channel: discord.abc.GuildChannel, member: discord.Member
     return bool(allow)
 
 
-async def toggle_member_access(channel, member, *, actor=None):
-    """Flip ``member``'s effective visibility of ``channel`` via a member overwrite.
+def can_view(channel, member) -> bool:
+    """Whether ``member`` can currently see ``channel``, their own overwrite included."""
+    current = channel.overwrites_for(member).view_channel  # True / False / None(=inherit natural)
+    return has_natural_access(channel, member) if current is None else current
+
+
+async def set_member_access(channel, member, granted: bool, *, actor=None):
+    """Make ``member`` able (or unable) to see ``channel`` via a member overwrite.
 
     Returns ``(granted, natural, cleared)``:
       granted - the member's new effective visibility (True = can see the channel)
@@ -70,10 +76,6 @@ async def toggle_member_access(channel, member, *, actor=None):
     """
     natural = has_natural_access(channel, member)
     ow = channel.overwrites_for(member)
-    current = ow.view_channel  # True / False / None(=inherit natural)
-    current_effective = natural if current is None else current
-    granted = not current_effective
-
     reason = f"politics-toggle by {actor}" if actor is not None else "politics-toggle"
 
     if granted == natural:
@@ -89,6 +91,14 @@ async def toggle_member_access(channel, member, *, actor=None):
     ow.update(view_channel=granted)
     await channel.set_permissions(member, overwrite=ow, reason=reason)
     return granted, natural, False
+
+
+async def toggle_member_access(channels, member, *, actor=None):
+    """Flip ``member``'s access to the first channel and give them the same in the rest, so
+    channels that have drifted apart line up again. Returns the first channel's result."""
+    granted = not can_view(channels[0], member)
+    results = [await set_member_access(c, member, granted, actor=actor) for c in channels]
+    return results[0]
 
 
 def is_channel_open(channel) -> bool:
