@@ -1154,7 +1154,7 @@ APP_SPAM_ALLOWED_CHANNEL_IDS: set = set()
 
 # --- Voice note transcription ---
 # A voice note gets a reply with one button; pressing it puts the words underneath. Once
-# per note, anyone can press it. On GEMINI_TOKEN. Compared 27 Dec 2026 on about 40 real notes:
+# per note, anyone can press it. On GEMINI_TOKEN. Compared 27 Dec 2026 on 33 real notes:
 # gemini-transcribe-1 matched or beat gpt-4o-mini-transcribe, which skipped whole sentences in long
 # notes. It sometimes hears nothing in a very short note, so gemini-helium listens again to those.
 VOICE_NOTE_TRANSCRIBE_ENABLED = True
