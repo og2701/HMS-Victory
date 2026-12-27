@@ -664,6 +664,9 @@ BATTLESHIP_ACCEPT_SECONDS = 300    # opponent has this long to accept the challe
 BATTLESHIP_FORFEIT_SECONDS = 120   # 2 min to set up / make each move, or you forfeit the pot
 # "Analyse User" moderation tool (Gemini). Reads GEMINI_API_KEY from the environment.
 GEMINI_MODEL = "gemini-2.5-flash"
+# Flag translations (lib/core/translation.py), on GEMINI_TOKEN. Compared 27 Dec 2026 on ten samples: flash-lite is
+# faster but made up a temperature and dropped words in the joke styles.
+TRANSLATION_MODEL = "gemini-helium"
 # Join-watch raid screening models (image-capable). OpenAI is primary (reads
 # OPENAI_TOKEN); the Gemini model is the automatic fallback if that call fails.
 JOIN_WATCH_OPENAI_MODEL = "gpt-5.4-mini"

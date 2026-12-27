@@ -1,10 +1,7 @@
 import asyncio
-import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
-
-os.environ.setdefault("OPENAI_TOKEN", "mock-token")  # translation builds its client at import
 
 import discord
 
