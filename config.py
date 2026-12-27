@@ -1154,10 +1154,15 @@ APP_SPAM_ALLOWED_CHANNEL_IDS: set = set()
 
 # --- Voice note transcription ---
 # A voice note gets a reply with one button; pressing it puts the words underneath. Once
-# per note, anyone can press it. gpt-4o-mini-transcribe was accurate on real notes from
-# the server where the larger model dropped a clause, and it is the cheaper of the two.
+# per note, anyone can press it. On GEMINI_TOKEN. Compared 27 Dec 2026 on about 40 real notes:
+# gemini-transcribe-1 matched or beat gpt-4o-mini-transcribe, which skipped whole sentences in long
+# notes. It sometimes hears nothing in a very short note, so gemini-helium listens again to those.
 VOICE_NOTE_TRANSCRIBE_ENABLED = True
-VOICE_NOTE_TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe"
+VOICE_NOTE_TRANSCRIBE_MODEL = "gemini-transcribe-1"
+VOICE_NOTE_SECOND_LISTEN_MODEL = "gemini-helium"
+VOICE_NOTE_SUMMARY_MODEL = "gemini-helium"
+# Names it would otherwise mishear ("Oggers" came out as "Augs").
+VOICE_NOTE_VOCABULARY = ["Oggers", "Hadidas", "Kaizo", "Piggy", "UKPence", "Shutcoin", "UK Place"]
 # A downloaded-and-resent note arrives as a plain .ogg with no voice flag, so any small
 # audio file gets the button too. The cap keeps a shared song out: a two-minute note is
 # ~700KB, a track is several MB.

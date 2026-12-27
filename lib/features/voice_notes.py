@@ -14,13 +14,14 @@ The button is a DynamicItem whose custom_id carries the channel and message id, 
 working across restarts with no state held anywhere.
 """
 
-import io
+import base64
 import logging
 
 import discord
 
 import config
 from lib.core.constants import TRANSLATION_BLACKLIST_CHANNELS
+from lib.core.gemini import UNFILTERED, gemini_generate, gemini_transcribe
 from database import DatabaseManager
 from lib.core.translation import _already_translated, _claim_translation, _release_translation
 
@@ -35,16 +36,21 @@ SUMMARY_PROMPT = (
     "(\"They think...\"), keeping the speaker's actual point and any question or request "
     "they made. No preamble, no bullet points, no quotes around it."
 )
+NO_SPEECH = "NONE"
+SECOND_LISTEN_PROMPT = (
+    "Transcribe this Discord voice note word for word, in the language spoken. Write only the "
+    "words that are said, with normal punctuation. Keep swearing and slang as spoken. Do not "
+    "add, summarise, translate or describe anything. If you can't make out any speech, reply "
+    f"with exactly {NO_SPEECH}."
+)
+# Discord's content types vary ("audio/mpeg3", "audio/x-m4a"), so Gemini's name for the format
+# comes from the file extension.
+MIME_TYPES = {"ogg": "audio/ogg", "opus": "audio/ogg", "mp3": "audio/mpeg", "m4a": "audio/m4a",
+              "wav": "audio/wav"}
 
 
 def _enabled() -> bool:
     return bool(getattr(config, "VOICE_NOTE_TRANSCRIBE_ENABLED", True))
-
-
-def _model() -> str:
-    # gpt-4o-mini-transcribe was accurate on real notes from the server where the larger
-    # gpt-4o-transcribe dropped a clause, and it is the cheaper of the two.
-    return str(getattr(config, "VOICE_NOTE_TRANSCRIBE_MODEL", "gpt-4o-mini-transcribe"))
 
 
 def _max_bytes() -> int:
@@ -80,14 +86,24 @@ def is_voice_note(message) -> bool:
 
 
 async def transcribe(data: bytes, filename: str) -> str:
-    """The words in an audio clip. Raises on failure so the caller can release its claim."""
-    import os
-    from openai import AsyncOpenAI
-    client = AsyncOpenAI(api_key=os.getenv("OPENAI_TOKEN"), max_retries=2, timeout=60.0)
-    f = io.BytesIO(data)
-    f.name = filename or "voice-message.ogg"
-    result = await client.audio.transcriptions.create(model=_model(), file=f)
-    return (result.text or "").strip()
+    """The words in an audio clip, or "" if there are none. Raises on failure so the caller can
+    release its claim."""
+    ext = (filename or "").rsplit(".", 1)[-1].lower()
+    mime_type = MIME_TYPES.get(ext, "audio/ogg")
+    text, error = await gemini_transcribe(
+        data, mime_type, config.VOICE_NOTE_TRANSCRIBE_MODEL, config.VOICE_NOTE_VOCABULARY)
+    if error:
+        raise RuntimeError(f"Gemini transcription failed: {error}")
+    if text:
+        return text
+    text, error = await gemini_generate(
+        None, SECOND_LISTEN_PROMPT,
+        [{"inline_data": {"mime_type": mime_type, "data": base64.b64encode(data).decode()}}],
+        temperature=None, max_output_tokens=4096, model=config.VOICE_NOTE_SECOND_LISTEN_MODEL,
+        thinking_level="low", safety_settings=UNFILTERED)
+    if error:
+        raise RuntimeError(f"Gemini second listen failed: {error}")
+    return "" if text.strip(" .") == NO_SPEECH else text
 
 
 def _offer_view(channel_id: int, message_id: int) -> discord.ui.LayoutView:
@@ -101,23 +117,15 @@ async def summarise(text: str) -> str | None:
     or the model fails. A None just means the reply shows the full words with no toggle."""
     if len(text) < SUMMARY_MIN_CHARS:
         return None
-    import os
-    from openai import AsyncOpenAI
-    try:
-        client = AsyncOpenAI(api_key=os.getenv("OPENAI_TOKEN"), max_retries=2, timeout=30.0)
-        response = await client.chat.completions.create(
-            model=str(getattr(config, "VOICE_NOTE_SUMMARY_MODEL", "gpt-5.4-nano")),
-            messages=[
-                {"role": "system", "content": SUMMARY_PROMPT},
-                {"role": "user", "content": text},
-            ],
-            max_completion_tokens=400,
-        )
-        summary = (response.choices[0].message.content or "").strip()
-        return summary or None
-    except Exception:
-        logger.warning("voice note summary failed", exc_info=True)
+    summary, error = await gemini_generate(
+        None, SUMMARY_PROMPT, [{"text": text}],
+        temperature=None, max_output_tokens=4096, timeout=30,
+        model=config.VOICE_NOTE_SUMMARY_MODEL, thinking_level="low",
+        safety_settings=UNFILTERED)
+    if error:
+        logger.warning("voice note summary failed: %s", error)
         return None
+    return summary
 
 
 def _save(message_id: int, author_mention: str, text: str, summary: str | None,
