@@ -225,6 +225,54 @@ def test_stories_keep_their_articles_across_polls():
     assert outlets_of(state, KRAKOW) == ["bbc", "guardian", "sky"]
 
 
+def wordpress_item(title, path, number):
+    """An article as the Sun's feed gives it: the guid is the site's front page plus a post number."""
+    xml = (f"<rss><channel><item><title>{title}</title><link>https://www.thesun.co.uk/news/{path}/</link>"
+           f"<guid isPermaLink='false'>https://www.thesun.co.uk/?p={number}</guid></item></channel></rss>")
+    return dict(N.parse_feed(xml)[0], published=NOW)
+
+
+def test_wordpress_guids_do_not_make_one_post_cover_every_later_story():
+    first = wordpress_item("Man arrested on suspicion of Hartlepool murder", "1/hartlepool-murder", 1)
+    second = wordpress_item("Trump launches precision strike on Cuba shipyard", "2/cuba-strike", 2)
+    assert first["guid"] == second["guid"] == ""
+    state = N.empty_state()
+    feeds = {"sun_news": ("u", "sun", "section")}
+    N.observe(state, {"sun_news": [first]}, feeds, NOW)
+    N.assign_clusters(state)
+    N.mark_story_posted(state, N.cluster_entries(state, first["url"]), NOW, 1, "new", first["url"])
+    N.observe(state, {"sun_news": [first, second]}, feeds, NOW + POLL)
+    N.assign_clusters(state)
+    N.sync_posted(state, NOW + POLL)
+    assert state["clusters"][first["url"]]["done"]
+    assert not state["clusters"][second["url"]].get("done")
+    assert not N.already_posted(state, second["url"], second["guid"])
+
+
+def test_repair_reopens_only_the_stories_a_shared_guid_closed():
+    root, posted, linked, wrong, bbc = ("https://www.thesun.co.uk/", "https://www.thesun.co.uk/news/1",
+                                        "https://www.bbc.co.uk/news/articles/b", "https://www.thesun.co.uk/news/2",
+                                        "https://www.bbc.co.uk/news/articles/c")
+    state = N.empty_state()
+    for url in (posted, linked, wrong, bbc):
+        state["stories"][url] = {"url": url, "guid": root if "thesun" in url else url, "outlet": "x"}
+    old = "https://www.thesun.co.uk/news/0"
+    state["stories"][old] = {"url": old, "guid": root, "outlet": "x"}
+    state["clusters"] = {posted: {"members": [posted, linked], "created": NOW, "done": True, "thread_id": "1"},
+                         wrong: {"members": [wrong, bbc], "created": NOW, "done": True, "thread_id": "1"},
+                         old: {"members": [old], "created": NOW - 86400, "done": True, "thread_id": "1"}}
+    state["posted"] = {root: {"ts": NOW, "thread_id": "1", "kind": "new"},
+                       posted: {"ts": NOW, "thread_id": "1", "kind": "new"},
+                       linked: {"ts": NOW, "thread_id": "1", "kind": "also covered"},
+                       wrong: {"ts": NOW, "thread_id": "1", "kind": "also covered"},
+                       bbc: {"ts": NOW, "thread_id": "1", "kind": "also covered"}}
+    assert N.repair_site_root_guids(state, NOW) == 1
+    assert set(state["posted"]) == {posted, linked}
+    assert state["clusters"][posted]["done"] and state["clusters"][wrong] == {"members": [wrong, bbc], "created": NOW}
+    assert state["clusters"][old]["done"]  # too old to reopen
+    assert N.repair_site_root_guids(state, NOW) == 0
+
+
 def test_a_second_outlet_on_a_posted_story_is_recorded_against_that_post():
     state = tracked()
     N.mark_story_posted(state, N.cluster_entries(state, KRAKOW)[:1], NOW, 4242, "new", KRAKOW)
