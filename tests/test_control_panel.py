@@ -216,7 +216,7 @@ def test_newsfeed_card_shows_each_outlets_feeds():
     health["sky_home"] = {"failures": 4, "error": "HTTP 503"}
     card = cp.newsfeed_card({"feed_health": health}, True, False, NOW)
     line = next(l for l in card["status"].split("\n") if "Outlets:" in l)
-    assert line.startswith("-# Outlets: BBC ✅ · Sky ⚠️ 1/3 failing")
+    assert line.startswith("-# Outlets: BBC ✅ · Sky ⚠️ 1/4 failing")
     assert "Guardian ✅" in line and "Independent ✅" in line
     assert len(card["buttons"]) == 4                         # no extra components
 
