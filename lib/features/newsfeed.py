@@ -169,6 +169,26 @@ def normalise_url(url: Optional[str]) -> str:
     return urlunsplit(("https", host, path, "", ""))
 
 
+def is_site_root(url: Optional[str]) -> bool:
+    """True for a site's bare front page. WordPress feeds (the Sun, the i) give each article a guid like
+    https://www.thesun.co.uk/?p=123, which normalise_url cuts down to this: it can't tell two articles apart."""
+    if not (url or "").startswith("http"):
+        return False
+    try:
+        return urlsplit(url).path in ("", "/")
+    except ValueError:
+        return False
+
+
+def guid_key(guid: Optional[str]) -> str:
+    """The dedupe key for a feed's guid, or "" when it doesn't identify one article (the article's URL does then)."""
+    guid = guid or ""
+    if not guid.startswith("http"):
+        return guid
+    key = normalise_url(guid)
+    return "" if is_site_root(key) else key
+
+
 def parse_date(text: Optional[str]) -> Optional[float]:
     """Epoch seconds from an RSS (RFC 822) or Atom (ISO 8601) date, or None."""
     if not text:
@@ -257,7 +277,7 @@ def parse_feed(data) -> List[Dict[str, Any]]:
             "summary": strip_html(summary)[:500],
             "link": link.strip(),
             "url": normalise_url(link),
-            "guid": normalise_url(guid) if guid.startswith("http") else guid,
+            "guid": guid_key(guid),
             "published": published,
             "image": _feed_image(el),
         })
@@ -476,6 +496,9 @@ def load_state() -> Dict[str, Any]:
     state["stories"] = {u: e for u, e in state["stories"].items() if is_postable_url(u)}
     for url, entry in state["stories"].items():
         entry.setdefault("outlet", outlet_of(url))
+    reopened = repair_site_root_guids(state)
+    if reopened:
+        logger.info("[NEWSFEED] reopened %d stories wrongly marked as posted by a shared guid", reopened)
     return state
 
 
@@ -510,6 +533,42 @@ def observe(state: Dict[str, Any], results: Dict[str, List[Dict[str, Any]]], fee
             if kind == "top":
                 entry.setdefault("top_first", now)
                 entry["top_last"] = now
+
+
+REPAIR_HOURS = 12
+
+
+def repair_site_root_guids(state: Dict[str, Any], now: Optional[float] = None) -> int:
+    """Undo the damage of guids that were only a site's front page (see is_site_root): once one story with a Sun article
+    was posted, every later story with a Sun article counted as posted too. Drops those keys and reopens the stories
+    they closed (no article of theirs was posted or linked itself) that began in the last REPAIR_HOURS, so old news isn't
+    posted in one go. Returns how many were reopened."""
+    now = now or time.time()
+    posted, stories = state.get("posted") or {}, state.get("stories") or {}
+    roots = [key for key in posted if is_site_root(key)]
+    for key in roots:
+        del posted[key]
+    shared = {url for url, entry in stories.items() if is_site_root(entry.get("guid"))}
+    for url in shared:
+        stories[url]["guid"] = ""
+    if not roots:
+        return 0
+    reopened = 0
+    for cluster in (state.get("clusters") or {}).values():
+        members = cluster.get("members", [])
+        if not cluster.get("done") or not shared.intersection(members):
+            continue
+        if now - (cluster.get("created") or 0) > REPAIR_HOURS * 3600:
+            continue
+        keys = [k for u in members for k in (u, stories.get(u, {}).get("guid")) if k]
+        if any(posted.get(k, {}).get("kind") not in (None, "also covered") for k in keys):
+            continue
+        cluster.pop("done", None)
+        cluster.pop("thread_id", None)
+        for key in keys:
+            posted.pop(key, None)
+        reopened += 1
+    return reopened
 
 
 def prune(state: Dict[str, Any], now: float) -> None:
