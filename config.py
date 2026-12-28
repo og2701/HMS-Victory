@@ -1363,6 +1363,7 @@ NEWSFEED_FEEDS = {
     "sky_home": ("https://feeds.skynews.com/feeds/rss/home.xml", "sky", "top"),
     "sky_uk": ("https://feeds.skynews.com/feeds/rss/uk.xml", "sky", "section"),
     "sky_politics": ("https://feeds.skynews.com/feeds/rss/politics.xml", "sky", "section"),
+    "sky_world": ("https://feeds.skynews.com/feeds/rss/world.xml", "sky", "section"),
     "guardian_uk": ("https://www.theguardian.com/uk/rss", "guardian", "section"),
     "guardian_uk_news": ("https://www.theguardian.com/uk-news/rss", "guardian", "section"),
     "guardian_politics": ("https://www.theguardian.com/politics/rss", "guardian", "section"),
@@ -1378,7 +1379,7 @@ NEWSFEED_FEEDS = {
     "gbnews_news": ("https://www.gbnews.com/feeds/news.rss", "gbnews", "section"),
     "gbnews_politics": ("https://www.gbnews.com/feeds/politics.rss", "gbnews", "section"),
     "sun_news": ("https://www.thesun.co.uk/news/feed/", "sun", "section"),
-    "i_main": ("https://inews.co.uk/feed", "i", "section"),  # the whole site: lifestyle and culture are filtered out
+    "i_main": ("https://inews.co.uk/news/feed", "i", "section"),  # news only: the whole-site feed's 10 are mostly not
 }
 
 # /wrapped stops being registered from this moment (first Monday of January 2027, UK midnight = UTC in winter).
