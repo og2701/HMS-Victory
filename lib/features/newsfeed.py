@@ -34,9 +34,15 @@ NEWSFEED_BREAKING_MIN_SIGNAL when the AI rates it NEWSFEED_BREAKING_MIN_IMPORTAN
 on a front page to build signal. One it rates NEWSFEED_BREAKING_PIN_MIN_IMPORTANCE+ is pinned for
 NEWSFEED_BREAKING_PIN_HOURS.
 
-"Open posts" means every unlocked post in the forum from the last NEWSFEED_MATCH_DAYS, members' as well as Vic's:
-if a member got there first, the article goes into their post as an update. Members' posts are only ever replied
-to, never edited, retagged or pinned.
+"Open posts" means every unlocked post in the forum that was opened, updated or talked in during the last
+NEWSFEED_MATCH_DAYS, members' as well as Vic's: if a member got there first, the article goes into their post as an
+update. Members' posts are only ever replied to, never edited, retagged or pinned.
+
+One post per running story: before anything opens a new post, a second AI question (GROUP_PROMPT) checks it against
+every open post by what it is about, whatever words the headlines use. A new turn, a reaction or a knock-on effect of a
+story that already has a post goes in there as an update. A post of Vic's with NEWSFEED_MEGATHREAD_AFTER_UPDATES updates
+gets the Megathread tag, a name for the whole story in place of its first headline, and the forum's pin while the story
+keeps moving if nothing else has it.
 
 A post links one article, the most neutral outlet that has the story (NEWSFEED_MAIN_LINK_ORDER: BBC, then Sky, ITV,
 the Guardian, the Independent; a partly paywalled outlet only when nothing else has it, a paywalled article never),
@@ -574,7 +580,8 @@ def repair_site_root_guids(state: Dict[str, Any], now: Optional[float] = None) -
 def prune(state: Dict[str, Any], now: float) -> None:
     state["stories"] = {u: e for u, e in state["stories"].items() if now - e.get("last_seen", now) < STORY_TTL}
     state["posted"] = {u: e for u, e in state["posted"].items() if now - e.get("ts", now) < POSTED_TTL}
-    state["threads"] = [t for t in state["threads"] if now - t.get("created", now) < THREAD_TTL]
+    state["threads"] = [t for t in state["threads"]
+                        if now - max(t.get("created") or now, t.get("last_update") or 0, t.get("active") or 0) < THREAD_TTL]
     cutoff = uk_day(now - 14 * 86400)
     for key in ("daily", "daily_updates", "daily_dry", "daily_dry_updates"):
         state[key] = {d: n for d, n in state[key].items() if d >= cutoff}
@@ -582,7 +589,7 @@ def prune(state: Dict[str, Any], now: float) -> None:
 
 # ---------------------------------------------------------------- clustering
 
-_CLUSTER_FIELDS = ("verdict", "judgements", "judged_signal", "judged_threads", "done", "failures")
+_CLUSTER_FIELDS = ("verdict", "judgements", "judged_signal", "judged_threads", "grouped", "done", "failures")
 
 
 def cluster_outlets(state: Dict[str, Any], cid: str) -> set:
@@ -1100,8 +1107,9 @@ when the event itself is major.
 - "tags": one to three names from "allowed_tags", the most relevant first. The first is the story's primary tag; \
 add others only when they clearly apply too. """ + TAG_GUIDE + """
 - """ + TONE_GUIDE + """
-- "same_story_post": if one of "open_posts" is about the same developing story (the same event or the same specific \
-ongoing issue, where this article is a new development or follow-up on it), give that post's "id"; otherwise null. \
+- "same_story_post": if one of "open_posts" is about the same running story (the same event, crisis, conflict, case or \
+specific ongoing issue, where this article is a new development, a reaction or a follow-up), give that post's "id"; \
+otherwise null. When several are, give the first one listed. \
 Two different stories on the same broad subject (two separate stories about one party, say) are NOT the same story.
 - "same_coverage": the "id" of every item in "maybe_same_coverage" that reports the same news event as this story \
 (another outlet's article on the same thing); [] if none. Same subject but a different event does NOT count.
@@ -1122,6 +1130,95 @@ mainly about Israel's wars with its neighbours: give it "newsworthy": false and 
 Reply with JSON only: {"importance": int, "newsworthy": bool, "tags": [str], "tone": str, \
 "same_story_post": str or null, \
 "same_coverage": [str], "why": str, "reason": str}"""
+
+
+GROUP_PROMPT = """You keep a news forum tidy. Each running story has ONE post, and everything that happens in it goes \
+in that post, so members have a single conversation instead of ten. You are given a news story and the forum's open \
+posts. Decide whether the story belongs in one of them.
+
+It belongs in a post when both are part of the same running story: the same crisis, war, military operation, \
+diplomatic row, disaster, attack, investigation, trial, scandal, strike, bill, budget, election or leadership contest. \
+Include new developments, what governments or parties say or do about it, calls for action, protests, sanctions, \
+market or travel effects caused by it, and its aftermath. The headlines often share no words at all: go by what is \
+happening, not by the wording. Imagine a member following that story: if they would expect this article in that \
+post, it belongs there.
+
+It does NOT belong just because both share a country, a politician, a party, a type of event or a broad subject. Two \
+separate crimes, two separate court cases, two policies from one government, or two unrelated things one president did \
+are different stories. Go by the main subject of the headline: something the summary only mentions in passing never \
+counts, and a rolling round-up of the day's politics or news is its own story.
+
+Reply with JSON only: {"story": a few words naming the running story this article is part of, \
+"part_of_post": the "id" of the post it belongs in (the first one listed if several fit) or null, \
+"reason": a few words}"""
+
+
+NAME_PROMPT = """A news forum post started as one article and has become the home of a whole running story. Name it for \
+the story, not for any one development in it, so it still fits next week. You are given its headlines, oldest first.
+
+At most 60 characters, plain and strictly neutral, to BBC impartiality: name the countries, people or bodies and what is \
+going on, like "US military action against Cuba" or "Junior doctors' strikes in England". Sentence case. No opinions, no \
+loaded words, no questions, no quotes, no emojis, no full stop, and not the word "megathread".
+
+Reply with JSON only: {"name": str}"""
+
+
+async def name_running_story(headlines: List[str], complete: Optional[Callable] = None) -> Optional[str]:
+    """A short, general name for a running story, or None when the AI has nothing usable."""
+    payload = json.dumps({"headlines": headlines[-12:]}, ensure_ascii=False)
+    try:
+        if complete is None:
+            raw, p_tok, c_tok = await asyncio.to_thread(_openai_complete, NAME_PROMPT, payload)
+            _record_usage(p_tok, c_tok)
+        else:
+            result = complete(NAME_PROMPT, payload)
+            if asyncio.iscoroutine(result):
+                result = await result
+            raw = result[0] if isinstance(result, tuple) else result
+    except Exception as e:
+        logger.warning("[NEWSFEED] could not name a running story: %s", e)
+        return None
+    name = clean_text((raw if isinstance(raw, dict) else {}).get("name"), 200).strip(" .\"'")
+    return name if 8 <= len(name) <= 80 else None
+
+
+def group_payload(entry: Dict[str, Any], threads: List[Dict[str, Any]]) -> str:
+    # A live round-up's summary lists everything on the page, so it goes by its headline alone.
+    title = entry.get("title", "")
+    live = is_live_url(entry.get("link") or entry.get("url") or "") or bool(re.search(r"\blive\b", title, re.I))
+    return json.dumps({
+        "story": {"headline": title, "summary": "" if live else (entry.get("summary") or "")[:400]},
+        "open_posts": [{"id": str(t["id"]), "title": t.get("title", ""), "summary": (t.get("summary") or "")[:200]}
+                       for t in threads],
+    }, ensure_ascii=False)
+
+
+def grouping_order(threads: Iterable[Dict[str, Any]], limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    """The open posts to check a story against, the busiest first (a running story's home is where people are talking),
+    then the oldest."""
+    limit = config.NEWSFEED_GROUP_MAX_POSTS if limit is None else limit
+    return sorted(threads, key=lambda t: (-int(t.get("messages") or 0), t.get("created") or 0))[:limit]
+
+
+async def find_running_story(entry: Dict[str, Any], threads: List[Dict[str, Any]],
+                             complete: Optional[Callable] = None) -> Tuple[Optional[str], str]:
+    """(the open post this story belongs in or None, what the AI said). Raises when the AI can't be asked, so the caller
+    can wait for the next poll rather than open a duplicate."""
+    if not threads:
+        return None, ""
+    payload = group_payload(entry, threads)
+    if complete is None:
+        raw, p_tok, c_tok = await asyncio.to_thread(_openai_complete, GROUP_PROMPT, payload)
+        _record_usage(p_tok, c_tok)
+    else:
+        result = complete(GROUP_PROMPT, payload)
+        if asyncio.iscoroutine(result):
+            result = await result
+        raw = result[0] if isinstance(result, tuple) else result
+    raw = raw if isinstance(raw, dict) else {}
+    found = str(raw.get("part_of_post") or "").strip()
+    note = clean_text(f"{raw.get('story') or ''}: {raw.get('reason') or ''}", 160)
+    return (found if found in {str(t["id"]) for t in threads} else None), note
 
 
 def judge_payload(entry: Dict[str, Any], signal: int, reasons: List[str], threads: List[Dict[str, Any]],
@@ -1471,6 +1568,15 @@ async def fetch_feeds(state: Dict[str, Any], now: float, feeds: Optional[Dict[st
     return results
 
 
+def _thread_active(thread) -> float:
+    """When the post was last talked in (its last message, or its creation)."""
+    last = getattr(thread, "last_message_id", None)
+    created = _thread_created(thread)
+    if not last:
+        return created
+    return max(created, ((int(last) >> 22) + 1420070400000) / 1000)
+
+
 def _thread_created(thread) -> float:
     created = getattr(thread, "created_at", None)
     if created is None:
@@ -1532,37 +1638,43 @@ async def _member_post_text(client, state: Dict[str, Any], thread, now: float) -
 
 
 async def build_thread_pool(client, forum, state: Dict[str, Any], now: float) -> List[Dict[str, Any]]:
-    """Every open post in the forum from the last NEWSFEED_MATCH_DAYS, whoever made it: members' posts (active or
-    archived, with their opening message and links) and Vic's own (with the summary it posted). Locked posts are left
-    out, since a mod locking a post means it's done."""
+    """Every open post in the forum opened, updated or talked in during the last NEWSFEED_MATCH_DAYS, whoever made it:
+    members' posts (active or archived, with their opening message and links) and Vic's own (with the summary it posted).
+    Locked posts are left out, since a mod locking a post means it's done. One of Vic's that was folded into another
+    ("merged_into") is left out too, and its links count as the other's."""
     horizon = now - config.NEWSFEED_MATCH_DAYS * 86400
     pool: Dict[str, Dict[str, Any]] = {}
     own_ids = {str(t["id"]) for t in state["threads"]}
     forum_threads = list(getattr(forum, "threads", []) or [])
     try:
         async for thread in forum.archived_threads(limit=100):
-            if _thread_created(thread) >= horizon:  # listed by archive time, not creation, so no early stop
+            if _thread_active(thread) >= horizon:  # listed by archive time, not activity, so no early stop
                 forum_threads.append(thread)
     except Exception:
         logger.debug("[NEWSFEED] could not list archived posts", exc_info=True)
     for thread in forum_threads:
         try:
-            if thread.locked or _thread_created(thread) < horizon or str(thread.id) in own_ids:
+            if thread.locked or _thread_active(thread) < horizon or str(thread.id) in own_ids:
                 continue
         except Exception:
             continue
         info = await _member_post_text(client, state, thread, now)
         pool[str(thread.id)] = {"id": str(thread.id), "title": thread.name, "summary": info["summary"],
                                 "urls": info["urls"], "own": False, "created": _thread_created(thread),
+                                "messages": getattr(thread, "message_count", 0) or 0,
                                 "last_update": state.get("member_updates", {}).get(str(thread.id))}
     state["member_posts"] = {k: v for k, v in state.get("member_posts", {}).items()
-                             if v.get("created", now) >= horizon}
+                             if k in pool or v.get("created", now) >= horizon}
     state["member_updates"] = {k: v for k, v in state.get("member_updates", {}).items() if now - v < THREAD_TTL}
     dry = is_dry_run(state)
+    folded: Dict[str, List[str]] = {}
     for rec in state["threads"]:
-        if rec.get("created", 0) < horizon:
+        if rec.get("merged_into"):
+            folded.setdefault(str(rec["merged_into"]), []).extend(rec.get("urls") or [rec.get("url")])
             continue
         if rec.get("dry"):
+            if max(rec.get("created", 0), rec.get("last_update") or 0) < horizon:
+                continue
             if dry:  # a dry run's pretend posts still catch their own follow-ups, so it doesn't "post" them twice
                 pool[str(rec["id"])] = {"id": str(rec["id"]), "title": rec.get("title", ""), "own": True,
                                         "summary": rec.get("summary", ""), "created": rec.get("created", now),
@@ -1572,9 +1684,16 @@ async def build_thread_pool(client, forum, state: Dict[str, Any], now: float) ->
         if thread is None or getattr(thread, "locked", False):
             pool.pop(str(rec["id"]), None)
             continue
+        rec["active"] = _thread_active(thread)
+        if max(rec.get("created", 0), rec.get("last_update") or 0, rec["active"]) < horizon:
+            continue
         pool[str(rec["id"])] = {"id": str(rec["id"]), "title": rec.get("title", ""), "summary": rec.get("summary", ""),
                                 "own": True, "created": rec.get("created", now),
+                                "messages": getattr(thread, "message_count", 0) or 0,
                                 "last_update": rec.get("last_update"), "urls": rec.get("urls") or [rec.get("url")]}
+    for tid, urls in folded.items():
+        if tid in pool:
+            pool[tid]["urls"] = list(pool[tid].get("urls") or []) + urls
     return list(pool.values())
 
 
@@ -1771,6 +1890,40 @@ async def _pin_post(client, forum, state, thread, rec, importance: int, until: O
         logger.warning("[NEWSFEED] could not pin %s", thread.id, exc_info=True)
 
 
+async def _become_megathread(client, state: Dict[str, Any], thread, rec: Dict[str, Any], now: float,
+                             complete: Optional[Callable] = None) -> None:
+    """After an update: once one of Vic's posts has had NEWSFEED_MEGATHREAD_AFTER_UPDATES of them it's a running story, so
+    it gets the Megathread tag, a name for the whole story (once), and the forum's pin when nothing else has it. The pin
+    lasts NEWSFEED_MEGATHREAD_PIN_HOURS from the latest update."""
+    if int(rec.get("updates", 0)) < config.NEWSFEED_MEGATHREAD_AFTER_UPDATES:
+        return
+    forum = client.get_channel(config.NEWSFEED_FORUM_ID)
+    try:
+        tags = list(getattr(thread, "applied_tags", []) or [])
+        mega = next((t for t in getattr(forum, "available_tags", []) if t.name == MEGATHREAD_TAG), None)
+        if mega and all(t.name != MEGATHREAD_TAG for t in tags):
+            await thread.edit(applied_tags=tags[:MAX_POST_TAGS - 1] + [mega], reason="News auto-poster: running story")
+            await _log(client, f"<#{rec['id']}> is a running story now ({rec['updates']} updates): Megathread")
+    except Exception:
+        logger.warning("[NEWSFEED] could not tag %s as a megathread", rec.get("id"), exc_info=True)
+    if not rec.get("named") and not rec.get("live"):
+        name = await name_running_story([rec.get("title", "")] + list(rec.get("headlines") or []), complete)
+        try:
+            if name:
+                await thread.edit(name=trim_title(name), reason="News auto-poster: running story")
+                await _log(client, f"renamed <#{rec['id']}> from \"{rec.get('title')}\" to \"{name}\"")
+                rec["summary"] = f"{rec.get('title', '')}. {rec.get('summary') or ''}".strip()
+                rec["title"], rec["named"] = trim_title(name), True
+        except Exception:
+            logger.warning("[NEWSFEED] could not rename %s", rec.get("id"), exc_info=True)
+    until = now + config.NEWSFEED_MEGATHREAD_PIN_HOURS * 3600
+    if rec.get("pinned"):
+        if rec.get("pinned_until"):
+            rec["pinned_until"] = max(rec["pinned_until"], until)
+    elif not any(getattr(t.flags, "pinned", False) for t in getattr(forum, "threads", [])):
+        await _pin_post(client, forum, state, thread, rec, int(rec.get("importance") or 0), until, "running story")
+
+
 async def _create_post(client, forum, state, view, verdict, signal, reasons, now, dry: bool,
                        breaking: bool = False) -> Optional[Dict[str, Any]]:
     live = is_megathread_url(view["link"])
@@ -1832,10 +1985,10 @@ async def _create_post(client, forum, state, view, verdict, signal, reasons, now
             "last_update": None, "urls": list(urls)}
 
 
-async def _post_update(client, state, view, verdict, target, now, dry: bool) -> bool:
+async def _post_update(client, state, view, verdict, target, now, dry: bool, complete: Optional[Callable] = None) -> bool:
     source = outlet_label(view["outlet"])
     body = build_update_body(view["title"], view["link"], verdict.get("why", ""), source=source)
-    tid = target["id"]
+    tid, thread = target["id"], None
     detail = f"\"{view['title']}\" <{view['link']}> via {outlet_short(view['outlet'])} (AI {verdict.get('importance')}/10)"
     if dry or str(tid).startswith("dry-"):
         await _log(client, f"[dry run] would add an update to {target.get('title')!r}: {detail}")
@@ -1859,6 +2012,9 @@ async def _post_update(client, state, view, verdict, target, now, dry: bool) -> 
             rec["last_update"] = now
             rec["updates"] = int(rec.get("updates", 0)) + 1
             rec.setdefault("urls", [rec.get("url")]).extend(urls)
+            rec["headlines"] = (list(rec.get("headlines") or []) + [view["title"]])[-20:]
+            if thread is not None:
+                await _become_megathread(client, state, thread, rec, now, complete)
     if not target.get("own"):
         state.setdefault("member_updates", {})[str(tid)] = now
     target["last_update"] = now
@@ -2065,6 +2221,22 @@ async def run_once(client, state: Dict[str, Any], now: Optional[float] = None, j
                 # The post it matched has gone (locked or deleted): judge it as a story of its own.
                 action, why = decide(signal, dict(verdict, same_story_thread=None), th, sport=is_sport_url(view["url"]),
                                      breaking=breaking)
+        if action == "new" and not is_stale(view, now):
+            # Last check before a new post: is it part of a running story that already has one, whatever its wording?
+            posts = grouping_order(pool)
+            if {str(t["id"]) for t in posts} - set(cluster.get("grouped") or []):
+                try:
+                    home, note = await find_running_story(view, posts, complete=judge)
+                except Exception as e:
+                    logger.warning("[NEWSFEED] grouping failed for %r: %s", view["title"], e)
+                    summary["decisions"].append((view["title"], "skip", "could not check for a running story"))
+                    continue  # a later poll asks again, rather than risk a duplicate
+                cluster["grouped"] = sorted(str(t["id"]) for t in posts)
+                logger.info("[NEWSFEED] grouping %r -> %s (%s)", view["title"], home, note)
+                if home:
+                    cluster["verdict"] = verdict = dict(verdict, same_story_thread=home)
+                    target = next(t for t in pool if str(t["id"]) == home)
+                    action, why = "update", f"part of a running story ({note})"
         summary["decisions"].append((view["title"], action, why))
         try:
             if action == "new":
@@ -2094,7 +2266,7 @@ async def run_once(client, state: Dict[str, Any], now: Optional[float] = None, j
                     continue
                 if not cap_allows(state, "daily_dry_updates" if dry else "daily_updates", now, config.NEWSFEED_DAILY_UPDATE_CAP):
                     continue
-                if await _post_update(client, state, view, verdict, target, now, dry):
+                if await _post_update(client, state, view, verdict, target, now, dry, complete=judge):
                     summary["updated"].append(view["title"])
         except Exception as e:
             logger.exception("[NEWSFEED] %s failed for %s", action, view["url"])

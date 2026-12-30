@@ -1240,7 +1240,12 @@ NEWSFEED_BREAKING_PIN_MIN_IMPORTANCE = 9
 NEWSFEED_BREAKING_PIN_HOURS = 4
 NEWSFEED_UPDATE_MIN_GAP_MINUTES = 45       # at most one update per post in this window (live stories move fast)
 NEWSFEED_MAX_AGE_HOURS = 18                # ignore articles published longer ago than this
-NEWSFEED_MATCH_DAYS = 3                    # open posts this recent are checked before opening a new one
+NEWSFEED_MATCH_DAYS = 3                    # a post counts as open until it has had no update or message for this long
+# One post per running story (Oggers, 30 Dec 2026, after nine separate posts on Cuba): before a new post opens, the AI
+# compares it with every open post by what it is about, not by shared words, and a match goes in as an update.
+NEWSFEED_GROUP_MAX_POSTS = 60              # open posts shown in that check, busiest first
+NEWSFEED_MEGATHREAD_AFTER_UPDATES = 3      # updates after which one of Vic's posts gets the Megathread tag and a general name
+NEWSFEED_MEGATHREAD_PIN_HOURS = 24         # and, when nothing else is pinned, the pin for this long after each update
 # Signal score for a story (every outlet carrying it), before any AI call: on a front page now +2, on the front pages
 # of two outlets +1, each hour it has stayed on one +1 (up to +3), a BBC live page +3 (another outlet's live blog +1),
 # and each outlet beyond the first +2 for a main outlet or +1 for a lighter one (NEWSFEED_LIGHT_OUTLETS), up to +6.
