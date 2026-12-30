@@ -1,6 +1,7 @@
 """News forum auto-poster: the pure parts (parsing, tracking, clustering, scoring, caps, matching, the decision, the
 neutrality filter) and whole polls against a fake forum, without Discord, the network or a real AI call."""
 import asyncio
+import json
 import gzip
 import os
 import sys
@@ -1407,3 +1408,116 @@ def test_tag_member_post_posts_a_dispute_card(monkeypatch):
             name="x", applied_tags=[t for t in tags if t.name == "Good News"], fetch_message=fetch, edit=edit)
     asyncio.run(N.tag_member_post(NS(user=NS(id=1)), th))
     assert cards == [([("Good News", 0.02)], ["Crime & Courts"])]
+
+
+# ------------------------------------------------------------ one post per running story
+
+def _grouper(home, judged):
+    """A stand-in AI: `home` answers the running-story question, `judged` is the verdict on every Barnier story."""
+    asked = []
+
+    def complete(system, payload):
+        if system == N.GROUP_PROMPT:
+            asked.append(json.loads(payload))
+            if isinstance(home, Exception):
+                raise home
+            return {"story": "UK and EU talks", "part_of_post": home, "reason": "same talks"}, 1, 1
+        if "Barnier" in payload.split('"covered_by"')[0]:
+            return judged, 1, 1
+        return {"importance": 2, "newsworthy": False, "tag": "World", "same_story_post": None}, 1, 1
+    complete.asked = asked
+    return complete
+
+
+def _own_post(tid=700, title="Ministers fly out for summit", **rec):
+    """One of Vic's posts, sharing no words with the Barnier story, and its state record."""
+    thread = FakeThread(tid, title, "", created=NOW - 3 * 3600)
+    thread.applied_tags = [SimpleNamespace(name="UK Politics")]
+    return thread, dict({"id": str(tid), "title": title, "summary": "", "url": f"https://x.test/{tid}",
+                         "urls": [f"https://x.test/{tid}"], "created": NOW - 3 * 3600, "last_update": None,
+                         "updates": 0, "importance": 8}, **rec)
+
+
+def test_a_running_story_gets_an_update_even_with_no_words_in_common(poll, monkeypatch):
+    monkeypatch.setattr(N, "fetch_feeds", _fixture_feeds)
+    thread, rec = _own_post()
+    forum, state = FakeForum(threads=[thread]), _aged_state()
+    state["threads"].append(rec)
+    ai = _grouper("700", dict(BIG, tag="UK Politics"))
+    summary = asyncio.run(N.run_once(FakeClient(forum), state, now=NOW, judge=ai))
+    assert forum.created == [] and len(thread.sent) == 1 and "Barnier" in thread.sent[0]
+    assert summary["updated"] and state["posted"][BARNIER]["thread_id"] == "700"
+    assert ai.asked[0]["open_posts"][0]["id"] == "700"
+
+
+async def _fixture_feeds(state, now, feeds=None):
+    return all_results()
+
+
+def test_an_unrelated_story_still_opens_its_own_post_and_is_only_asked_about_once(poll, monkeypatch):
+    monkeypatch.setattr(N, "fetch_feeds", _fixture_feeds)
+    monkeypatch.setattr(N.config, "NEWSFEED_MAX_NEW_PER_RUN", 0)              # held back, so it comes round again
+    thread, rec = _own_post()
+    forum, state = FakeForum(threads=[thread]), _aged_state()
+    state["threads"].append(rec)
+    ai = _grouper(None, dict(BIG, tag="UK Politics"))
+    asyncio.run(N.run_once(FakeClient(forum), state, now=NOW, judge=ai))
+    asyncio.run(N.run_once(FakeClient(forum), state, now=NOW + 600, judge=ai))
+    assert len(ai.asked) == 1 and thread.sent == []
+    monkeypatch.setattr(N.config, "NEWSFEED_MAX_NEW_PER_RUN", 2)
+    asyncio.run(N.run_once(FakeClient(forum), state, now=NOW + 1200, judge=ai))
+    assert len(forum.created) == 1 and len(ai.asked) == 1
+
+
+def test_if_the_running_story_check_fails_nothing_is_posted_until_it_works(poll, monkeypatch):
+    monkeypatch.setattr(N, "fetch_feeds", _fixture_feeds)
+    thread, rec = _own_post()
+    forum, state = FakeForum(threads=[thread]), _aged_state()
+    state["threads"].append(rec)
+    asyncio.run(N.run_once(FakeClient(forum), state, now=NOW,
+                           judge=_grouper(RuntimeError("down"), dict(BIG, tag="UK Politics"))))
+    assert forum.created == [] and thread.sent == []
+    asyncio.run(N.run_once(FakeClient(forum), state, now=NOW + 600,
+                           judge=_grouper(None, dict(BIG, tag="UK Politics"))))
+    assert len(forum.created) == 1
+
+
+def test_a_post_that_keeps_being_updated_becomes_a_pinned_megathread(poll, monkeypatch):
+    monkeypatch.setattr(N, "fetch_feeds", _fixture_feeds)
+    thread, rec = _own_post(updates=N.config.NEWSFEED_MEGATHREAD_AFTER_UPDATES - 1)
+    forum, state = FakeForum(threads=[thread]), _aged_state()
+    state["threads"].append(rec)
+    asyncio.run(N.run_once(FakeClient(forum), state, now=NOW, judge=_grouper("700", dict(BIG, tag="UK Politics"))))
+    tagged = next(e for e in thread.edits if "applied_tags" in e)
+    assert [t.name for t in tagged["applied_tags"]] == ["UK Politics", N.MEGATHREAD_TAG]
+    assert thread.flags.pinned and rec["pinned_until"] == NOW + N.config.NEWSFEED_MEGATHREAD_PIN_HOURS * 3600
+
+
+def test_a_post_stays_open_while_its_story_moves(poll):
+    days = N.config.NEWSFEED_MATCH_DAYS
+    old = {"created": NOW - (days + 4) * 86400}
+    thread, rec = _own_post(**old, last_update=NOW - 86400)
+    quiet, quiet_rec = _own_post(701, "Something else", **old)
+    folded, folded_rec = _own_post(702, "Third", merged_into="700")
+    for t in (thread, quiet):
+        t.created_at = datetime.fromtimestamp(old["created"], timezone.utc)
+    forum, state = FakeForum(threads=[thread, quiet, folded]), N.empty_state()
+    state["threads"] = [rec, quiet_rec, folded_rec]
+    pool = asyncio.run(N.build_thread_pool(FakeClient(forum), forum, state, NOW))
+    assert [t["id"] for t in pool] == ["700"]                                 # not the quiet one, nor the folded one
+    assert "https://x.test/702" in pool[0]["urls"]                            # whose links count as this one's
+    N.prune(state, NOW + 5 * 86400)
+    assert "700" in {t["id"] for t in state["threads"]}
+
+
+def test_the_busiest_post_is_offered_first():
+    posts = [{"id": "a", "messages": 2, "created": 1}, {"id": "b", "messages": 151, "created": 5}, {"id": "c", "created": 0}]
+    assert [t["id"] for t in N.grouping_order(posts)] == ["b", "a", "c"]
+    assert [t["id"] for t in N.grouping_order(posts, 1)] == ["b"]
+
+
+def test_a_live_round_up_is_grouped_by_its_headline_alone():
+    entry = {"title": "Minister on birth rates - UK politics live", "summary": "Also today: drone limits at bases",
+             "url": "https://www.theguardian.com/politics/live/2026/dec/24/x"}
+    assert json.loads(N.group_payload(entry, []))["story"]["summary"] == ""
+    assert json.loads(N.group_payload({"title": "Drones", "summary": "limits"}, []))["story"]["summary"] == "limits"
