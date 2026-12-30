@@ -1244,7 +1244,7 @@ NEWSFEED_MATCH_DAYS = 3                    # a post counts as open until it has 
 # One post per running story (Oggers, 30 Dec 2026, after nine separate posts on Cuba): before a new post opens, the AI
 # compares it with every open post by what it is about, not by shared words, and a match goes in as an update.
 NEWSFEED_GROUP_MAX_POSTS = 60              # open posts shown in that check, busiest first
-NEWSFEED_MEGATHREAD_AFTER_UPDATES = 3      # updates after which one of Vic's posts gets the Megathread tag
+NEWSFEED_MEGATHREAD_AFTER_UPDATES = 3      # updates after which one of Vic's posts gets the Megathread tag and a general name
 NEWSFEED_MEGATHREAD_PIN_HOURS = 24         # and, when nothing else is pinned, the pin for this long after each update
 # Signal score for a story (every outlet carrying it), before any AI call: on a front page now +2, on the front pages
 # of two outlets +1, each hour it has stayed on one +1 (up to +3), a BBC live page +3 (another outlet's live blog +1),

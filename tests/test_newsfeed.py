@@ -1422,10 +1422,13 @@ def _grouper(home, judged):
             if isinstance(home, Exception):
                 raise home
             return {"story": "UK and EU talks", "part_of_post": home, "reason": "same talks"}, 1, 1
+        if system == N.NAME_PROMPT:
+            complete.named.append(json.loads(payload)["headlines"])
+            return {"name": "UK and EU talks."}, 1, 1
         if "Barnier" in payload.split('"covered_by"')[0]:
             return judged, 1, 1
         return {"importance": 2, "newsworthy": False, "tag": "World", "same_story_post": None}, 1, 1
-    complete.asked = asked
+    complete.asked, complete.named = asked, []
     return complete
 
 
@@ -1487,7 +1490,11 @@ def test_a_post_that_keeps_being_updated_becomes_a_pinned_megathread(poll, monke
     thread, rec = _own_post(updates=N.config.NEWSFEED_MEGATHREAD_AFTER_UPDATES - 1)
     forum, state = FakeForum(threads=[thread]), _aged_state()
     state["threads"].append(rec)
-    asyncio.run(N.run_once(FakeClient(forum), state, now=NOW, judge=_grouper("700", dict(BIG, tag="UK Politics"))))
+    ai = _grouper("700", dict(BIG, tag="UK Politics"))
+    asyncio.run(N.run_once(FakeClient(forum), state, now=NOW, judge=ai))
+    assert [e["name"] for e in thread.edits if "name" in e] == ["UK and EU talks"]                # not its first headline
+    assert ai.named[0][0] == "Ministers fly out for summit" and "Barnier" in ai.named[0][-1]
+    assert rec["title"] == "UK and EU talks" and "Ministers fly out" in rec["summary"]            # still matches on both
     tagged = next(e for e in thread.edits if "applied_tags" in e)
     assert [t.name for t in tagged["applied_tags"]] == ["UK Politics", N.MEGATHREAD_TAG]
     assert thread.flags.pinned and rec["pinned_until"] == NOW + N.config.NEWSFEED_MEGATHREAD_PIN_HOURS * 3600
@@ -1521,3 +1528,9 @@ def test_a_live_round_up_is_grouped_by_its_headline_alone():
              "url": "https://www.theguardian.com/politics/live/2026/dec/24/x"}
     assert json.loads(N.group_payload(entry, []))["story"]["summary"] == ""
     assert json.loads(N.group_payload({"title": "Drones", "summary": "limits"}, []))["story"]["summary"] == "limits"
+
+
+def test_a_running_story_keeps_its_headline_when_the_name_is_unusable():
+    assert asyncio.run(N.name_running_story(["a"], lambda s, p: ({"name": ""}, 1, 1))) is None
+    assert asyncio.run(N.name_running_story(["a"], lambda s, p: ({"name": "x" * 90}, 1, 1))) is None
+    assert asyncio.run(N.name_running_story(["a"], lambda s, p: ["junk"])) is None

@@ -41,7 +41,8 @@ update. Members' posts are only ever replied to, never edited, retagged or pinne
 One post per running story: before anything opens a new post, a second AI question (GROUP_PROMPT) checks it against
 every open post by what it is about, whatever words the headlines use. A new turn, a reaction or a knock-on effect of a
 story that already has a post goes in there as an update. A post of Vic's with NEWSFEED_MEGATHREAD_AFTER_UPDATES updates
-gets the Megathread tag, and the forum's pin while the story keeps moving if nothing else has it.
+gets the Megathread tag, a name for the whole story in place of its first headline, and the forum's pin while the story
+keeps moving if nothing else has it.
 
 A post links one article, the most neutral outlet that has the story (NEWSFEED_MAIN_LINK_ORDER: BBC, then Sky, ITV,
 the Guardian, the Independent; a partly paywalled outlet only when nothing else has it, a paywalled article never),
@@ -1152,6 +1153,35 @@ Reply with JSON only: {"story": a few words naming the running story this articl
 "reason": a few words}"""
 
 
+NAME_PROMPT = """A news forum post started as one article and has become the home of a whole running story. Name it for \
+the story, not for any one development in it, so it still fits next week. You are given its headlines, oldest first.
+
+At most 60 characters, plain and strictly neutral, to BBC impartiality: name the countries, people or bodies and what is \
+going on, like "US military action against Cuba" or "Junior doctors' strikes in England". Sentence case. No opinions, no \
+loaded words, no questions, no quotes, no emojis, no full stop, and not the word "megathread".
+
+Reply with JSON only: {"name": str}"""
+
+
+async def name_running_story(headlines: List[str], complete: Optional[Callable] = None) -> Optional[str]:
+    """A short, general name for a running story, or None when the AI has nothing usable."""
+    payload = json.dumps({"headlines": headlines[-12:]}, ensure_ascii=False)
+    try:
+        if complete is None:
+            raw, p_tok, c_tok = await asyncio.to_thread(_openai_complete, NAME_PROMPT, payload)
+            _record_usage(p_tok, c_tok)
+        else:
+            result = complete(NAME_PROMPT, payload)
+            if asyncio.iscoroutine(result):
+                result = await result
+            raw = result[0] if isinstance(result, tuple) else result
+    except Exception as e:
+        logger.warning("[NEWSFEED] could not name a running story: %s", e)
+        return None
+    name = clean_text((raw if isinstance(raw, dict) else {}).get("name"), 200).strip(" .\"'")
+    return name if 8 <= len(name) <= 80 else None
+
+
 def group_payload(entry: Dict[str, Any], threads: List[Dict[str, Any]]) -> str:
     # A live round-up's summary lists everything on the page, so it goes by its headline alone.
     title = entry.get("title", "")
@@ -1860,10 +1890,11 @@ async def _pin_post(client, forum, state, thread, rec, importance: int, until: O
         logger.warning("[NEWSFEED] could not pin %s", thread.id, exc_info=True)
 
 
-async def _become_megathread(client, state: Dict[str, Any], thread, rec: Dict[str, Any], now: float) -> None:
+async def _become_megathread(client, state: Dict[str, Any], thread, rec: Dict[str, Any], now: float,
+                             complete: Optional[Callable] = None) -> None:
     """After an update: once one of Vic's posts has had NEWSFEED_MEGATHREAD_AFTER_UPDATES of them it's a running story, so
-    it gets the Megathread tag, and the forum's pin when nothing else has it. The pin lasts NEWSFEED_MEGATHREAD_PIN_HOURS
-    from the latest update."""
+    it gets the Megathread tag, a name for the whole story (once), and the forum's pin when nothing else has it. The pin
+    lasts NEWSFEED_MEGATHREAD_PIN_HOURS from the latest update."""
     if int(rec.get("updates", 0)) < config.NEWSFEED_MEGATHREAD_AFTER_UPDATES:
         return
     forum = client.get_channel(config.NEWSFEED_FORUM_ID)
@@ -1875,6 +1906,16 @@ async def _become_megathread(client, state: Dict[str, Any], thread, rec: Dict[st
             await _log(client, f"<#{rec['id']}> is a running story now ({rec['updates']} updates): Megathread")
     except Exception:
         logger.warning("[NEWSFEED] could not tag %s as a megathread", rec.get("id"), exc_info=True)
+    if not rec.get("named") and not rec.get("live"):
+        name = await name_running_story([rec.get("title", "")] + list(rec.get("headlines") or []), complete)
+        try:
+            if name:
+                await thread.edit(name=trim_title(name), reason="News auto-poster: running story")
+                await _log(client, f"renamed <#{rec['id']}> from \"{rec.get('title')}\" to \"{name}\"")
+                rec["summary"] = f"{rec.get('title', '')}. {rec.get('summary') or ''}".strip()
+                rec["title"], rec["named"] = trim_title(name), True
+        except Exception:
+            logger.warning("[NEWSFEED] could not rename %s", rec.get("id"), exc_info=True)
     until = now + config.NEWSFEED_MEGATHREAD_PIN_HOURS * 3600
     if rec.get("pinned"):
         if rec.get("pinned_until"):
@@ -1944,7 +1985,7 @@ async def _create_post(client, forum, state, view, verdict, signal, reasons, now
             "last_update": None, "urls": list(urls)}
 
 
-async def _post_update(client, state, view, verdict, target, now, dry: bool) -> bool:
+async def _post_update(client, state, view, verdict, target, now, dry: bool, complete: Optional[Callable] = None) -> bool:
     source = outlet_label(view["outlet"])
     body = build_update_body(view["title"], view["link"], verdict.get("why", ""), source=source)
     tid, thread = target["id"], None
@@ -1971,8 +2012,9 @@ async def _post_update(client, state, view, verdict, target, now, dry: bool) -> 
             rec["last_update"] = now
             rec["updates"] = int(rec.get("updates", 0)) + 1
             rec.setdefault("urls", [rec.get("url")]).extend(urls)
+            rec["headlines"] = (list(rec.get("headlines") or []) + [view["title"]])[-20:]
             if thread is not None:
-                await _become_megathread(client, state, thread, rec, now)
+                await _become_megathread(client, state, thread, rec, now, complete)
     if not target.get("own"):
         state.setdefault("member_updates", {})[str(tid)] = now
     target["last_update"] = now
@@ -2224,7 +2266,7 @@ async def run_once(client, state: Dict[str, Any], now: Optional[float] = None, j
                     continue
                 if not cap_allows(state, "daily_dry_updates" if dry else "daily_updates", now, config.NEWSFEED_DAILY_UPDATE_CAP):
                     continue
-                if await _post_update(client, state, view, verdict, target, now, dry):
+                if await _post_update(client, state, view, verdict, target, now, dry, complete=judge):
                     summary["updated"].append(view["title"])
         except Exception as e:
             logger.exception("[NEWSFEED] %s failed for %s", action, view["url"])
