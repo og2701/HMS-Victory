@@ -917,8 +917,10 @@ class AClient(discord.Client):
         await on_controller_thread_update(self, payload)
 
     async def on_thread_create(self, thread):
+        from lib.features.news_link_posts import replace_link_post
         from lib.features.newsfeed import tag_member_post
-        await tag_member_post(self, thread)
+        repost, author_id = await replace_link_post(self, thread)
+        await tag_member_post(self, repost or thread, author_id=author_id)
 
     async def on_guild_channel_create(self, channel):
         await add_extra_ticket_roles(channel)
