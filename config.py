@@ -1308,6 +1308,9 @@ NEWSFEED_ATTACH_IMAGE_OUTLETS = ("sky",)
 NEWSFEED_JEV_TAGS = True
 # Posts members make in the news forum get Jev's tags too, added to the ones they picked (Oggers, 25 Nov 2026).
 NEWSFEED_MEMBER_JEV_TAGS = True
+# A member's post titled with a bare link is replaced by Vic's, with the article's headline and "Submitted by" the member;
+# theirs is deleted and kept in the delete log (Hadidas, 31 Dec 2026). See lib/features/news_link_posts.py.
+NEWSFEED_REPOST_LINK_TITLES = True
 # A tag a member chose that Jev scores under this gets a card with Remove / Keep buttons for a person to decide; Jev never
 # removes a member's tag itself (Oggers, 25 Nov 2026). The card goes to #vic-root and pings Oggers for now; it could move
 # to the community management channel once the forum is public.

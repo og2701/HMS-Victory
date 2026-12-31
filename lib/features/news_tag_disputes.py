@@ -90,7 +90,8 @@ def card_body(thread, author_id, disputes: List[Tuple[str, float]], added: List[
 
 
 async def post_dispute(client, thread, disputes: List[Tuple[str, float]], added: List[str],
-                       own: Iterable[str] = (), probs: Optional[Dict[str, float]] = None) -> None:
+                       own: Iterable[str] = (), probs: Optional[Dict[str, float]] = None,
+                       author_id: Optional[int] = None) -> None:
     if not disputes:
         return
     should_be, guess = right_tags(own, probs, disputes, added)
@@ -104,7 +105,7 @@ async def post_dispute(client, thread, disputes: List[Tuple[str, float]], added:
         return
     from discord.http import Route
     tag_ids = {t.name: t.id for t in getattr(thread.parent, "available_tags", [])}
-    body = card_body(thread, thread.owner_id, disputes, added, tag_ids,
+    body = card_body(thread, author_id or thread.owner_id, disputes, added, tag_ids,
                      getattr(config, "NEWSFEED_TAG_DISPUTE_PING", None), should_be,
                      (guess, probs[guess]) if guess else None)
     await client.http.request(Route("POST", "/channels/{channel_id}/messages", channel_id=int(channel_id)), json=body)
