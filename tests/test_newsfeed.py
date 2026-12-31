@@ -1071,6 +1071,21 @@ def test_decide_lets_a_breaking_story_in_on_the_lower_bar():
     assert N.decide(8, dict(v, importance=7), th, breaking=True)[0] == "new"      # strong anyway: the usual 7
 
 
+def test_decide_drops_crime_cases_but_not_crime_policy(monkeypatch):
+    import config
+    th = N.Thresholds(min_signal=7, update_min_signal=5, min_importance=7, update_min_importance=5)
+    v = {"importance": 8, "newsworthy": True, "tags": ["Crime & Courts"], "tag": "Crime & Courts"}
+    assert N.decide(9, dict(v, crime_case=True), th) == ("skip", "a crime case")
+    assert N.decide(9, dict(v, crime_case=False), th)[0] == "new"
+    assert N.decide(9, dict(v, crime_case=True, same_story_thread="5"), th)[0] == "update"  # an open post still gets news
+    # Judged before the question was asked: the tags decide.
+    assert N.decide(9, v, th)[0] == "skip"
+    assert N.decide(9, dict(v, tags=["Crime & Courts", "Nations & Regions"]), th)[0] == "skip"
+    assert N.decide(9, dict(v, tags=["Tech & Science", "Crime & Courts"]), th)[0] == "new"
+    monkeypatch.setattr(config, "NEWSFEED_SKIP_CRIME_CASES", False)
+    assert N.decide(9, dict(v, crime_case=True), th)[0] == "new"
+
+
 def _breaking_results(minutes_ago=15):
     bbc = _item("Prime minister resigns after confidence vote defeat", "https://www.bbc.co.uk/news/articles/pmres1")
     sky = _item("Prime minister resigns after losing confidence vote", "https://news.sky.com/story/pm-resigns-1")

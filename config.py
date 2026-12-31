@@ -1265,6 +1265,9 @@ NEWSFEED_EXCLUDED_TOPICS = (
     r"israel\w*", r"palestin\w*", r"gaza\w*", r"west bank", r"hamas", r"netanyahu", r"idf", r"zionis\w*",
     r"intifada", r"rafah", r"ramallah", r"jerusalem", r"tel aviv", r"al-aqsa", r"hezbollah",
 )
+# No new posts for individual crimes and criminal cases (Hadidas, 31 Dec 2026: members weren't replying to them). Crime
+# policy, cyber attacks, spying, terrorism and cases involving politicians still count; see crime_case in JUDGE_PROMPT.
+NEWSFEED_SKIP_CRIME_CASES = True
 NEWSFEED_MAX_JUDGEMENTS = 3                # AI calls per story at most (re-judged only when its signal climbs by 2+)
 NEWSFEED_CROSS_MATCH_MIN = 0.5             # headline word overlap for "the same story" across outlets (heuristic)
 NEWSFEED_CROSS_MATCH_BORDERLINE = 0.3      # overlap from here up to CROSS_MATCH_MIN: the AI is asked if it's the same story

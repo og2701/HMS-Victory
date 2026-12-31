@@ -1107,6 +1107,10 @@ when the event itself is major.
 - "tags": one to three names from "allowed_tags", the most relevant first. The first is the story's primary tag; \
 add others only when they clearly apply too. """ + TAG_GUIDE + """
 - """ + TONE_GUIDE + """
+- "crime_case": true when the story is about one crime or criminal case: a killing, assault, abuse, robbery or drugs \
+case, or an arrest, charge, trial, sentence, appeal or police investigation over one, however famous the people. false \
+for crime and justice policy, prisons, police conduct as an institution, statistics, cyber attacks, spying, terrorism, \
+a mass-casualty attack, and cases where the accused or the target is a politician, a government or a major company.
 - "same_story_post": if one of "open_posts" is about the same running story (the same event, crisis, conflict, case or \
 specific ongoing issue, where this article is a new development, a reaction or a follow-up), give that post's "id"; \
 otherwise null. When several are, give the first one listed. \
@@ -1127,7 +1131,7 @@ speculating about what it could lead to ("This could ...").
 Never take a story about Israel, Palestine, Gaza, the West Bank, Hamas or the Israeli-Palestinian conflict, or one \
 mainly about Israel's wars with its neighbours: give it "newsworthy": false and "importance": 1.
 
-Reply with JSON only: {"importance": int, "newsworthy": bool, "tags": [str], "tone": str, \
+Reply with JSON only: {"importance": int, "newsworthy": bool, "tags": [str], "tone": str, "crime_case": bool, \
 "same_story_post": str or null, \
 "same_coverage": [str], "why": str, "reason": str}"""
 
@@ -1339,6 +1343,15 @@ def post_tags(verdict: Dict[str, Any]) -> List[str]:
     return tags
 
 
+def is_crime_case(said: Any, tags: List[str]) -> bool:
+    """The AI's crime_case answer. Without one, a story tagged Crime & Courts and no other subject (places aside)."""
+    if isinstance(said, bool):
+        return said
+    if isinstance(said, str) and said.strip().lower() in ("true", "false", "yes", "no"):
+        return said.strip().lower() in ("true", "yes")
+    return "Crime & Courts" in tags and set(tags) <= {"Crime & Courts", "Nations & Regions", "Local", "World", *REGION_TAGS}
+
+
 def normalise_verdict(raw: Any, tag_names: List[str], thread_ids: Iterable[str],
                       maybe_ids: Iterable[str] = ()) -> Dict[str, Any]:
     """The AI's answer, checked: importance clamped 1-10, one to four tags from the forum's list (deduped, in the
@@ -1370,6 +1383,7 @@ def normalise_verdict(raw: Any, tag_names: List[str], thread_ids: Iterable[str],
         "tag": tags[0] if tags else None,   # the primary tag (kept for older readers of the state)
         "tags": tags,
         "tone": tone_of(raw),
+        "crime_case": is_crime_case(raw.get("crime_case"), tags),
         "same_story_thread": match,
         "same_coverage": same,
         "why": clean_text(strip_commentary(clean_text(raw.get("why"), 400)), 240),
@@ -1447,6 +1461,8 @@ def decide(signal: int, verdict: Dict[str, Any], th: Thresholds, sport: bool = F
         return "skip", f"signal {signal} under {th.min_signal}"
     if not verdict.get("newsworthy"):
         return "skip", "not newsworthy: " + (verdict.get("reason") or "")
+    if config.NEWSFEED_SKIP_CRIME_CASES and is_crime_case(verdict.get("crime_case"), post_tags(verdict)):
+        return "skip", "a crime case"
     primary = (post_tags(verdict) or [None])[0]   # the sport bar applies when Sport is the primary tag
     needed = th.sport_min_importance if (sport or primary == SPORT_TAG) else th.min_importance
     if fast_lane:
