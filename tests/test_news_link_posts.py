@@ -79,6 +79,11 @@ def swap(monkeypatch, title=LINK, content="", owner=2, replies=0, headline="Bank
     async def fetch(_):
         return NS(content=content, embeds=[], attachments=[])
 
+    async def no_page(link):
+        return "", ""
+    monkeypatch.setattr(L, "fetch_page", no_page)
+    monkeypatch.setattr(N, "load_state", lambda: {"stories": {}})
+
     async def delete(reason=None):
         if delete_fails:
             raise RuntimeError("no")
@@ -143,3 +148,27 @@ def test_headline_falls_back_from_feed_to_page_to_preview(monkeypatch):
     monkeypatch.setattr(N, "load_state", lambda: {"stories": {}})
     assert asyncio.run(L.headline_for(client, LINK, [])) == "Bank becomes a bakery"
     assert tried == ["page"] and sent == [LINK, "deleted"]
+
+
+def complete(monkeypatch, cut, pages, stories=()):
+    async def page(link):
+        return link, pages.get(link, "")
+    monkeypatch.setattr(L, "fetch_page", page)
+    monkeypatch.setattr(N, "load_state", lambda: {"stories": {u: {} for u in stories}})
+    return asyncio.run(L.complete_link(cut))
+
+
+def test_a_cut_link_is_completed_from_the_site_itself(monkeypatch):
+    cut, path = LONG[:100], LONG.split(".net")[1]
+    section, front = "https://www.middleeasteye.net/news/", "https://www.middleeasteye.net/"
+    listed = f'<a href="{path}?utm=1">x</a><a href="{path}#comments">y</a>'
+    assert complete(monkeypatch, cut, {section: listed}) == LONG
+    assert complete(monkeypatch, cut, {front: '{"url":"' + LONG.replace("/", "\\/") + '"}'}) == LONG
+    assert complete(monkeypatch, cut, {}, stories=[LONG]) == LONG
+    assert complete(monkeypatch, cut, {section: listed + f'<a href="{path}-2">'}) is None  # two articles fit
+    assert complete(monkeypatch, cut, {}) is None
+
+
+def test_cut_tracking_is_dropped_but_a_page_id_is_not(monkeypatch):
+    assert complete(monkeypatch, LINK + "?utm_source=twitter&utm_med", {}) == LINK
+    assert complete(monkeypatch, "https://example.com/news/section/article.php?id=12", {}) is None
