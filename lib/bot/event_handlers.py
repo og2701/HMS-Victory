@@ -1252,6 +1252,17 @@ def _set_piggy_react(client, enabled: bool):
 
 
 async def on_message(client, message):
+    # Fletcher's !uwu answers in #general. First, so the !uwu is noted before anything here awaits.
+    try:
+        from lib.features.fletcher_hush import should_bin
+        if should_bin(message):
+            await message.delete()
+            return
+    except discord.HTTPException:
+        logger.debug("couldn't delete a Fletcher uwu answer", exc_info=True)
+    except Exception:
+        logger.debug("fletcher hush failed", exc_info=True)
+
     # Apps people installed on their own account, flooding chat (the Feb 2025 app raid).
     try:
         from lib.core.app_spam import handle_app_message

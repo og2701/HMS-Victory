@@ -507,8 +507,12 @@ ACTIVE_ROLE_WINDOW_DAYS = 90
 ACTIVE_ROLE_MIN_DAYS = 3
 # Fletcher bot posts the same message-link summary HMS does; auto-delete its duplicate.
 FLETCHER_DEDUPE_ENABLED = True
-FLETCHER_BOT_ID = None            # set to Fletcher's user id for an exact match (optional)
+FLETCHER_BOT_ID = 429368441577930753
 FLETCHER_BOT_NAMES = ["fletcher"]  # otherwise matched by bot name
+# Its answers to !uwu are deleted in these channels (lib/features/fletcher_hush.py).
+FLETCHER_UWU_HUSH_ENABLED = True
+FLETCHER_UWU_HUSH_CHANNELS = (959493057076666380,)  # #general
+FLETCHER_UWU_HUSH_SECONDS = 10
 # HMS Wordle: one shared 5-letter word per UK day, dictionary-validated guesses.
 # Same picture-via-CDN path as CROSSWORD_IMAGE_ENABLED.
 WORDLE_IMAGE_ENABLED = True
