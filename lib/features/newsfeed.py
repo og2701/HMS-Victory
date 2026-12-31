@@ -1847,7 +1847,7 @@ async def tag_member_post(client, thread) -> None:
         from lib.features.news_tag_disputes import disputed_tags, post_dispute
         disputes = disputed_tags(own, probs)
         if disputes:
-            await post_dispute(client, thread, disputes, [t for t in (new or []) if t not in own])
+            await post_dispute(client, thread, disputes, [t for t in (new or []) if t not in own], own, probs)
     except Exception:
         logger.warning("[NEWSFEED] Jev tags for member post %s failed", getattr(thread, "id", "?"), exc_info=True)
 

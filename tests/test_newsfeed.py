@@ -1396,7 +1396,8 @@ def test_tag_member_post_posts_a_dispute_card(monkeypatch):
     async def nolog(*a, **k):
         pass
 
-    async def post(client, thread, disputes, added):
+    async def post(client, thread, disputes, added, own, probs):
+        assert own == ["Good News"] and probs["Crime & Courts"] == 0.95
         cards.append((disputes, added))
     monkeypatch.setattr(news_tags_jev, "jev_tags", fake_jev)
     monkeypatch.setattr(news_tag_disputes, "post_dispute", post)
@@ -1408,6 +1409,78 @@ def test_tag_member_post_posts_a_dispute_card(monkeypatch):
             name="x", applied_tags=[t for t in tags if t.name == "Good News"], fetch_message=fetch, edit=edit)
     asyncio.run(N.tag_member_post(NS(user=NS(id=1)), th))
     assert cards == [([("Good News", 0.02)], ["Crime & Courts"])]
+
+
+def test_right_tags_are_the_good_ones_or_the_best_guess():
+    from lib.features.news_tag_disputes import right_tags
+    probs = {"World": 0.1, "Health": 0.45, "US": 0.35, "Good News": 0.5, "Crime & Courts": 0.8}
+    bad = [("World", 0.1)]
+    assert right_tags(["World"], probs, bad, ["Crime & Courts"]) == (["Crime & Courts"], None)
+    assert right_tags(["World", "Health", "Megathread"], probs, bad, []) == (["Health"], None)
+    probs.pop("Crime & Courts")
+    assert right_tags(["World", "Megathread"], probs, bad, []) == ([], "Health")  # never the tone tag
+    assert right_tags(["World"], {"World": 0.16, "Europe": 0.03}, bad, []) == ([], None)
+
+
+def _dispute_cards(own, probs, added=()):
+    from types import SimpleNamespace as NS
+    from lib.features.news_tag_disputes import disputed_tags, post_dispute
+    sent = []
+
+    async def request(route, json):
+        sent.append(json)
+    big = 1568698404060536900
+    th = NS(id=1587993134087016649, name="x", owner_id=2,
+            parent=NS(available_tags=[NS(name=n, id=big + i) for i, n in enumerate(ALL_TAGS)]))
+    asyncio.run(post_dispute(NS(http=NS(request=request)), th, disputed_tags(own, probs, 0.2), list(added), own, probs))
+    return [(c["components"][0]["components"][0]["content"], c["components"][0]["components"][1]["components"])
+            for c in sent]
+
+
+def test_dispute_card_says_what_the_tags_should_be():
+    (text, buttons), = _dispute_cards(["World"], {"World": 0.05, "Health": 0.9}, ["Health"])
+    assert "It should be **Health**." in text and [b["label"] for b in buttons] == ["Remove World", "Keep as is"]
+    (text, buttons), = _dispute_cards(["World"], {"World": 0.05, "Health": 0.45})
+    assert "It should be **Health** (0.45)." in text
+    assert [b["label"] for b in buttons] == ["Swap World for Health", "Keep as is"]
+    assert all(len(b["custom_id"]) <= 100 for b in buttons)
+    assert _dispute_cards(["World"], {"World": 0.05, "Health": 0.1}) == []  # nothing to swap in, nothing to decide
+
+
+def test_dispute_swap_id_fits_with_three_tags():
+    probs = {"World": 0.05, "Good News": 0.01, "UK Politics": 0.02, "Health": 0.45}
+    (_, buttons), = _dispute_cards(["World", "Good News", "UK Politics"], probs)
+    assert buttons[0]["custom_id"].startswith("njt:swap:") and len(buttons[0]["custom_id"]) <= 100
+    assert len(buttons[0]["label"]) <= 80
+
+
+def test_dispute_swap_button_puts_the_new_tag_on_and_takes_the_old_one_off():
+    from types import SimpleNamespace as NS
+    from lib.features.news_tag_disputes import TagDisputeButton
+    (_, buttons), = _dispute_cards(["World"], {"World": 0.05, "Health": 0.45})
+    cid = buttons[0]["custom_id"]
+    match = TagDisputeButton.__discord_ui_compiled_template__.fullmatch(cid)
+    tags = {n: NS(name=n, id=1568698404060536900 + i) for i, n in enumerate(ALL_TAGS)}
+    edits, notes = [], []
+
+    async def edit(applied_tags, reason):
+        edits.append([t.name for t in applied_tags])
+
+    async def nothing(*a, **k):
+        pass
+
+    async def send(text, **k):
+        notes.append(text)
+    th = NS(applied_tags=[tags["World"], tags["UK Politics"]], parent=NS(available_tags=list(tags.values())), edit=edit)
+    inter = NS(user=NS(id=404634271861571584, mention="<@1>"), response=NS(defer=nothing), followup=NS(send=send),
+               message=None, client=NS(get_channel=lambda i: th), edit_original_response=nothing)
+
+    async def go():
+        button = await TagDisputeButton.from_custom_id(inter, NS(label="x"), match)
+        assert button.custom_id == cid
+        await button.callback(inter)
+    asyncio.run(go())
+    assert edits == [["UK Politics", "Health"]] and "swapped **World** for **Health**" in notes[0]
 
 
 # ------------------------------------------------------------ one post per running story
