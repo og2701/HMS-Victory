@@ -2,8 +2,11 @@
 the link, whatever the member wrote, and "Submitted by" with a ping. The member's post is then deleted (the news delete
 log keeps a copy). Hadidas, 31 Dec 2026.
 
-Anything doubtful leaves the member's post as it was: no readable headline, a link cut off by Discord's title limit
-with the full one nowhere in the post, somebody already replying, or any error on the way."""
+Discord cuts titles at 100 characters, which most article links are over, so the rest of a cut link is looked for in the
+post, the news feed's stories, then the site's own section and front pages.
+
+Anything doubtful leaves the member's post as it was: no readable headline, a cut link that can't be completed, somebody
+already replying, or any error on the way."""
 
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ from lib.features import newsfeed as nf
 logger = logging.getLogger(__name__)
 
 MESSAGE_LIMIT = 2000
-MAX_PAGE_BYTES = 1024 * 1024
+MAX_PAGE_BYTES = 3 * 1024 * 1024   # Tom's Hardware's front page is 1.8 MB
 MAX_REDIRECTS = 4
 PAGE_TIMEOUT = 15
 
@@ -147,7 +150,8 @@ def _public_resolver():
     return PublicResolver()
 
 
-async def fetch_headline(link: str) -> Optional[str]:
+async def fetch_page(link: str) -> Tuple[str, str]:
+    """(where it ended up, the page's HTML), or ("", "") when it isn't a page the bot may or can read."""
     import aiohttp
     url = link
     connector = aiohttp.TCPConnector(resolver=_public_resolver())
@@ -155,19 +159,59 @@ async def fetch_headline(link: str) -> Optional[str]:
                                      headers={"User-Agent": nf.USER_AGENT, "Accept": "text/html"}) as session:
         for _ in range(MAX_REDIRECTS + 1):
             if not fetchable(url):
-                return None
+                break
             async with session.get(url, allow_redirects=False) as resp:
                 if resp.status in (301, 302, 303, 307, 308):
                     url = urljoin(url, resp.headers.get("Location", ""))
                     continue
                 if resp.status != 200 or "html" not in resp.headers.get("Content-Type", ""):
-                    return None
-                if nf.is_site_root(url):  # a dead article sent to the front page
-                    return None
+                    break
                 data = await nf._read_body(resp, MAX_PAGE_BYTES)
-                return page_headline(data.decode(resp.charset or "utf-8", errors="replace"))
+                return url, data.decode(resp.charset or "utf-8", errors="replace")
+    return "", ""
+
+
+async def fetch_headline(link: str) -> Optional[str]:
+    url, page = await fetch_page(link)
+    if not page or nf.is_site_root(url):  # a dead article sent to the front page
+        return None
+    return page_headline(page)
+
+
+# ---------------------------------------------------------------- a link cut off by the title limit
+
+def links_starting(cut: str, page: str) -> List[str]:
+    """Every article link in a page that carries on from the cut one, without tracking or anchors."""
+    parts = urlsplit(cut)
+    found = re.findall(re.escape(parts.path) + r"[^\s\"'<>()\\?#&]*", page.replace("\\/", "/"))
+    return sorted({f"{parts.scheme}://{parts.netloc}{path.rstrip('/')}" for path in found})
+
+
+async def complete_link(cut: str) -> Optional[str]:
+    """The whole link for one Discord cut off, when exactly one article fits. Never a guess between two."""
+    parts = urlsplit(cut)
+    if parts.query and not re.search(r"\.(?:php|aspx?|cfm)$", parts.path):
+        return cut.split("?")[0]  # only the tracking on the end was cut
+    if len(parts.path) < 25:  # too little to tell articles apart
+        return None
+    stories = (await asyncio.to_thread(nf.load_state))["stories"]
+    known = [url for url in stories if _bare(url).startswith(_bare(cut))]
+    if known:
+        return known[0] if len(known) == 1 else None
+    site = f"{parts.scheme}://{parts.netloc}"
+    for path in dict.fromkeys((parts.path[:parts.path.rfind("/") + 1], "/")):
+        try:
+            _, page = await fetch_page(site + path)
+        except Exception as e:
+            logger.info("[NEWSFEED] could not look for a cut link on %s: %s", site + path, e or type(e).__name__)
+            continue
+        found = links_starting(cut, page)
+        if found:
+            return found[0] if len(found) == 1 else None
     return None
 
+
+# ---------------------------------------------------------------- finding the headline
 
 def feed_headline(link: str) -> Optional[str]:
     """The headline the news feed already has for this article. Sky blocks both the page fetch and Discord's preview."""
@@ -232,7 +276,7 @@ async def replace_link_post(client, thread) -> Tuple[Optional[Any], Optional[int
     try:
         await asyncio.sleep(nf.MEMBER_POST_WAIT_SECONDS)
         message = await thread.fetch_message(thread.id)
-        link = full_link(thread.name, message.content)
+        link = full_link(thread.name, message.content) or await complete_link(title_link(thread.name))
         headline = await headline_for(client, link, message.embeds) if link else None
         body = post_body(link, own_words(message.content, link), thread.owner_id) if headline else ""
         why = ("the link in its title is cut off" if not link else "no readable headline" if not headline
