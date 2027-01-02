@@ -4,6 +4,8 @@ Serves KaizoFlix (the page, its films and clips) from a private R2 bucket, so no
 Oggers' Cloudflare account, separate from the `test-pages` Worker and its KV.
 
 - Worker script `kaizoflix` (this `worker.js`, with `__HASH__` replaced by the SHA-256 of the upload key).
+- Addresses: custom domain `kaizoflix.ogme.dev`. Route `kaizoflix.t.ogme.dev/*` (the old address) only forwards there.
+  The workers.dev address is off.
 - Binding: R2 bucket `kaizoflix` (Standard storage, Western Europe, public access off) as `FILMS`.
 - Bucket layout: `index.html` and the page's files at the root, films in `v/`, hover clips in `clip/`, billboard clips in `hv/`.
 - The upload key is in `~/cabinet_watch/kaizoflix.env` on the VM (`KAIZOFLIX_UPLOAD_KEY`). To rotate it, make a new one,

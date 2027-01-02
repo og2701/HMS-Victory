@@ -4,6 +4,7 @@
 //   PUT  /_up/<key>      upload one file      (Bearer upload key; only its SHA-256 is kept here, in KEY_HASH)
 //   DELETE /_up/<key>    remove one file      (same key)
 //   GET  /_up/           list what is stored  (same key)
+//   kaizoflix.t.ogme.dev, the old address, forwards to kaizoflix.ogme.dev
 //
 // Cost: each request reads the bucket at most once, and the free Workers plan stops at 100,000 requests a day,
 // so reads can't pass R2's free 10 million a month. Keep the bucket private and the plan on Free.
@@ -58,6 +59,8 @@ async function admin(req, env, key) {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    // the first address, still linked around Discord, forwards to the proper one (browsers keep the #/film part)
+    if (url.hostname === "kaizoflix.t.ogme.dev") return Response.redirect("https://kaizoflix.ogme.dev" + url.pathname + url.search, 302);
     let key;
     try { key = decodeURIComponent(url.pathname.slice(1)); } catch { return text("Bad address.", 400); }
     if (key.startsWith("_up/")) return admin(req, env, key.slice(4));
